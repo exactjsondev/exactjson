@@ -579,17 +579,290 @@ describe("security pack — domain-trust, cloud-status, model-audit, and censors
     const riskyJson = (await riskyRes.json()) as {
       deployment_ready: boolean;
       flags: string[];
-      licensing: { commercial_status: string; gated: boolean | string };
-      weights_security: { has_pickle_weights: boolean; format_verdict: string };
+      licensing: {
+        commercial_status: string;
+        gated: boolean | string;
+        license_terms_summary: string | null;
+      };
+      weights_security: {
+        has_pickle_weights: boolean;
+        format_verdict: string;
+        requires_trust_remote_code: boolean;
+        python_code_files: string[];
+        gguf_quants: string[];
+        safetensors_dtypes: string[];
+      };
+      sizing: {
+        parameter_count: number | null;
+        native_weights_vram_gb: number | null;
+        is_moe: boolean;
+        gguf_context_length: number | null;
+      };
     };
     expect(riskyJson.deployment_ready).toBe(false);
     expect(riskyJson.licensing.commercial_status).toBe("NON_COMMERCIAL");
     expect(riskyJson.licensing.gated).toBe("manual");
+    expect(riskyJson.licensing.license_terms_summary).toBeNull();
     expect(riskyJson.weights_security.has_pickle_weights).toBe(true);
     expect(riskyJson.weights_security.format_verdict).toBe("UNSAFE_PICKLE_ONLY");
+    expect(riskyJson.weights_security.requires_trust_remote_code).toBe(false);
+    expect(riskyJson.weights_security.python_code_files).toEqual([]);
+    expect(riskyJson.weights_security.gguf_quants).toEqual([]);
+    expect(riskyJson.weights_security.safetensors_dtypes).toEqual([]);
+    expect(riskyJson.sizing.parameter_count).toBeNull();
+    expect(riskyJson.sizing.native_weights_vram_gb).toBeNull();
+    expect(riskyJson.sizing.is_moe).toBe(false);
+    expect(riskyJson.sizing.gguf_context_length).toBeNull();
     expect(riskyJson.flags).toContain("PICKLE_CODE_EXEC_RISK");
     expect(riskyJson.flags).toContain("NON_COMMERCIAL_LICENSE");
     expect(riskyJson.flags).toContain("GATED_MODEL");
+  });
+
+  it("audits Hugging Face trust_remote_code RCE gates, GGUF metadata/quants, native safetensors VRAM, MoE flags, and conditional licenses", async () => {
+    const hfEnrichedFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/models/custom-org/remote-code-moe")) {
+        return new Response(
+          JSON.stringify({
+            id: "custom-org/remote-code-moe",
+            author: "custom-org",
+            pipeline_tag: "text-generation",
+            library_name: "transformers",
+            gated: false,
+            downloads: 50000,
+            likes: 410,
+            cardData: { license: "apache-2.0" },
+            tags: ["transformers", "safetensors"],
+            config: {
+              auto_map: { AutoModelForCausalLM: "modeling_custom.CustomModel" },
+              n_routed_experts: 64,
+              num_experts_per_tok: 1,
+            },
+            siblings: [
+              { rfilename: "model.safetensors" },
+              { rfilename: "modeling_custom.py" },
+              { rfilename: "configuration_custom.py" },
+            ],
+            safetensors: {
+              total: 15_000_004_096,
+              parameters: {
+                F8_E4M3: 14_000_000_000,
+                BF16: 1_000_000_000,
+                I64: 4096,
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/models/bartowski/Llama-3.1-8B-GGUF")) {
+        return new Response(
+          JSON.stringify({
+            id: "bartowski/Llama-3.1-8B-GGUF",
+            author: "bartowski",
+            pipeline_tag: "text-generation",
+            library_name: "gguf",
+            gated: false,
+            downloads: 900000,
+            likes: 1200,
+            cardData: { license: "llama3.1" },
+            tags: ["gguf"],
+            config: { auto_map: {} },
+            gguf: {
+              total: 8_030_261_248,
+              architecture: "llama",
+              context_length: 131072,
+            },
+            siblings: [
+              { rfilename: "Llama-3.1-8B-Q4_K_M.gguf" },
+              { rfilename: "IQ4_XS/Llama-3.1-8B-IQ4_XS-00001-of-00002.gguf" },
+              { rfilename: "IQ4_XS/Llama-3.1-8B-IQ4_XS-00002-of-00002.gguf" },
+              { rfilename: "UD-Q4_K_XL/Llama-3.1-8B-UD-Q4_K_XL.gguf" },
+              { rfilename: "mmproj-Llama-3.1-8B-f16.gguf" },
+              { rfilename: "convert_hf_to_gguf.py" },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/models/clean-org/helper-py-safe")) {
+        return new Response(
+          JSON.stringify({
+            id: "clean-org/helper-py-safe",
+            author: "clean-org",
+            gated: false,
+            cardData: { license: "mit" },
+            tags: ["safetensors"],
+            config: { auto_map: {} },
+            siblings: [{ rfilename: "model.safetensors" }, { rfilename: "scripts/convert.py" }],
+            safetensors: {
+              total: 4_000_000_000,
+              parameters: { UNKNOWN_FP3: 4_000_000_000 },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/models/google/gemma-3-12b-it")) {
+        return new Response(
+          JSON.stringify({
+            id: "google/gemma-3-12b-it",
+            author: "google",
+            gated: false,
+            cardData: { license: "gemma" },
+            tags: ["safetensors", "custom_code"],
+            siblings: [{ rfilename: "model.safetensors" }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/models/Qwen/Qwen2.5-72B-Instruct")) {
+        return new Response(
+          JSON.stringify({
+            id: "Qwen/Qwen2.5-72B-Instruct",
+            author: "Qwen",
+            gated: false,
+            cardData: { license: "other", license_name: "qwen" },
+            tags: ["safetensors"],
+            siblings: [{ rfilename: "model.safetensors" }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/models/Qwen/Qwen2.5-Math-72B")) {
+        return new Response(
+          JSON.stringify({
+            id: "Qwen/Qwen2.5-Math-72B",
+            author: "Qwen",
+            gated: false,
+            cardData: { license: "other", license_name: "qwen-research" },
+            tags: ["safetensors"],
+            siblings: [{ rfilename: "model.safetensors" }],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const app = new Hono<AppBindings>();
+    app.get(
+      "/v1/ai/model-audit",
+      createModelAuditHandler({ cache: new BoundedTtlCache(20), fetchImpl: hfEnrichedFetch })
+    );
+
+    // 1. trust_remote_code via non-empty auto_map + top-1 MoE + mixed F8/BF16/I64 native VRAM
+    const moeRes = await app.request(
+      "http://localhost/v1/ai/model-audit?model=custom-org/remote-code-moe"
+    );
+    expect(moeRes.status).toBe(200);
+    const moeJson = (await moeRes.json()) as {
+      deployment_ready: boolean;
+      flags: string[];
+      weights_security: {
+        requires_trust_remote_code: boolean;
+        python_code_files: string[];
+        safetensors_dtypes: string[];
+      };
+      sizing: {
+        native_weights_vram_gb: number | null;
+        is_moe: boolean;
+      };
+    };
+    expect(moeJson.deployment_ready).toBe(false);
+    expect(moeJson.flags).toContain("REQUIRES_TRUST_REMOTE_CODE_PY");
+    expect(moeJson.weights_security.requires_trust_remote_code).toBe(true);
+    expect(moeJson.weights_security.python_code_files).toEqual([
+      "modeling_custom.py",
+      "configuration_custom.py",
+    ]);
+    expect(moeJson.weights_security.safetensors_dtypes).toEqual(["BF16", "F8_E4M3", "I64"]);
+    expect(moeJson.sizing.is_moe).toBe(true);
+    expect(moeJson.sizing.native_weights_vram_gb).toBe(18.88);
+
+    // 2. GGUF-only repo with empty auto_map: {}, sharded/subfolder/_XL quants, mmproj excluded, helper .py
+    const ggufRes = await app.request(
+      "http://localhost/v1/ai/model-audit?model=bartowski/Llama-3.1-8B-GGUF"
+    );
+    expect(ggufRes.status).toBe(200);
+    const ggufJson = (await ggufRes.json()) as {
+      licensing: { commercial_status: string; license_terms_summary: string | null };
+      weights_security: {
+        requires_trust_remote_code: boolean;
+        python_code_files: string[];
+        gguf_quants: string[];
+        format_verdict: string;
+      };
+      sizing: {
+        parameter_count: number | null;
+        gguf_context_length: number | null;
+        native_weights_vram_gb: number | null;
+      };
+    };
+    expect(ggufJson.sizing.parameter_count).toBe(8_030_261_248);
+    expect(ggufJson.sizing.gguf_context_length).toBe(131072);
+    expect(ggufJson.sizing.native_weights_vram_gb).toBeNull();
+    expect(ggufJson.weights_security.format_verdict).toBe("SAFE_GGUF");
+    expect(ggufJson.weights_security.requires_trust_remote_code).toBe(false);
+    expect(ggufJson.weights_security.python_code_files).toEqual(["convert_hf_to_gguf.py"]);
+    expect(ggufJson.weights_security.gguf_quants).toEqual(["IQ4_XS", "Q4_K_M", "Q4_K_XL"]);
+    expect(ggufJson.licensing.commercial_status).toBe("RESTRICTED_COMMERCIAL");
+    expect(ggufJson.licensing.license_terms_summary).toBe("META_LLAMA_700M_MAU_CAP");
+
+    // 3. Empty auto_map + helper .py stays deployment_ready, and unknown dtype returns null native VRAM
+    const cleanHelperRes = await app.request(
+      "http://localhost/v1/ai/model-audit?model=clean-org/helper-py-safe"
+    );
+    expect(cleanHelperRes.status).toBe(200);
+    const cleanHelperJson = (await cleanHelperRes.json()) as {
+      deployment_ready: boolean;
+      weights_security: { requires_trust_remote_code: boolean; python_code_files: string[] };
+      sizing: { native_weights_vram_gb: number | null };
+    };
+    expect(cleanHelperJson.deployment_ready).toBe(true);
+    expect(cleanHelperJson.weights_security.requires_trust_remote_code).toBe(false);
+    expect(cleanHelperJson.weights_security.python_code_files).toEqual(["scripts/convert.py"]);
+    expect(cleanHelperJson.sizing.native_weights_vram_gb).toBeNull();
+
+    // 4. custom_code tag + Gemma, Qwen (other + license_name), and Qwen-research (NON_COMMERCIAL)
+    const gemmaJson = (await (
+      await app.request("http://localhost/v1/ai/model-audit?model=google/gemma-3-12b-it")
+    ).json()) as {
+      deployment_ready: boolean;
+      flags: string[];
+      licensing: { commercial_status: string; license_terms_summary: string | null };
+      weights_security: { requires_trust_remote_code: boolean };
+    };
+    expect(gemmaJson.deployment_ready).toBe(false);
+    expect(gemmaJson.weights_security.requires_trust_remote_code).toBe(true);
+    expect(gemmaJson.flags).toContain("REQUIRES_TRUST_REMOTE_CODE_PY");
+    expect(gemmaJson.licensing.license_terms_summary).toBe("GOOGLE_GEMMA_PROHIBITED_USE_POLICY");
+
+    const qwenJson = (await (
+      await app.request("http://localhost/v1/ai/model-audit?model=Qwen/Qwen2.5-72B-Instruct")
+    ).json()) as {
+      licensing: {
+        license: string | null;
+        commercial_status: string;
+        license_terms_summary: string | null;
+      };
+    };
+    expect(qwenJson.licensing.license).toBe("qwen");
+    expect(qwenJson.licensing.commercial_status).toBe("RESTRICTED_COMMERCIAL");
+    expect(qwenJson.licensing.license_terms_summary).toBe("QWEN_CUSTOM_COMMERCIAL_TERMS");
+
+    const qwenResearchJson = (await (
+      await app.request("http://localhost/v1/ai/model-audit?model=Qwen/Qwen2.5-Math-72B")
+    ).json()) as {
+      licensing: {
+        license: string | null;
+        commercial_status: string;
+        license_terms_summary: string | null;
+      };
+    };
+    expect(qwenResearchJson.licensing.license).toBe("qwen-research");
+    expect(qwenResearchJson.licensing.commercial_status).toBe("NON_COMMERCIAL");
+    expect(qwenResearchJson.licensing.license_terms_summary).toBeNull();
   });
 
   it("checks country-level censorship via OONI web_connectivity + global Cloudflare DoH with country alias normalization and fail-closed 502", async () => {

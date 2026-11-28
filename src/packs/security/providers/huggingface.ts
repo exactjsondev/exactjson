@@ -12,21 +12,41 @@ export interface HfModelRawInfo {
   downloads: number;
   likes: number;
   filenames: string[];
+  tags: string[];
+  hasAutoMap: boolean;
+  isMoeConfig: boolean;
   parameterCount: number | null;
+  safetensorsParameters: Record<string, number> | null;
+  ggufContextLength: number | null;
+}
+
+function asRecord(val: unknown): Record<string, unknown> | null {
+  return val !== null && typeof val === "object" && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null;
 }
 
 function extractLicense(raw: Record<string, unknown>): string | null {
-  const cardData =
-    raw.cardData && typeof raw.cardData === "object"
-      ? (raw.cardData as Record<string, unknown>)
-      : null;
+  const cardData = asRecord(raw.cardData);
   if (cardData) {
+    let rawLicense: string | null = null;
     if (typeof cardData.license === "string" && cardData.license.trim()) {
-      return cardData.license.trim().toLowerCase();
+      rawLicense = cardData.license.trim().toLowerCase();
+    } else if (Array.isArray(cardData.license)) {
+      const first = cardData.license.find(
+        (l): l is string => typeof l === "string" && l.trim().length > 0
+      );
+      if (first) rawLicense = first.trim().toLowerCase();
     }
-    if (Array.isArray(cardData.license)) {
-      const first = cardData.license.find((l): l is string => typeof l === "string" && l.trim().length > 0);
-      if (first) return first.trim().toLowerCase();
+    if (rawLicense) {
+      if (
+        (rawLicense === "other" || rawLicense === "custom") &&
+        typeof cardData.license_name === "string" &&
+        cardData.license_name.trim().length > 0
+      ) {
+        return cardData.license_name.trim().toLowerCase();
+      }
+      return rawLicense;
     }
   }
 
@@ -41,27 +61,98 @@ function extractLicense(raw: Record<string, unknown>): string | null {
   return null;
 }
 
-function extractParameterCount(raw: Record<string, unknown>): number | null {
-  const st =
-    raw.safetensors && typeof raw.safetensors === "object"
-      ? (raw.safetensors as Record<string, unknown>)
-      : null;
-  if (!st) return null;
+function extractSafetensorsParameters(raw: Record<string, unknown>): Record<string, number> | null {
+  const st = asRecord(raw.safetensors);
+  const params = asRecord(st?.parameters);
+  if (!params) return null;
 
-  const total = toFiniteNumber(st.total);
-  if (total !== null && total > 0) {
-    return Math.round(total);
+  const result: Record<string, number> = {};
+  let positiveCount = 0;
+  for (const [key, val] of Object.entries(params)) {
+    const n = toFiniteNumber(val);
+    if (n === null || n < 0) {
+      return null;
+    }
+    if (n > 0) {
+      const normKey = key.trim().toUpperCase();
+      if (!normKey) return null;
+      result[normKey] = Math.round(n);
+      positiveCount += 1;
+    }
+  }
+  return positiveCount > 0 ? result : null;
+}
+
+function extractParameterCount(raw: Record<string, unknown>): number | null {
+  const st = asRecord(raw.safetensors);
+  if (st) {
+    const total = toFiniteNumber(st.total);
+    if (total !== null && total > 0) {
+      return Math.round(total);
+    }
+
+    const params = asRecord(st.parameters);
+    if (params) {
+      let sum = 0;
+      for (const val of Object.values(params)) {
+        const n = toFiniteNumber(val);
+        if (n !== null && n > 0) sum += n;
+      }
+      if (sum > 0) return Math.round(sum);
+    }
   }
 
-  if (st.parameters && typeof st.parameters === "object") {
-    let sum = 0;
-    for (const val of Object.values(st.parameters as Record<string, unknown>)) {
-      const n = toFiniteNumber(val);
-      if (n !== null && n > 0) sum += n;
+  const gguf = asRecord(raw.gguf);
+  if (gguf) {
+    const ggufTotal = toFiniteNumber(gguf.total);
+    if (ggufTotal !== null && ggufTotal > 0) {
+      return Math.round(ggufTotal);
     }
-    if (sum > 0) return Math.round(sum);
   }
   return null;
+}
+
+function extractConfigSignals(raw: Record<string, unknown>): {
+  hasAutoMap: boolean;
+  isMoeConfig: boolean;
+} {
+  const config = asRecord(raw.config);
+  if (!config) {
+    return { hasAutoMap: false, isMoeConfig: false };
+  }
+
+  const autoMap = asRecord(config.auto_map);
+  const hasAutoMap = autoMap !== null && Object.keys(autoMap).length > 0;
+
+  const ffnConfig = asRecord(config.ffn_config);
+  const expertCounts = [
+    toFiniteNumber(config.num_experts_per_tok),
+    toFiniteNumber(config.num_local_experts),
+    toFiniteNumber(config.n_routed_experts),
+    toFiniteNumber(config.num_experts),
+    toFiniteNumber(ffnConfig?.moe_num_experts),
+  ];
+  const isMoeConfig = expertCounts.some((n) => n !== null && n > 1);
+
+  return { hasAutoMap, isMoeConfig };
+}
+
+function extractGgufContextLength(raw: Record<string, unknown>): number | null {
+  const gguf = asRecord(raw.gguf);
+  const ctx = toFiniteNumber(gguf?.context_length);
+  return ctx !== null && ctx > 0 ? Math.round(ctx) : null;
+}
+
+function extractTags(raw: Record<string, unknown>): string[] {
+  if (!Array.isArray(raw.tags)) return [];
+  const tags: string[] = [];
+  for (const tag of raw.tags) {
+    if (typeof tag === "string") {
+      const trimmed = tag.trim();
+      if (trimmed) tags.push(trimmed);
+    }
+  }
+  return tags;
 }
 
 export async function fetchHfModelMetadata(
@@ -78,7 +169,7 @@ export async function fetchHfModelMetadata(
   const { value, cacheHit } = await withTwoTierCache<
     { status: "not_found" } | { status: "ok"; data: HfModelRawInfo }
   >({
-    key: `hf:model:${modelId.toLowerCase()}`,
+    key: `hf:model:v2:${modelId.toLowerCase()}`,
     ttlMs: TTL_MS.AI_MODEL_AUDIT,
     cache,
     waitUntil,
@@ -128,6 +219,7 @@ export async function fetchHfModelMetadata(
           : false;
 
       const defaultAuthor = raw.id.includes("/") ? raw.id.split("/")[0]! : null;
+      const { hasAutoMap, isMoeConfig } = extractConfigSignals(raw);
 
       return {
         status: "ok",
@@ -141,7 +233,12 @@ export async function fetchHfModelMetadata(
           downloads: Math.max(0, Math.round(toFiniteNumber(raw.downloads) ?? 0)),
           likes: Math.max(0, Math.round(toFiniteNumber(raw.likes) ?? 0)),
           filenames,
+          tags: extractTags(raw),
+          hasAutoMap,
+          isMoeConfig,
           parameterCount: extractParameterCount(raw),
+          safetensorsParameters: extractSafetensorsParameters(raw),
+          ggufContextLength: extractGgufContextLength(raw),
         },
       };
     },
