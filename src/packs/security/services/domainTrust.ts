@@ -87,7 +87,10 @@ export function computeDomainTrust(
     if (dns.spfAllQualifier === "+all") {
       risk += 30;
       flags.push("DANGEROUS_SPF_PLUS_ALL");
-    } else if (dns.spfAllQualifier === "?all") {
+    } else if (
+      dns.spfAllQualifier === "?all" ||
+      (dns.spfAllQualifier === null && dns.spfImplicitNeutral)
+    ) {
       risk += 8;
       flags.push("NEUTRAL_SPF_POLICY");
     } else if (dns.spfAllQualifier === "~all") {

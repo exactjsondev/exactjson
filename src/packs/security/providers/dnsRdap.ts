@@ -38,6 +38,7 @@ export interface DomainDnsBundle {
   spfPermerror: boolean;
   spfDirectLookupCount: number;
   spfAllQualifier: string | null;
+  spfImplicitNeutral: boolean;
   dmarcPresent: boolean;
   dmarcPolicy: string | null;
   dmarcSubdomainPolicy: string | null;
@@ -174,10 +175,18 @@ function extractDmarc(answers: DohAnswer[] | undefined): ParsedDmarcRecord {
   let subdomainPolicy: string | null = null;
   let pct: number | null = null;
   let invalid = false;
+  let tagIndex = 0;
+  const seenKeys = new Set<string>();
 
-  for (const rawSeg of segments) {
-    const seg = rawSeg.trim();
-    if (!seg) continue;
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!.trim();
+    if (!seg) {
+      if (i < segments.length - 1) {
+        invalid = true;
+        break;
+      }
+      continue;
+    }
     const eqIdx = seg.indexOf("=");
     if (eqIdx === -1) {
       invalid = true;
@@ -185,6 +194,13 @@ function extractDmarc(answers: DohAnswer[] | undefined): ParsedDmarcRecord {
     }
     const key = seg.slice(0, eqIdx).trim().toLowerCase();
     const val = seg.slice(eqIdx + 1).trim().toLowerCase();
+
+    if (!key || seenKeys.has(key) || (tagIndex === 0 && key !== "p")) {
+      invalid = true;
+      break;
+    }
+    seenKeys.add(key);
+    tagIndex += 1;
 
     if (key === "p") {
       if (DMARC_POLICIES.has(val)) {
@@ -202,7 +218,12 @@ function extractDmarc(answers: DohAnswer[] | undefined): ParsedDmarcRecord {
       }
     } else if (key === "pct") {
       if (/^\d{1,3}$/.test(val)) {
-        pct = Math.min(100, Number.parseInt(val, 10));
+        const parsedPct = Number.parseInt(val, 10);
+        if (parsedPct > 100) {
+          invalid = true;
+          break;
+        }
+        pct = parsedPct;
       } else {
         invalid = true;
         break;
@@ -235,11 +256,13 @@ function parseSpfRecords(answers: DohAnswer[] | undefined): {
   spfPermerror: boolean;
   spfDirectLookupCount: number;
   spfAllQualifier: string | null;
+  spfImplicitNeutral: boolean;
 } {
   let spfRecordCount = 0;
   let spfDirectLookupCount = 0;
   let spfAllQualifier: string | null = null;
   let spfAllRank = 0;
+  let spfImplicitNeutral = false;
 
   for (const ans of answers ?? []) {
     if (ans.type !== 16) continue;
@@ -249,10 +272,14 @@ function parseSpfRecords(answers: DohAnswer[] | undefined): {
     spfRecordCount += 1;
     const tokens = txt.split(/\s+/);
     let lookups = 0;
+    let hasRedirect = false;
     for (let i = 1; i < tokens.length; i += 1) {
       const token = tokens[i]!;
       if (SPF_LOOKUP_TOKEN_RE.test(token)) {
         lookups += 1;
+      }
+      if (/^redirect=.+$/i.test(token)) {
+        hasRedirect = true;
       }
     }
     if (lookups > spfDirectLookupCount) {
@@ -268,6 +295,8 @@ function parseSpfRecords(answers: DohAnswer[] | undefined): {
         spfAllRank = rank;
         spfAllQualifier = normalizedQual;
       }
+    } else if (!hasRedirect) {
+      spfImplicitNeutral = true;
     }
   }
 
@@ -277,6 +306,7 @@ function parseSpfRecords(answers: DohAnswer[] | undefined): {
     spfPermerror: spfRecordCount > 1 || spfDirectLookupCount > 10,
     spfDirectLookupCount,
     spfAllQualifier,
+    spfImplicitNeutral,
   };
 }
 
@@ -391,6 +421,7 @@ export async function fetchDomainDnsBundle(
           spfPermerror: spf.spfPermerror,
           spfDirectLookupCount: spf.spfDirectLookupCount,
           spfAllQualifier: spf.spfAllQualifier,
+          spfImplicitNeutral: spf.spfImplicitNeutral,
           dmarcPresent: dmarc.present,
           dmarcPolicy: dmarc.policy,
           dmarcSubdomainPolicy: dmarc.subdomainPolicy,

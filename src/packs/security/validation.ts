@@ -163,6 +163,7 @@ const NON_ASCII_RE = /[^\x00-\x7f]/;
 const PUNYCODE_LABEL_RE = /(?:^|\.)xn--/i;
 const IDN_LABEL_SEP_RE = /[.\u3002\uFF0E\uFF61]/;
 const TRAILING_IDN_DOT_RE = /[.\u3002\uFF0E\uFF61]$/;
+const DOUBLE_TRAILING_DOT_RE = /[.\u3002\uFF0E\uFF61]{2,}\/?$/;
 const RESERVED_TLDS = new Set(["localhost", "local", "internal", "onion", "invalid", "test", "example"]);
 const TWO_LEVEL_SLDS = new Set([
   "co.uk",
@@ -222,7 +223,7 @@ export function parseDomainInput(raw: string | undefined): ValidationResult<Pars
     return { ok: false, error: "Query parameter 'domain' is required." };
   }
   const trimmed = raw.trim();
-  if (trimmed.length > 512 || trimmed.includes("%")) {
+  if (trimmed.length > 512 || trimmed.includes("%") || DOUBLE_TRAILING_DOT_RE.test(trimmed)) {
     return { ok: false, error: "Invalid domain name." };
   }
 
@@ -231,13 +232,13 @@ export function parseDomainInput(raw: string | undefined): ValidationResult<Pars
   if (/^https?:\/\//i.test(candidate)) {
     try {
       const parsedUrl = new URL(candidate);
-      if (!isBareOriginUrl(parsedUrl)) {
+      const rawAuthority = candidate.slice(candidate.indexOf("://") + 3).replace(/\/$/, "");
+      if (!isBareOriginUrl(parsedUrl) || BARE_DOMAIN_FORBIDDEN_RE.test(rawAuthority)) {
         return {
           ok: false,
           error: "Expected a domain/hostname (e.g., stripe.com), not a URL with path, port, or query.",
         };
       }
-      const rawAuthority = candidate.slice(candidate.indexOf("://") + 3).replace(/\/$/, "");
       if (hasIllegalIdnLabelHyphens(rawAuthority)) {
         return {
           ok: false,

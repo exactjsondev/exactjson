@@ -55,11 +55,11 @@ Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.5
 | Endpoint | Price (USDC) | Query Params | Best Used For |
 | --- | --- | --- | --- |
 | `GET /v1/oss/package-audit` | `$0.01` | `package` (req), `ecosystem` (`npm`/`pypi`/`cargo`), `version` (opt) | Pre-install npm/PyPI/Cargo OSV vulnerability scan, OpenSSF Scorecard, package age (slopsquatting gate), SLSA & install hooks |
-| `GET /v1/net/domain-trust` | `$0.01` | `domain` (req, e.g. `stripe.com`) | Cloudflare 1.1.1.2 malware sinkhole check, DNSSEC validation, SPF/DMARC spoofing posture & IANA RDAP registration age |
+| `GET /v1/net/domain-trust` | `$0.01` | `domain` (req, domain or IDN e.g. `stripe.com`) | Cloudflare 1.1.1.2 malware sinkhole, DNSSEC, SPF lookup/PermError, RFC 7489 subdomain DMARC (`sp=`/`pct=`), Punycode IDN homograph flags & RDAP age/expiry/holds |
 | `GET /v1/sec/cve-triage` | `$0.01` | `cve` (req, e.g. `CVE-2024-3094`) | Active exploitation urgency combining CISA KEV status, FIRST.org 30-day EPSS probability, CVSS & OSV fixed versions |
 | `GET /v1/ops/cloud-status` | `$0.005` | `providers` (`all` default, or comma-separated `github,cloudflare,openai,anthropic,vercel,npm`) | Live outage & incident gate across 6 core developer/AI clouds before deploying or debugging phantom failures |
 | `GET /v1/oss/runtime-eol` | `$0.005` | `product` (req, e.g. `nodejs`, `python`, `postgresql`), `cycle` (opt, e.g. `20`) | Deterministic End-of-Life (EOL), active support, LTS status, latest patch & recommended upgrade cycle |
-| `GET /v1/ai/model-audit` | `$0.01` | `model` (req, e.g. `Qwen/Qwen2.5-7B-Instruct`) | Hugging Face commercial license check, safetensors vs unsafe pickle (`.bin`/`.pt`/`.pkl`) code-exec risk & `fp16`/`int8`/`int4` VRAM GB |
+| `GET /v1/ai/model-audit` | `$0.01` | `model` (req, e.g. `Qwen/Qwen2.5-7B-Instruct`) | Hugging Face commercial & conditional license terms, safetensors/GGUF vs unsafe pickle & `trust_remote_code` gates, GGUF quants/context & native/quantized VRAM GB |
 | `GET /v1/net/censorship-check` | `$0.01` | `domain` (req), `country` (req, ISO-2 e.g. `IR`), `days` (1–14, default 7) | Country-specific blocking & network anomaly detection via live OONI `web_connectivity` + global Cloudflare DoH |
 
 ### World Pack (`/mcp/world` / `--pack world`)

@@ -373,8 +373,13 @@ describe("security pack — domain-trust, cloud-status, model-audit, and censors
   it("validates Unicode IDNs and Punycode TLDs while rejecting URL injection, percent smuggling, broken xn--, and illegal hyphens", () => {
     const invalidInputs = [
       "evil.com@stripe.com",
+      "https://@stripe.com",
       "stripe.com:8443",
+      "https://stripe.com:443",
+      "http://stripe.com:80",
       "stripe.com/path",
+      "stripe.com..",
+      "münchen.de\u3002\u3002",
       "stripe%2ecom",
       "https://münchen%2ede",
       "https://stripe.com\uFF0Flogin",
@@ -786,6 +791,234 @@ describe("security pack — domain-trust, cloud-status, model-audit, and censors
     const orgBogusJson = (await orgBogusRes.json()) as { trust_tier: string; flags: string[] };
     expect(orgBogusJson.trust_tier).toBe("CRITICAL");
     expect(orgBogusJson.flags).toContain("DNSSEC_BOGUS");
+  });
+
+  it("enforces RFC 7489 DMARC tag uniqueness/ordering and RFC 7208 implicit neutral SPF without penalizing redirect=", async () => {
+    const rfcStrictFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+
+      if (url.hostname === "data.iana.org" && url.pathname === "/rdap/dns.json") {
+        return new Response(
+          JSON.stringify({
+            services: [[["com"], ["https://rdap.verisign.com/com/v1/"]]],
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.hostname === "rdap.verisign.com") {
+        return new Response(
+          JSON.stringify({
+            status: ["client transfer prohibited"],
+            events: [
+              { eventAction: "registration", eventDate: "2012-01-01T00:00:00Z" },
+              { eventAction: "expiration", eventDate: "2032-01-01T00:00:00Z" },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.hostname === "security.cloudflare-dns.com") {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            AD: false,
+            Answer: [{ name: url.searchParams.get("name"), type: 1, TTL: 300, data: "93.184.216.34" }],
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.hostname === "cloudflare-dns.com") {
+        const name = url.searchParams.get("name") ?? "";
+        const qtype = url.searchParams.get("type") ?? "A";
+        if (qtype === "A") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: true,
+              Answer: [{ name, type: 1, TTL: 300, data: "93.184.216.34" }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (qtype === "AAAA" || qtype === "MX") {
+          return new Response(JSON.stringify({ Status: 0, AD: true, Answer: [] }), { status: 200 });
+        }
+        if (qtype === "TXT") {
+          if (name === "dup-tag.example-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [{ name, type: 16, TTL: 300, data: '"v=spf1 a mx"' }],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "_dmarc.dup-tag.example-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [
+                  {
+                    name,
+                    type: 16,
+                    TTL: 300,
+                    data: '"v=DMARC1; p=none; p=reject; pct=0; pct=100"',
+                  },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "reordered-p.example-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [
+                  { name, type: 16, TTL: 300, data: '"v=spf1 redirect=_spf.example-corp.com"' },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "_dmarc.reordered-p.example-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [
+                  {
+                    name,
+                    type: 16,
+                    TTL: 300,
+                    data: '"v=DMARC1; rua=mailto:sec@example-corp.com; p=reject"',
+                  },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "delegated.example-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [
+                  { name, type: 16, TTL: 300, data: '"v=spf1 redirect=_spf.example-corp.com"' },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "_dmarc.delegated.example-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [{ name, type: 16, TTL: 300, data: '"v=DMARC1; p=reject;"' }],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "bad-pct.example-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [{ name, type: 16, TTL: 300, data: '"v=spf1 -all"' }],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "_dmarc.bad-pct.example-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [{ name, type: 16, TTL: 300, data: '"v=DMARC1; p=reject; pct=150"' }],
+              }),
+              { status: 200 }
+            );
+          }
+        }
+      }
+
+      return new Response("err", { status: 500 });
+    };
+
+    const app = new Hono<AppBindings>();
+    const cache = new BoundedTtlCache(50);
+    app.get(
+      "/v1/net/domain-trust",
+      createDomainTrustHandler({
+        cache,
+        rdapBootstrapCache: cache,
+        fetchImpl: rfcStrictFetch,
+        nowMs: () => Date.parse("2026-11-26T00:00:00Z"),
+      })
+    );
+
+    // 1. Duplicate DMARC tags (p=none; p=reject) + SPF without all/redirect -> invalid DMARC & implicit neutral SPF
+    const dupTagJson = (await (
+      await app.request("http://localhost/v1/net/domain-trust?domain=dup-tag.example-corp.com")
+    ).json()) as {
+      risk_score: number;
+      flags: string[];
+      security: {
+        spf_all_qualifier: string | null;
+        dmarc_effective_policy: string | null;
+        dmarc_enforced: boolean;
+      };
+    };
+    expect(dupTagJson.security.spf_all_qualifier).toBeNull();
+    expect(dupTagJson.security.dmarc_effective_policy).toBeNull();
+    expect(dupTagJson.security.dmarc_enforced).toBe(false);
+    expect(dupTagJson.flags).toContain("DMARC_INVALID_OR_DUPLICATE");
+    expect(dupTagJson.flags).toContain("NEUTRAL_SPF_POLICY");
+    expect(dupTagJson.risk_score).toBeGreaterThanOrEqual(20);
+
+    // 2. DMARC p= not in second tag position (after v=DMARC1) -> invalid per RFC 7489 §6.3/§6.4
+    const reorderedJson = (await (
+      await app.request("http://localhost/v1/net/domain-trust?domain=reordered-p.example-corp.com")
+    ).json()) as {
+      flags: string[];
+      security: { dmarc_effective_policy: string | null; dmarc_enforced: boolean };
+    };
+    expect(reorderedJson.security.dmarc_effective_policy).toBeNull();
+    expect(reorderedJson.security.dmarc_enforced).toBe(false);
+    expect(reorderedJson.flags).toContain("DMARC_INVALID_OR_DUPLICATE");
+    expect(reorderedJson.flags).not.toContain("NEUTRAL_SPF_POLICY");
+
+    // 3. Valid SPF redirect= modifier + valid DMARC with trailing semicolon -> 0 risk, HIGH trust
+    const delegatedJson = (await (
+      await app.request("http://localhost/v1/net/domain-trust?domain=delegated.example-corp.com")
+    ).json()) as {
+      risk_score: number;
+      trust_tier: string;
+      flags: string[];
+      security: { dmarc_enforced: boolean; spf_all_qualifier: string | null };
+    };
+    expect(delegatedJson.security.spf_all_qualifier).toBeNull();
+    expect(delegatedJson.security.dmarc_enforced).toBe(true);
+    expect(delegatedJson.flags).toEqual([]);
+    expect(delegatedJson.risk_score).toBe(0);
+    expect(delegatedJson.trust_tier).toBe("HIGH");
+
+    // 4. Out-of-range DMARC pct=150 (>100) -> invalid per RFC 7489 §6.4
+    const badPctJson = (await (
+      await app.request("http://localhost/v1/net/domain-trust?domain=bad-pct.example-corp.com")
+    ).json()) as {
+      flags: string[];
+      security: { dmarc_effective_policy: string | null; dmarc_enforced: boolean };
+    };
+    expect(badPctJson.security.dmarc_effective_policy).toBeNull();
+    expect(badPctJson.security.dmarc_enforced).toBe(false);
+    expect(badPctJson.flags).toContain("DMARC_INVALID_OR_DUPLICATE");
   });
 
   it("checks live cloud status across 6 Statuspage providers (including Cloudflare split endpoints and OpenAI omitted incidents) with quorum 502 guard", async () => {
