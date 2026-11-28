@@ -34,9 +34,17 @@ export interface DomainDnsBundle {
   aaaaRecordCount: number;
   hasMx: boolean;
   spfPresent: boolean;
+  spfRecordCount: number;
+  spfPermerror: boolean;
+  spfDirectLookupCount: number;
   spfAllQualifier: string | null;
   dmarcPresent: boolean;
   dmarcPolicy: string | null;
+  dmarcSubdomainPolicy: string | null;
+  dmarcEffectivePolicy: string | null;
+  dmarcPct: number | null;
+  dmarcInheritedFromOrgDomain: boolean;
+  dmarcEnforced: boolean;
 }
 
 export interface DomainRdapInfo {
@@ -46,14 +54,15 @@ export interface DomainRdapInfo {
   expiresAt: string | null;
   registrar: string | null;
   transferLocked: boolean | null;
+  registryHold: boolean | null;
 }
 
 function normalizeTxtData(raw: unknown): string {
   if (typeof raw !== "string") return "";
-  // Join adjacent quoted segments `"part1" "part2"` -> `part1part2`
-  const matches = raw.match(/"([^"]*)"/g);
+  // Join adjacent quoted segments `"part1" "part2"` -> `part1part2` and unescape `\"`
+  const matches = raw.match(/"((?:\\.|[^"\\])*)"/g);
   if (matches && matches.length > 0) {
-    return matches.map((seg) => seg.slice(1, -1)).join("");
+    return matches.map((seg) => seg.slice(1, -1).replace(/\\(.)/g, "$1")).join("");
   }
   return raw.replace(/^"+|"+$/g, "");
 }
@@ -109,22 +118,166 @@ async function queryDoh(
   return res.data;
 }
 
-function extractDmarc(answers: DohAnswer[] | undefined): {
+const SPF_RECORD_RE = /^v\s*=\s*spf1(?:\s|$)/i;
+const SPF_LOOKUP_TOKEN_RE =
+  /^(?:[+?~-]?(?:include:.+|a(?:[:/].*|$)|mx(?:[:/].*|$)|ptr(?::.*|$)|exists:.+)|redirect=.+)$/i;
+const SPF_QUALIFIER_RANK: Readonly<Record<string, number>> = {
+  "-all": 1,
+  "~all": 2,
+  "?all": 3,
+  "+all": 4,
+};
+
+const DMARC_POLICIES = new Set(["none", "quarantine", "reject"]);
+
+interface ParsedDmarcRecord {
   present: boolean;
+  invalidOrDuplicate: boolean;
   policy: string | null;
-} {
+  subdomainPolicy: string | null;
+  pct: number | null;
+}
+
+function extractDmarc(answers: DohAnswer[] | undefined): ParsedDmarcRecord {
+  const dmarcTxts: string[] = [];
   for (const ans of answers ?? []) {
     if (ans.type !== 16) continue;
     const txt = normalizeTxtData(ans.data).trim();
-    if (/^v\s*=\s*DMARC1\b/i.test(txt)) {
-      const match = txt.match(/;\s*p\s*=\s*(none|quarantine|reject)\b/i);
-      return {
-        present: true,
-        policy: match?.[1] ? match[1].toLowerCase() : null,
-      };
+    const firstSeg = txt.split(";")[0] ?? "";
+    if (/^\s*v\s*=\s*DMARC1\s*$/i.test(firstSeg)) {
+      dmarcTxts.push(txt);
     }
   }
-  return { present: false, policy: null };
+
+  if (dmarcTxts.length === 0) {
+    return {
+      present: false,
+      invalidOrDuplicate: false,
+      policy: null,
+      subdomainPolicy: null,
+      pct: null,
+    };
+  }
+
+  if (dmarcTxts.length > 1) {
+    return {
+      present: true,
+      invalidOrDuplicate: true,
+      policy: null,
+      subdomainPolicy: null,
+      pct: null,
+    };
+  }
+
+  const segments = dmarcTxts[0]!.split(";").slice(1);
+  let policy: string | null = null;
+  let subdomainPolicy: string | null = null;
+  let pct: number | null = null;
+  let invalid = false;
+
+  for (const rawSeg of segments) {
+    const seg = rawSeg.trim();
+    if (!seg) continue;
+    const eqIdx = seg.indexOf("=");
+    if (eqIdx === -1) {
+      invalid = true;
+      break;
+    }
+    const key = seg.slice(0, eqIdx).trim().toLowerCase();
+    const val = seg.slice(eqIdx + 1).trim().toLowerCase();
+
+    if (key === "p") {
+      if (DMARC_POLICIES.has(val)) {
+        policy = val;
+      } else {
+        invalid = true;
+        break;
+      }
+    } else if (key === "sp") {
+      if (DMARC_POLICIES.has(val)) {
+        subdomainPolicy = val;
+      } else {
+        invalid = true;
+        break;
+      }
+    } else if (key === "pct") {
+      if (/^\d{1,3}$/.test(val)) {
+        pct = Math.min(100, Number.parseInt(val, 10));
+      } else {
+        invalid = true;
+        break;
+      }
+    }
+  }
+
+  if (invalid || policy === null) {
+    return {
+      present: true,
+      invalidOrDuplicate: true,
+      policy: null,
+      subdomainPolicy: null,
+      pct: null,
+    };
+  }
+
+  return {
+    present: true,
+    invalidOrDuplicate: false,
+    policy,
+    subdomainPolicy,
+    pct: pct ?? 100,
+  };
+}
+
+function parseSpfRecords(answers: DohAnswer[] | undefined): {
+  spfPresent: boolean;
+  spfRecordCount: number;
+  spfPermerror: boolean;
+  spfDirectLookupCount: number;
+  spfAllQualifier: string | null;
+} {
+  let spfRecordCount = 0;
+  let spfDirectLookupCount = 0;
+  let spfAllQualifier: string | null = null;
+  let spfAllRank = 0;
+
+  for (const ans of answers ?? []) {
+    if (ans.type !== 16) continue;
+    const txt = normalizeTxtData(ans.data).trim();
+    if (!SPF_RECORD_RE.test(txt)) continue;
+
+    spfRecordCount += 1;
+    const tokens = txt.split(/\s+/);
+    let lookups = 0;
+    for (let i = 1; i < tokens.length; i += 1) {
+      const token = tokens[i]!;
+      if (SPF_LOOKUP_TOKEN_RE.test(token)) {
+        lookups += 1;
+      }
+    }
+    if (lookups > spfDirectLookupCount) {
+      spfDirectLookupCount = lookups;
+    }
+
+    const allMatch = txt.match(/(?:^|\s)([+?~-]?all)(?:\s|$)/i);
+    if (allMatch?.[1]) {
+      const rawQual = allMatch[1].toLowerCase();
+      const normalizedQual = rawQual === "all" ? "+all" : rawQual;
+      const rank = SPF_QUALIFIER_RANK[normalizedQual] ?? 0;
+      if (rank > spfAllRank) {
+        spfAllRank = rank;
+        spfAllQualifier = normalizedQual;
+      }
+    }
+  }
+
+  return {
+    spfPresent: spfRecordCount > 0,
+    spfRecordCount,
+    spfPermerror: spfRecordCount > 1 || spfDirectLookupCount > 10,
+    spfDirectLookupCount,
+    spfAllQualifier,
+  };
 }
 
 export async function fetchDomainDnsBundle(
@@ -137,7 +290,7 @@ export async function fetchDomainDnsBundle(
   const { value, cacheHit } = await withTwoTierCache<
     { status: "not_found" } | { status: "ok"; data: DomainDnsBundle }
   >({
-    key: `doh:trust:${domain}`,
+    key: `doh:trust:v2:${domain}`,
     ttlMs: TTL_MS.NET_DOMAIN_DOH,
     cache,
     waitUntil,
@@ -159,7 +312,7 @@ export async function fetchDomainDnsBundle(
       const chkDmarc = checkDohStatus(resDmarc, "CF_DOH");
       const chkSec = checkDohStatus(resSec, "CF_SECURITY_DOH");
 
-      const dnssecBogus =
+      let dnssecBogus =
         chkA.dnssecBogus ||
         chkAAAA.dnssecBogus ||
         chkMx.dnssecBogus ||
@@ -192,23 +345,10 @@ export async function fetchDomainDnsBundle(
         (a) => a.type === 15 && typeof a.data === "string" && a.data.trim() !== "0 ."
       );
 
-      let spfPresent = false;
-      let spfAllQualifier: string | null = null;
-      for (const ans of Array.isArray(resTxt.Answer) ? resTxt.Answer : []) {
-        if (ans.type !== 16) continue;
-        const txt = normalizeTxtData(ans.data).trim();
-        if (/^v\s*=\s*spf1\b/i.test(txt)) {
-          spfPresent = true;
-          const allMatch = txt.match(/(?:^|\s)([+?~-]?all)\b/i);
-          if (allMatch?.[1]) {
-            const rawQual = allMatch[1].toLowerCase();
-            spfAllQualifier = rawQual === "all" ? "+all" : rawQual;
-          }
-          break;
-        }
-      }
+      const spf = parseSpfRecords(Array.isArray(resTxt.Answer) ? resTxt.Answer : []);
 
       let dmarc = extractDmarc(Array.isArray(resDmarc.Answer) ? resDmarc.Answer : []);
+      let dmarcInheritedFromOrgDomain = false;
       if (!dmarc.present && domain !== registrableDomain) {
         const orgDmarcRes = await queryDoh(
           CF_DOH_URL,
@@ -217,9 +357,24 @@ export async function fetchDomainDnsBundle(
           "TXT",
           fetchImpl
         );
-        checkDohStatus(orgDmarcRes, "CF_DOH");
-        dmarc = extractDmarc(Array.isArray(orgDmarcRes.Answer) ? orgDmarcRes.Answer : []);
+        const chkOrgDmarc = checkDohStatus(orgDmarcRes, "CF_DOH");
+        dnssecBogus = dnssecBogus || chkOrgDmarc.dnssecBogus;
+        const orgDmarc = extractDmarc(Array.isArray(orgDmarcRes.Answer) ? orgDmarcRes.Answer : []);
+        if (orgDmarc.present) {
+          dmarc = orgDmarc;
+          dmarcInheritedFromOrgDomain = true;
+        }
       }
+
+      const dmarcEffectivePolicy =
+        dmarc.present && !dmarc.invalidOrDuplicate
+          ? dmarcInheritedFromOrgDomain && dmarc.subdomainPolicy
+            ? dmarc.subdomainPolicy
+            : dmarc.policy
+          : null;
+      const dmarcEnforced =
+        (dmarcEffectivePolicy === "quarantine" || dmarcEffectivePolicy === "reject") &&
+        (dmarc.pct ?? 0) > 0;
 
       return {
         status: "ok",
@@ -231,10 +386,18 @@ export async function fetchDomainDnsBundle(
           aRecordCount: aAnswers.length,
           aaaaRecordCount: aaaaAnswers.length,
           hasMx: mxAnswers.length > 0,
-          spfPresent,
-          spfAllQualifier,
+          spfPresent: spf.spfPresent,
+          spfRecordCount: spf.spfRecordCount,
+          spfPermerror: spf.spfPermerror,
+          spfDirectLookupCount: spf.spfDirectLookupCount,
+          spfAllQualifier: spf.spfAllQualifier,
           dmarcPresent: dmarc.present,
           dmarcPolicy: dmarc.policy,
+          dmarcSubdomainPolicy: dmarc.subdomainPolicy,
+          dmarcEffectivePolicy,
+          dmarcPct: dmarc.pct,
+          dmarcInheritedFromOrgDomain,
+          dmarcEnforced,
         },
       };
     },
@@ -246,7 +409,8 @@ export async function fetchDomainDnsBundle(
   return { status: "ok", data: value.data, cacheHit };
 }
 
-const SAFE_RDAP_HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const SAFE_RDAP_HOST_RE =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,58}[a-z0-9])$/i;
 
 function sanitizeRdapBaseUrl(rawUrl: unknown): string | null {
   if (typeof rawUrl !== "string") return null;
@@ -317,7 +481,7 @@ export async function fetchIanaRdapMap(
     Map<string, string>,
     Array<[string, string]>
   >({
-    key: "iana:rdap:dns",
+    key: "iana:rdap:dns:v2",
     ttlMs: TTL_MS.NET_RDAP_BOOTSTRAP,
     cache,
     waitUntil,
@@ -379,13 +543,14 @@ export async function fetchDomainRdapInfo(
         expiresAt: null,
         registrar: null,
         transferLocked: null,
+        registryHold: null,
       },
       cacheHit: true,
     };
   }
 
   const { value, cacheHit } = await withTwoTierCache<DomainRdapInfo>({
-    key: `rdap:domain:${registrableDomain}`,
+    key: `rdap:domain:v2:${registrableDomain}`,
     ttlMs: TTL_MS.NET_RDAP_DOMAIN,
     cache,
     waitUntil,
@@ -409,6 +574,7 @@ export async function fetchDomainRdapInfo(
           expiresAt: null,
           registrar: null,
           transferLocked: null,
+          registryHold: null,
         };
       }
 
@@ -432,6 +598,13 @@ export async function fetchDomainRdapInfo(
         ? raw.status.filter((s): s is string => typeof s === "string").map((s) => s.toLowerCase())
         : [];
       const transferLocked = statuses.some((s) => s.includes("transfer prohibited"));
+      const registryHold = statuses.some(
+        (s) =>
+          s.includes("client hold") ||
+          s.includes("server hold") ||
+          s.includes("clienthold") ||
+          s.includes("serverhold")
+      );
 
       return {
         rdapSupported: true,
@@ -440,6 +613,7 @@ export async function fetchDomainRdapInfo(
         expiresAt,
         registrar: extractRegistrarName(raw.entities),
         transferLocked,
+        registryHold,
       };
     },
   });

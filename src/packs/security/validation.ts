@@ -156,7 +156,13 @@ export function parseCveId(raw: string | undefined): ValidationResult<string> {
   return { ok: true, value: normalized };
 }
 
-const HOSTNAME_RE = /^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const HOSTNAME_RE =
+  /^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,58}[a-z0-9])$/;
+const BARE_DOMAIN_FORBIDDEN_RE = /[\u0000-\u0020\u007f@/:?#\\[\]%]/;
+const NON_ASCII_RE = /[^\x00-\x7f]/;
+const PUNYCODE_LABEL_RE = /(?:^|\.)xn--/i;
+const IDN_LABEL_SEP_RE = /[.\u3002\uFF0E\uFF61]/;
+const TRAILING_IDN_DOT_RE = /[.\u3002\uFF0E\uFF61]$/;
 const RESERVED_TLDS = new Set(["localhost", "local", "internal", "onion", "invalid", "test", "example"]);
 const TWO_LEVEL_SLDS = new Set([
   "co.uk",
@@ -179,6 +185,32 @@ const TWO_LEVEL_SLDS = new Set([
   "com.tw",
 ]);
 
+function hasIllegalIdnLabelHyphens(host: string): boolean {
+  const stripped = host.replace(TRAILING_IDN_DOT_RE, "");
+  for (const label of stripped.split(IDN_LABEL_SEP_RE)) {
+    if (
+      !label ||
+      label.startsWith("-") ||
+      label.endsWith("-") ||
+      label.toLowerCase().startsWith("xn---")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isBareOriginUrl(parsedUrl: URL): boolean {
+  return (
+    !parsedUrl.username &&
+    !parsedUrl.password &&
+    !parsedUrl.port &&
+    (parsedUrl.pathname === "/" || parsedUrl.pathname === "") &&
+    !parsedUrl.search &&
+    !parsedUrl.hash
+  );
+}
+
 export interface ParsedDomain {
   domain: string;
   registrableDomain: string;
@@ -189,27 +221,62 @@ export function parseDomainInput(raw: string | undefined): ValidationResult<Pars
   if (!raw?.trim()) {
     return { ok: false, error: "Query parameter 'domain' is required." };
   }
-  let candidate = raw.trim().toLowerCase();
+  const trimmed = raw.trim();
+  if (trimmed.length > 512 || trimmed.includes("%")) {
+    return { ok: false, error: "Invalid domain name." };
+  }
 
-  if (candidate.startsWith("http://") || candidate.startsWith("https://")) {
+  let candidate = trimmed;
+
+  if (/^https?:\/\//i.test(candidate)) {
     try {
       const parsedUrl = new URL(candidate);
-      if (
-        parsedUrl.username ||
-        parsedUrl.password ||
-        parsedUrl.port ||
-        (parsedUrl.pathname !== "/" && parsedUrl.pathname !== "") ||
-        parsedUrl.search ||
-        parsedUrl.hash
-      ) {
+      if (!isBareOriginUrl(parsedUrl)) {
         return {
           ok: false,
           error: "Expected a domain/hostname (e.g., stripe.com), not a URL with path, port, or query.",
         };
       }
+      const rawAuthority = candidate.slice(candidate.indexOf("://") + 3).replace(/\/$/, "");
+      if (hasIllegalIdnLabelHyphens(rawAuthority)) {
+        return {
+          ok: false,
+          error: "Invalid domain name (expected valid public hostname such as stripe.com).",
+        };
+      }
       candidate = parsedUrl.hostname.toLowerCase();
     } catch {
       return { ok: false, error: "Invalid domain name." };
+    }
+  } else {
+    candidate = candidate.replace(TRAILING_IDN_DOT_RE, "");
+    if (BARE_DOMAIN_FORBIDDEN_RE.test(candidate)) {
+      return {
+        ok: false,
+        error: "Expected a domain/hostname (e.g., stripe.com), not a URL with path, port, or query.",
+      };
+    }
+    if (hasIllegalIdnLabelHyphens(candidate)) {
+      return {
+        ok: false,
+        error: "Invalid domain name (expected valid public hostname such as stripe.com).",
+      };
+    }
+    if (NON_ASCII_RE.test(candidate) || PUNYCODE_LABEL_RE.test(candidate)) {
+      try {
+        const parsedIdn = new URL(`https://${candidate}`);
+        if (!isBareOriginUrl(parsedIdn)) {
+          return {
+            ok: false,
+            error: "Expected a domain/hostname (e.g., stripe.com), not a URL with path, port, or query.",
+          };
+        }
+        candidate = parsedIdn.hostname.toLowerCase();
+      } catch {
+        return { ok: false, error: "Invalid domain name." };
+      }
+    } else {
+      candidate = candidate.toLowerCase();
     }
   }
 

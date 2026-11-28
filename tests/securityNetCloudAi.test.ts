@@ -5,6 +5,7 @@ import { createCensorshipCheckHandler } from "../src/packs/security/routes/censo
 import { createCloudStatusHandler } from "../src/packs/security/routes/cloudStatus";
 import { createDomainTrustHandler } from "../src/packs/security/routes/domainTrust";
 import { createModelAuditHandler } from "../src/packs/security/routes/modelAudit";
+import { parseDomainInput } from "../src/packs/security/validation";
 import type { AppBindings } from "../src/types";
 
 describe("security pack — domain-trust, cloud-status, model-audit, and censorship-check", () => {
@@ -367,6 +368,424 @@ describe("security pack — domain-trust, cloud-status, model-audit, and censors
     const bogusJson = (await bogusRes.json()) as { trust_tier: string; flags: string[] };
     expect(bogusJson.trust_tier).toBe("CRITICAL");
     expect(bogusJson.flags).toContain("DNSSEC_BOGUS");
+  });
+
+  it("validates Unicode IDNs and Punycode TLDs while rejecting URL injection, percent smuggling, broken xn--, and illegal hyphens", () => {
+    const invalidInputs = [
+      "evil.com@stripe.com",
+      "stripe.com:8443",
+      "stripe.com/path",
+      "stripe%2ecom",
+      "https://münchen%2ede",
+      "https://stripe.com\uFF0Flogin",
+      "\uFF11\uFF12\uFF17\u3002\uFF10\u3002\uFF10\u3002\uFF11",
+      "-münchen.de",
+      "münchen-.de",
+      "https://-münchen.de",
+      "xn---mnchen-o2a.de",
+      "xn--a.com",
+      "xn--9999999999999999999999.com",
+      "127.0.0.1",
+      "printer.local",
+      "co.uk",
+      `${"a".repeat(510)}.com`,
+    ];
+    for (const raw of invalidInputs) {
+      expect(parseDomainInput(raw).ok, `Expected '${raw}' to be rejected`).toBe(false);
+    }
+
+    expect(parseDomainInput("münchen.de")).toEqual({
+      ok: true,
+      value: {
+        domain: "xn--mnchen-3ya.de",
+        registrableDomain: "xn--mnchen-3ya.de",
+        tld: "de",
+      },
+    });
+    expect(parseDomainInput("https://MÜNCHEN.DE/")).toEqual({
+      ok: true,
+      value: {
+        domain: "xn--mnchen-3ya.de",
+        registrableDomain: "xn--mnchen-3ya.de",
+        tld: "de",
+      },
+    });
+    expect(parseDomainInput("аррӏе.com")).toEqual({
+      ok: true,
+      value: {
+        domain: "xn--80ak6aa92e.com",
+        registrableDomain: "xn--80ak6aa92e.com",
+        tld: "com",
+      },
+    });
+    expect(parseDomainInput("мвд.рф")).toEqual({
+      ok: true,
+      value: {
+        domain: "xn--b1aew.xn--p1ai",
+        registrableDomain: "xn--b1aew.xn--p1ai",
+        tld: "xn--p1ai",
+      },
+    });
+    expect(parseDomainInput("firma.xn--vermgensberater-ctb")).toEqual({
+      ok: true,
+      value: {
+        domain: "firma.xn--vermgensberater-ctb",
+        registrableDomain: "firma.xn--vermgensberater-ctb",
+        tld: "xn--vermgensberater-ctb",
+      },
+    });
+  });
+
+  it("audits RFC 7489 subdomain DMARC sp=/pct=/duplicates, SPF PermError/lookups, IDN homograph risk, RDAP holds, and org-domain DNSSEC bogus", async () => {
+    const enrichedDohRdapFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+
+      if (url.hostname === "data.iana.org" && url.pathname === "/rdap/dns.json") {
+        return new Response(
+          JSON.stringify({
+            services: [[["com"], ["https://rdap.verisign.com/com/v1/"]]],
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.hostname === "rdap.verisign.com") {
+        if (url.pathname.endsWith("/domain/legacy-corp.com")) {
+          return new Response(
+            JSON.stringify({
+              status: ["client transfer prohibited"],
+              events: [
+                { eventAction: "registration", eventDate: "2010-01-01T00:00:00Z" },
+                { eventAction: "expiration", eventDate: "0001-01-01T00:00:00Z" },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.pathname.endsWith("/domain/xn--80ak6aa92e.com")) {
+          return new Response(
+            JSON.stringify({
+              status: ["server hold"],
+              events: [
+                { eventAction: "registration", eventDate: "2020-01-01T00:00:00Z" },
+                { eventAction: "expiration", eventDate: "2026-12-10T00:00:00Z" },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (
+          url.pathname.endsWith("/domain/example-corp.com") ||
+          url.pathname.endsWith("/domain/bogus-org.com")
+        ) {
+          return new Response(
+            JSON.stringify({
+              status: ["client transfer prohibited"],
+              events: [
+                { eventAction: "registration", eventDate: "2015-01-01T00:00:00Z" },
+                { eventAction: "expiration", eventDate: "2030-01-01T00:00:00Z" },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }
+
+      if (url.hostname === "security.cloudflare-dns.com") {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            AD: false,
+            Answer: [{ name: url.searchParams.get("name"), type: 1, TTL: 300, data: "93.184.216.34" }],
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.hostname === "cloudflare-dns.com") {
+        const name = url.searchParams.get("name") ?? "";
+        const qtype = url.searchParams.get("type") ?? "A";
+
+        if (qtype === "A") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: true,
+              Answer: [{ name, type: 1, TTL: 300, data: "93.184.216.34" }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (qtype === "AAAA" || qtype === "MX") {
+          return new Response(JSON.stringify({ Status: 0, AD: true, Answer: [] }), { status: 200 });
+        }
+
+        if (qtype === "TXT") {
+          if (name === "mail.legacy-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [
+                  {
+                    name,
+                    type: 16,
+                    TTL: 300,
+                    data: '"v=spf1 include:a.com include:b.com include:c.com include:d.com include:e.com " "include:f.com include:g.com include:h.com include:i.com a mx -all"',
+                  },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "_dmarc.mail.legacy-corp.com") {
+            return new Response(JSON.stringify({ Status: 3, AD: true }), { status: 200 });
+          }
+          if (name === "_dmarc.legacy-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [
+                  {
+                    name,
+                    type: 16,
+                    TTL: 300,
+                    data: '"v=DMARC1; p=reject; sp=none; pct=10"',
+                  },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+
+          if (name === "xn--80ak6aa92e.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: false,
+                Answer: [
+                  { name, type: 16, TTL: 300, data: '"v=spf1 -all"' },
+                  { name, type: 16, TTL: 300, data: '"v=spf1 +all"' },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "_dmarc.xn--80ak6aa92e.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: false,
+                Answer: [{ name, type: 16, TTL: 300, data: '"v=DMARC1; p=reject; pct=0"' }],
+              }),
+              { status: 200 }
+            );
+          }
+
+          if (name === "partial.example-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [{ name, type: 16, TTL: 300, data: '"v=spf1 -all"' }],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "_dmarc.partial.example-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [
+                  { name, type: 16, TTL: 300, data: '"v=DMARC1; p=quarantine; sp=none; pct=25"' },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+
+          if (name === "dup-dmarc.legacy-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [{ name, type: 16, TTL: 300, data: '"v=spf1 -all"' }],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "_dmarc.dup-dmarc.legacy-corp.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [
+                  { name, type: 16, TTL: 300, data: '"v=DMARC1; p=reject"' },
+                  { name, type: 16, TTL: 300, data: '"v=DMARC1; p=none"' },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+
+          if (name === "sub.bogus-org.com") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: false,
+                Answer: [{ name, type: 16, TTL: 300, data: '"v=spf1 -all"' }],
+              }),
+              { status: 200 }
+            );
+          }
+          if (name === "_dmarc.sub.bogus-org.com") {
+            return new Response(JSON.stringify({ Status: 3, AD: false }), { status: 200 });
+          }
+          if (name === "_dmarc.bogus-org.com") {
+            return new Response(
+              JSON.stringify({ Status: 2, AD: false, Comment: ["EDE 9 (DNSKEY Missing)"] }),
+              { status: 200 }
+            );
+          }
+        }
+      }
+
+      return new Response("err", { status: 500 });
+    };
+
+    const app = new Hono<AppBindings>();
+    const cache = new BoundedTtlCache(50);
+    app.get(
+      "/v1/net/domain-trust",
+      createDomainTrustHandler({
+        cache,
+        rdapBootstrapCache: cache,
+        fetchImpl: enrichedDohRdapFetch,
+        nowMs: () => Date.parse("2026-11-26T00:00:00Z"),
+      })
+    );
+
+    // 1. Subdomain inheriting org DMARC p=reject; sp=none; pct=10 + 11-lookup SPF + pre-1990 RDAP sentinel
+    const subRes = await app.request(
+      "http://localhost/v1/net/domain-trust?domain=mail.legacy-corp.com"
+    );
+    expect(subRes.status).toBe(200);
+    const subJson = (await subRes.json()) as {
+      flags: string[];
+      security: {
+        spf_record_count: number;
+        spf_permerror: boolean;
+        spf_direct_lookup_count: number;
+        dmarc_policy: string | null;
+        dmarc_subdomain_policy: string | null;
+        dmarc_effective_policy: string | null;
+        dmarc_pct: number | null;
+        dmarc_inherited_from_org_domain: boolean;
+        dmarc_enforced: boolean;
+        is_idn_punycode: boolean;
+      };
+      registration: { days_until_expiry: number | null; registry_hold: boolean | null };
+    };
+    expect(subJson.security.spf_record_count).toBe(1);
+    expect(subJson.security.spf_direct_lookup_count).toBe(11);
+    expect(subJson.security.spf_permerror).toBe(true);
+    expect(subJson.security.dmarc_inherited_from_org_domain).toBe(true);
+    expect(subJson.security.dmarc_policy).toBe("reject");
+    expect(subJson.security.dmarc_subdomain_policy).toBe("none");
+    expect(subJson.security.dmarc_effective_policy).toBe("none");
+    expect(subJson.security.dmarc_pct).toBe(10);
+    expect(subJson.security.dmarc_enforced).toBe(false);
+    expect(subJson.security.is_idn_punycode).toBe(false);
+    expect(subJson.registration.days_until_expiry).toBeNull();
+    expect(subJson.registration.registry_hold).toBe(false);
+    expect(subJson.flags).toContain("DMARC_MONITOR_ONLY");
+    expect(subJson.flags).toContain("SPF_EXCEEDS_10_LOOKUP_LIMIT");
+    expect(subJson.flags).not.toContain("DMARC_PARTIAL_ENFORCEMENT");
+    expect(subJson.flags).not.toContain("DOMAIN_EXPIRING_UNDER_30D");
+
+    // 2. Cyrillic homograph IDN + duplicate SPF worst-qualifier (+all) + pct=0 DMARC + RDAP hold + <30d expiry
+    const idnRes = await app.request(
+      `http://localhost/v1/net/domain-trust?domain=${encodeURIComponent("аррӏе.com")}`
+    );
+    expect(idnRes.status).toBe(200);
+    const idnJson = (await idnRes.json()) as {
+      domain: string;
+      flags: string[];
+      security: {
+        is_idn_punycode: boolean;
+        spf_record_count: number;
+        spf_all_qualifier: string | null;
+        spf_permerror: boolean;
+        dmarc_pct: number | null;
+        dmarc_enforced: boolean;
+      };
+      registration: { days_until_expiry: number | null; registry_hold: boolean | null };
+    };
+    expect(idnJson.domain).toBe("xn--80ak6aa92e.com");
+    expect(idnJson.security.is_idn_punycode).toBe(true);
+    expect(idnJson.security.spf_record_count).toBe(2);
+    expect(idnJson.security.spf_all_qualifier).toBe("+all");
+    expect(idnJson.security.spf_permerror).toBe(true);
+    expect(idnJson.security.dmarc_pct).toBe(0);
+    expect(idnJson.security.dmarc_enforced).toBe(false);
+    expect(idnJson.registration.days_until_expiry).toBe(14);
+    expect(idnJson.registration.registry_hold).toBe(true);
+    expect(idnJson.flags).toContain("IDN_PUNYCODE_HOMOGRAPH_RISK");
+    expect(idnJson.flags).toContain("SPF_DUPLICATE_PERMERROR");
+    expect(idnJson.flags).toContain("DANGEROUS_SPF_PLUS_ALL");
+    expect(idnJson.flags).toContain("DMARC_PCT_ZERO_INEFFECTIVE");
+    expect(idnJson.flags).toContain("DOMAIN_EXPIRING_UNDER_30D");
+    expect(idnJson.flags).toContain("RDAP_REGISTRY_HOLD");
+
+    // 3. Direct subdomain DMARC with p=quarantine; sp=none; pct=25 uses p= (not sp=) and flags partial enforcement
+    const partialRes = await app.request(
+      "http://localhost/v1/net/domain-trust?domain=partial.example-corp.com"
+    );
+    expect(partialRes.status).toBe(200);
+    const partialJson = (await partialRes.json()) as {
+      flags: string[];
+      security: {
+        dmarc_inherited_from_org_domain: boolean;
+        dmarc_effective_policy: string | null;
+        dmarc_enforced: boolean;
+      };
+    };
+    expect(partialJson.security.dmarc_inherited_from_org_domain).toBe(false);
+    expect(partialJson.security.dmarc_effective_policy).toBe("quarantine");
+    expect(partialJson.security.dmarc_enforced).toBe(true);
+    expect(partialJson.flags).toContain("DMARC_PARTIAL_ENFORCEMENT");
+
+    // 4. Duplicate v=DMARC1 on subdomain terminates discovery per RFC 7489 §6.6.3 (no parent fallback)
+    const dupDmarcRes = await app.request(
+      "http://localhost/v1/net/domain-trust?domain=dup-dmarc.legacy-corp.com"
+    );
+    expect(dupDmarcRes.status).toBe(200);
+    const dupDmarcJson = (await dupDmarcRes.json()) as {
+      flags: string[];
+      security: {
+        dmarc_present: boolean;
+        dmarc_effective_policy: string | null;
+        dmarc_enforced: boolean;
+        dmarc_inherited_from_org_domain: boolean;
+      };
+    };
+    expect(dupDmarcJson.security.dmarc_present).toBe(true);
+    expect(dupDmarcJson.security.dmarc_effective_policy).toBeNull();
+    expect(dupDmarcJson.security.dmarc_enforced).toBe(false);
+    expect(dupDmarcJson.security.dmarc_inherited_from_org_domain).toBe(false);
+    expect(dupDmarcJson.flags).toContain("DMARC_INVALID_OR_DUPLICATE");
+
+    // 5. DNSSEC bogus on org-domain _dmarc fallback propagates to CRITICAL + DNSSEC_BOGUS
+    const orgBogusRes = await app.request(
+      "http://localhost/v1/net/domain-trust?domain=sub.bogus-org.com"
+    );
+    expect(orgBogusRes.status).toBe(200);
+    const orgBogusJson = (await orgBogusRes.json()) as { trust_tier: string; flags: string[] };
+    expect(orgBogusJson.trust_tier).toBe("CRITICAL");
+    expect(orgBogusJson.flags).toContain("DNSSEC_BOGUS");
   });
 
   it("checks live cloud status across 6 Statuspage providers (including Cloudflare split endpoints and OpenAI omitted incidents) with quorum 502 guard", async () => {
