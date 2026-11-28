@@ -509,7 +509,7 @@ export const ENDPOINTS = [
     "pack": "security",
     "path": "/v1/net/domain-trust",
     "priceFormatted": "$0.01",
-    "description": "Audit a domain before trusting links, vendors, or webhooks: Cloudflare 1.1.1.2 malware sinkhole check, DNSSEC validation, SPF/DMARC spoofing posture, and RDAP registration age (flags RDAP_UNAVAILABLE_FOR_TLD on .ai/.io). Do NOT use for country-level censorship checks (use exactjson_net_censorship_check). Informational security/ops telemetry only; not a substitute for full code review or legal audit.",
+    "description": "Audit a domain or IDN before trusting links, vendors, or webhooks: Cloudflare 1.1.1.2 malware sinkhole, DNSSEC, SPF lookup/PermError & RFC 7489 subdomain DMARC (sp=/pct=) posture, Punycode homograph flags, and RDAP age, expiry & registry holds. Do NOT use for country censorship checks (use exactjson_net_censorship_check). Informational security/ops telemetry only; not a substitute for full code review or legal audit.",
     "inputSchema": {
       "properties": {
         "domain": {
@@ -595,7 +595,7 @@ export const ENDPOINTS = [
     "pack": "security",
     "path": "/v1/ai/model-audit",
     "priceFormatted": "$0.01",
-    "description": "Audit a Hugging Face model repo before deployment: commercial license classification, safetensors vs unsafe pickle (.bin/.pt/.pkl) code-execution flags, gated status, exact parameter count, and fp16/int8/int4 VRAM estimates. Do NOT use for Python/npm library audits (use exactjson_oss_package_audit). Informational security/ops telemetry only; not a substitute for full code review or legal audit.",
+    "description": "Audit a Hugging Face model repo before deployment: commercial & conditional license terms, safetensors/GGUF vs unsafe pickle & trust_remote_code execution gates, gated status, exact safetensors/GGUF parameter counts, and native/quantized VRAM sizing. Do NOT use for OSS package audits (use exactjson_oss_package_audit). Informational security/ops telemetry only; not a substitute for full code review or legal audit.",
     "inputSchema": {
       "properties": {
         "model": {
