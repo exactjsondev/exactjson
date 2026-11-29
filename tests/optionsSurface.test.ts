@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import { BoundedTtlCache } from "../src/lib/cache";
 import { parseDeribitExpiryMs, parseDeribitOptions } from "../src/packs/markets/providers/deribit";
 import { createOptionsSurfaceHandler } from "../src/packs/markets/routes/optionsSurface";
-import { computeOptionsSurface } from "../src/packs/markets/services/optionsSurface";
+import {
+  computeBlack76Greeks,
+  computeOptionsSurface,
+} from "../src/packs/markets/services/optionsSurface";
 import type { AppBindings } from "../src/types";
 
 const SAMPLE_DERIBIT = {
@@ -160,5 +163,126 @@ describe("Deribit options volatility surface", () => {
 
     const fail = await app.request("http://localhost/v1/options/surface?currency=ETH");
     expect(fail.status).toBe(502);
+  });
+
+  it("computes Black-76 delta and gamma accurately and returns null below 0.25 DTE", () => {
+    const call = computeBlack76Greeks(100_000, 100_000, 50, 30, "C");
+    const put = computeBlack76Greeks(100_000, 100_000, 50, 30, "P");
+    expect(call).not.toBeNull();
+    expect(put).not.toBeNull();
+    expect(call!.delta).toBeCloseTo(0.52857, 4);
+    expect(put!.delta).toBeCloseTo(-0.47143, 4);
+    expect(call!.delta - put!.delta).toBeCloseTo(1, 6);
+    expect(call!.gamma).toBeCloseTo(put!.gamma, 9);
+    expect(call!.gamma).toBeGreaterThan(0);
+
+    expect(computeBlack76Greeks(100_000, 100_000, 50, 0.24, "C")).toBeNull();
+    expect(computeBlack76Greeks(0, 100_000, 50, 30, "C")).toBeNull();
+    expect(computeBlack76Greeks(100_000, 100_000, 0, 30, "C")).toBeNull();
+  });
+
+  it("computes 25-delta rr25/bf25 with per-expiry forward basis, rejects out-of-band wings, and computes implied move", () => {
+    const nowMs = Date.UTC(2026, 10, 22, 8, 0, 0);
+    // SAMPLE_DERIBIT has 5 DTE 90k/110k wings (~6 delta < 0.15) -> rr25/bf25 must be null, variance 30d IV = 57.88%
+    const sampleSurface = computeOptionsSurface(
+      "BTC",
+      parseDeribitOptions(SAMPLE_DERIBIT, "BTC"),
+      nowMs
+    );
+    expect(sampleSurface.term_structure[0]?.forward_price).toBe(100_000);
+    expect(sampleSurface.term_structure[0]?.implied_move_pct).toBe(5.97);
+    expect(sampleSurface.term_structure[0]?.rr25_iv_pts).toBeNull();
+    expect(sampleSurface.term_structure[0]?.bf25_iv_pts).toBeNull();
+    expect(sampleSurface.vol_regime.front_rr25_iv_pts).toBeNull();
+    expect(sampleSurface.vol_regime.front_bf25_iv_pts).toBeNull();
+    expect(sampleSurface.vol_regime.iv_30d_variance_interp_pct).toBe(57.88);
+    expect(sampleSurface.nearest_major_expiry?.implied_move_pct).toBe(5.97);
+
+    // 30-DTE chain with +2% forward contango (F=102,000 vs spot=100,000) and valid 25-delta strikes
+    const chain = parseDeribitOptions(
+      {
+        result: [
+          { instrument_name: "BTC-29NOV26-100000-C", mark_iv: 50, open_interest: 100, volume: 10, underlying_price: 100_000 },
+          { instrument_name: "BTC-22DEC26-92000-P", mark_iv: 60, open_interest: 400, volume: 50, underlying_price: 102_000 },
+          { instrument_name: "BTC-22DEC26-100000-C", mark_iv: 55, open_interest: 600, volume: 80, underlying_price: 102_000 },
+          { instrument_name: "BTC-22DEC26-100000-P", mark_iv: 55, open_interest: 400, volume: 60, underlying_price: 102_000 },
+          { instrument_name: "BTC-22DEC26-114000-C", mark_iv: 54, open_interest: 500, volume: 70, underlying_price: 102_000 },
+        ],
+      },
+      "BTC"
+    );
+    const surface = computeOptionsSurface("BTC", chain, nowMs);
+    const decSlice = surface.term_structure.find((s) => s.expiry_code === "22DEC26");
+    expect(decSlice?.forward_price).toBe(102_000);
+    expect(decSlice?.rr25_iv_pts).toBe(6);
+    expect(decSlice?.bf25_iv_pts).toBe(2);
+    // Exact 30.00 DTE slice returns its exact ATM IV (55%)
+    expect(surface.vol_regime.iv_30d_variance_interp_pct).toBe(55);
+  });
+
+  it("returns null for iv_30d_variance_interp_pct when 30 DTE is unbracketed or lower leg is <0.25 DTE", () => {
+    const nowMs = Date.UTC(2026, 10, 22, 6, 0, 0); // 22NOV26 08:00Z is 0.08 DTE (< 0.25)
+    const unbracketed = parseDeribitOptions(
+      {
+        result: [
+          { instrument_name: "BTC-22NOV26-100000-C", mark_iv: 90, open_interest: 50, volume: 5, underlying_price: 100_000 },
+          { instrument_name: "BTC-05JAN27-100000-C", mark_iv: 58, open_interest: 500, volume: 50, underlying_price: 100_000 },
+        ],
+      },
+      "BTC"
+    );
+    const surface = computeOptionsSurface("BTC", unbracketed, nowMs);
+    expect(surface.vol_regime.iv_30d_variance_interp_pct).toBeNull();
+    expect(surface.term_structure[0]?.rr25_iv_pts).toBeNull();
+    expect(surface.term_structure[0]?.bf25_iv_pts).toBeNull();
+  });
+
+  it("computes nearest_major_expiry GEX (OI * gamma * F^2 * 0.01) and returns null for <0.25 DTE or missing IVs", () => {
+    const nowMs = Date.UTC(2026, 10, 22, 8, 0, 0);
+    const surface = computeOptionsSurface(
+      "BTC",
+      parseDeribitOptions(SAMPLE_DERIBIT, "BTC"),
+      nowMs
+    );
+    const gex = surface.nearest_major_expiry?.gex;
+    expect(gex).not.toBeNull();
+    expect(gex?.convention).toBe("CALL_MINUS_PUT_OI_GAMMA");
+    expect(gex?.forward_price).toBe(100_000);
+    // 27NOV26 has larger call OI (500 @ 100k + 900 @ 110k) than put OI (300 @ 100k + 400 @ 90k) -> positive net GEX
+    expect(gex!.net_call_minus_put_usd_per_1pct).toBeGreaterThan(0);
+    expect(gex!.gross_gamma_usd_per_1pct).toBeGreaterThan(gex!.net_call_minus_put_usd_per_1pct);
+    expect(gex!.top_gamma_strikes.length).toBeLessThanOrEqual(3);
+    expect(gex!.top_gamma_strikes[0]?.strike).toBe(100_000);
+
+    // <0.25 DTE only expiry -> gex is null
+    const dyingNow = Date.UTC(2026, 10, 27, 4, 0, 0); // 4 hours = 0.17 DTE
+    const dying = computeOptionsSurface(
+      "BTC",
+      parseDeribitOptions(
+        {
+          result: [
+            { instrument_name: "BTC-27NOV26-100000-C", mark_iv: 80, open_interest: 500, volume: 10, underlying_price: 100_000 },
+          ],
+        },
+        "BTC"
+      ),
+      dyingNow
+    );
+    expect(dying.nearest_major_expiry?.gex).toBeNull();
+
+    // Positive OI but missing mark_iv -> gex must be null (never synthetic $0)
+    const noIv = computeOptionsSurface(
+      "BTC",
+      parseDeribitOptions(
+        {
+          result: [
+            { instrument_name: "BTC-27NOV26-100000-C", mark_iv: null, open_interest: 500, volume: 10, underlying_price: 100_000 },
+          ],
+        },
+        "BTC"
+      ),
+      nowMs
+    );
+    expect(noIv.nearest_major_expiry?.gex).toBeNull();
   });
 });

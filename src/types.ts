@@ -427,13 +427,17 @@ export interface OptionsExpirySlice {
   expiry_code: string;
   expiry_iso: string;
   dte_days: number;
+  forward_price: number;
   contract_count: number;
   atm_strike: number | null;
   atm_iv_pct: number | null;
+  implied_move_pct: number | null;
   call_oi: number;
   put_oi: number;
   put_call_oi_ratio: number | null;
   otm_skew_iv_pts: number | null;
+  rr25_iv_pts: number | null;
+  bf25_iv_pts: number | null;
 }
 
 export interface OptionsStrikeWall {
@@ -441,6 +445,23 @@ export interface OptionsStrikeWall {
   open_interest: number;
   open_interest_usd: number | null;
   distance_from_spot_pct: number | null;
+}
+
+export interface OptionsGammaStrike {
+  strike: number;
+  net_gamma_usd_per_1pct: number;
+  gross_gamma_usd_per_1pct: number;
+  call_oi: number;
+  put_oi: number;
+  distance_from_spot_pct: number | null;
+}
+
+export interface OptionsGexSummary {
+  convention: "CALL_MINUS_PUT_OI_GAMMA";
+  forward_price: number;
+  net_call_minus_put_usd_per_1pct: number;
+  gross_gamma_usd_per_1pct: number;
+  top_gamma_strikes: OptionsGammaStrike[];
 }
 
 export interface OptionsSurfaceResponse {
@@ -461,19 +482,24 @@ export interface OptionsSurfaceResponse {
   vol_regime: {
     front_atm_iv_pct: number | null;
     mid_30d_atm_iv_pct: number | null;
+    iv_30d_variance_interp_pct: number | null;
     term_slope_iv_pts: number | null;
     structure: VolTermStructure;
     front_skew_iv_pts: number | null;
+    front_rr25_iv_pts: number | null;
+    front_bf25_iv_pts: number | null;
     skew_regime: SkewRegime;
   };
   nearest_major_expiry: {
     expiry_code: string;
     expiry_iso: string;
     dte_days: number;
+    implied_move_pct: number | null;
     max_pain_strike: number | null;
     max_pain_distance_pct: number | null;
     top_call_walls: OptionsStrikeWall[];
     top_put_walls: OptionsStrikeWall[];
+    gex: OptionsGexSummary | null;
   } | null;
   term_structure: OptionsExpirySlice[];
   metadata: {
