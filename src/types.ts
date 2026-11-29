@@ -70,6 +70,8 @@ export interface DexScreenerAggregated {
   earliestPairCreatedAt?: string | null;
 }
 
+export type SolanaTokenStandard = "SPL_TOKEN" | "TOKEN_2022" | "UNKNOWN";
+
 export interface SolanaSafetyResponse {
   mint: string;
   symbol: string | null;
@@ -78,6 +80,9 @@ export interface SolanaSafetyResponse {
   risk_tier: RiskTier;
   flags: string[];
   security: {
+    token_program: string | null;
+    token_standard: SolanaTokenStandard;
+    token_2022_extension_risks: string[];
     rugcheck_score: number | null;
     rugcheck_score_normalized: number | null;
     lp_locked_pct: number | null;

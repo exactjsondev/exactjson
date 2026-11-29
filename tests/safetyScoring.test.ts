@@ -186,6 +186,59 @@ describe("safetyScoring", () => {
     const smallRes = computeSolanaSafety(SOL_MINT, deepClmmRug, smallPoolDex);
     expect(smallRes.flags).toContain("LOW_LP_LOCK");
   });
+
+  it("classifies SPL_TOKEN, clean TOKEN_2022 (+0 risk), risky Token-2022 extensions, and UNKNOWN token programs", () => {
+    const splRes = computeSolanaSafety(SOL_MINT, HEALTHY_RUG, HEALTHY_DEX);
+    expect(splRes.security.token_program).toBe("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+    expect(splRes.security.token_standard).toBe("SPL_TOKEN");
+    expect(splRes.security.token_2022_extension_risks).toEqual([]);
+    expect(splRes.flags).not.toContain("TOKEN_2022_PROGRAM");
+
+    const cleanToken2022: RugCheckSummary = {
+      ...HEALTHY_RUG,
+      tokenProgram: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      risks: [],
+    };
+    const pyusdRes = computeSolanaSafety(SOL_MINT, cleanToken2022, HEALTHY_DEX);
+    expect(pyusdRes.security.token_program).toBe("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+    expect(pyusdRes.security.token_standard).toBe("TOKEN_2022");
+    expect(pyusdRes.security.token_2022_extension_risks).toEqual([]);
+    expect(pyusdRes.flags).toContain("TOKEN_2022_PROGRAM");
+    expect(pyusdRes.flags).not.toContain("TOKEN_2022_RISKY_EXTENSIONS");
+    expect(pyusdRes.risk_score).toBe(2);
+
+    const riskyToken2022: RugCheckSummary = {
+      ...cleanToken2022,
+      risks: [
+        { name: "Permanent Delegate", description: "Can seize or burn tokens", level: "info", score: 0 },
+        { name: "Transfer Hook", description: "Custom transfer hook program", level: "info", score: 0 },
+        { name: "Permanent Delegate", description: "Duplicate entry", level: "info", score: 0 },
+        { name: "Non Transferable", description: "Soulbound token", level: "info", score: 0 },
+      ],
+    };
+    const riskyRes = computeSolanaSafety(SOL_MINT, riskyToken2022, HEALTHY_DEX);
+    expect(riskyRes.security.token_standard).toBe("TOKEN_2022");
+    expect(riskyRes.security.token_2022_extension_risks).toEqual([
+      "Permanent Delegate",
+      "Transfer Hook",
+      "Non Transferable",
+    ]);
+    expect(riskyRes.flags).toContain("TOKEN_2022_PROGRAM");
+    expect(riskyRes.flags).toContain("TOKEN_2022_RISKY_EXTENSIONS");
+    expect(riskyRes.risk_score).toBe(17);
+
+    const unknownProg = parseRugCheckSummary(SOL_MINT, {
+      score: 10,
+      score_normalised: 4,
+      lpLockedPct: 98.5,
+      tokenProgram: "   ",
+      risks: [],
+    });
+    expect(unknownProg.tokenProgram).toBeNull();
+    const unknownRes = computeSolanaSafety(SOL_MINT, unknownProg, HEALTHY_DEX);
+    expect(unknownRes.security.token_program).toBeNull();
+    expect(unknownRes.security.token_standard).toBe("UNKNOWN");
+  });
 });
 
 describe("solanaSafetyHandler", () => {

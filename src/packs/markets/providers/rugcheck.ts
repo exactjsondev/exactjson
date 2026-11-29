@@ -83,8 +83,14 @@ export function parseRugCheckSummary(mint: string, raw: unknown): RugCheckSummar
     rawScore: toFiniteNumber(obj.score),
     scoreNormalised: toFiniteNumber(obj.score_normalised),
     lpLockedPct: extractLpLockedPct(obj),
-    tokenProgram: typeof obj.tokenProgram === "string" ? obj.tokenProgram : null,
-    tokenType: typeof obj.tokenType === "string" ? obj.tokenType : null,
+    tokenProgram:
+      typeof obj.tokenProgram === "string" && obj.tokenProgram.trim().length > 0
+        ? obj.tokenProgram.trim()
+        : null,
+    tokenType:
+      typeof obj.tokenType === "string" && obj.tokenType.trim().length > 0
+        ? obj.tokenType.trim()
+        : null,
     risks,
   };
 }

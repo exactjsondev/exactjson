@@ -4,7 +4,19 @@ import type {
   RiskTier,
   RugCheckSummary,
   SolanaSafetyResponse,
+  SolanaTokenStandard,
 } from "../../../types";
+
+const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const TOKEN_2022_EXTENSION_RE =
+  /\b(?:transfer\s+hook|permanent\s+delegate|transfer\s+fee|non[-\s]?transferable|default\s+account\s+state)\b/i;
+
+function classifyTokenStandard(tokenProgram: string | null): SolanaTokenStandard {
+  if (tokenProgram === SPL_TOKEN_PROGRAM_ID) return "SPL_TOKEN";
+  if (tokenProgram === TOKEN_2022_PROGRAM_ID) return "TOKEN_2022";
+  return "UNKNOWN";
+}
 
 export function classifyRiskTier(score: number): RiskTier {
   if (score <= 24) return "LOW";
@@ -52,7 +64,15 @@ export function computeSolanaSafety(
     score += Math.min(50, Math.round(rugcheck.rawScore / 100));
   }
 
-  // 2. Risk item severity counts & key authority flags from RugCheck
+  // 2. Risk item severity counts, key authority flags & Token-2022 extensions from RugCheck
+  const tokenProgram =
+    typeof rugcheck.tokenProgram === "string" && rugcheck.tokenProgram.trim().length > 0
+      ? rugcheck.tokenProgram.trim()
+      : null;
+  const tokenStandard = classifyTokenStandard(tokenProgram);
+  const token2022ExtensionRisks: string[] = [];
+  const seenExtensionRisks = new Set<string>();
+
   let dangerCount = 0;
   let warnCount = 0;
   let mintAuthorityFlagged = false;
@@ -69,6 +89,18 @@ export function computeSolanaSafety(
     if (label.includes("mint authority")) mintAuthorityFlagged = true;
     if (label.includes("freeze authority")) freezeAuthorityFlagged = true;
     if (label.includes("mutable metadata")) mutableMetadataFlagged = true;
+    if (TOKEN_2022_EXTENSION_RE.test(label) && !seenExtensionRisks.has(risk.name)) {
+      seenExtensionRisks.add(risk.name);
+      token2022ExtensionRisks.push(risk.name);
+    }
+  }
+
+  if (tokenStandard === "TOKEN_2022") {
+    flags.push("TOKEN_2022_PROGRAM");
+  }
+  if (token2022ExtensionRisks.length > 0) {
+    score += 15;
+    flags.push("TOKEN_2022_RISKY_EXTENSIONS");
   }
 
   if (dangerCount > 0) {
@@ -148,6 +180,9 @@ export function computeSolanaSafety(
     risk_tier: riskTier,
     flags,
     security: {
+      token_program: tokenProgram,
+      token_standard: tokenStandard,
+      token_2022_extension_risks: token2022ExtensionRisks,
       rugcheck_score: rugcheck.rawScore,
       rugcheck_score_normalized: rugcheck.scoreNormalised,
       lp_locked_pct: lpLockedPct,
