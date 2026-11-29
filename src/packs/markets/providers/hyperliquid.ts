@@ -73,6 +73,7 @@ interface RawAssetCtx {
   oraclePx?: unknown;
   markPx?: unknown;
   midPx?: unknown;
+  impactPxs?: unknown;
 }
 
 interface RawL2Level {
@@ -118,6 +119,15 @@ export function indexMetaAndAssetCtxs(raw: unknown): Map<string, HyperliquidAsse
       continue;
     }
 
+    let impactBidPx: number | null = null;
+    let impactAskPx: number | null = null;
+    if (Array.isArray(ctx.impactPxs) && ctx.impactPxs.length >= 2) {
+      const bid = toFiniteNumber(ctx.impactPxs[0]);
+      const ask = toFiniteNumber(ctx.impactPxs[1]);
+      impactBidPx = bid !== null && bid > 0 ? bid : null;
+      impactAskPx = ask !== null && ask > 0 ? ask : null;
+    }
+
     const entry: HyperliquidAssetEntry = {
       canonicalName: item.name,
       maxLeverage: toFiniteNumber(item.maxLeverage),
@@ -131,6 +141,8 @@ export function indexMetaAndAssetCtxs(raw: unknown): Map<string, HyperliquidAsse
         oraclePx: toFiniteNumber(ctx.oraclePx),
         markPx: toFiniteNumber(ctx.markPx),
         midPx: toFiniteNumber(ctx.midPx),
+        impactBidPx,
+        impactAskPx,
       },
     };
 

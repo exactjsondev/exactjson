@@ -9,6 +9,8 @@ import type {
 } from "../../../types";
 
 const TOP_LEVELS_COUNT = 5;
+const VISIBLE_L2_LEVELS_COUNT = 20;
+const DEPTH_BAND_BPS = 10;
 const HOURS_PER_YEAR = 24 * 365;
 const NEUTRAL_FUNDING_THRESHOLD = 0.000005;
 
@@ -43,6 +45,64 @@ function sumTopDepthUsd(levels: readonly HyperliquidBookLevel[], count: number):
     const notional = level.px * level.sz;
     if (Number.isFinite(notional) && notional >= 0) {
       total += notional;
+    }
+  }
+  return roundTo(total, 2);
+}
+
+function computeVisibleBookSpanBps(
+  levels: readonly HyperliquidBookLevel[],
+  refMid: number | null,
+  side: "bid" | "ask"
+): number | null {
+  if (refMid === null || !Number.isFinite(refMid) || refMid <= 0) return null;
+  const slice = levels.slice(0, VISIBLE_L2_LEVELS_COUNT);
+  if (slice.length === 0) return null;
+
+  let extremePx: number | null = null;
+  for (const level of slice) {
+    if (!Number.isFinite(level.px) || level.px <= 0) continue;
+    if (extremePx === null) {
+      extremePx = level.px;
+    } else if (side === "bid" && level.px < extremePx) {
+      extremePx = level.px;
+    } else if (side === "ask" && level.px > extremePx) {
+      extremePx = level.px;
+    }
+  }
+  if (extremePx === null) return null;
+
+  const spanBps =
+    side === "bid"
+      ? ((refMid - extremePx) / refMid) * 10_000
+      : ((extremePx - refMid) / refMid) * 10_000;
+  return roundTo(Math.max(0, spanBps), 4);
+}
+
+function sumDepthWithinBpsUsd(
+  levels: readonly HyperliquidBookLevel[],
+  refMid: number | null,
+  maxBps: number,
+  side: "bid" | "ask"
+): number | null {
+  if (refMid === null || !Number.isFinite(refMid) || refMid <= 0) return null;
+  const slice = levels.slice(0, VISIBLE_L2_LEVELS_COUNT);
+  if (slice.length === 0) return null;
+
+  let total = 0;
+  for (const level of slice) {
+    if (!Number.isFinite(level.px) || !Number.isFinite(level.sz) || level.px <= 0 || level.sz <= 0) {
+      continue;
+    }
+    const distBps =
+      side === "bid"
+        ? ((refMid - level.px) / refMid) * 10_000
+        : ((level.px - refMid) / refMid) * 10_000;
+    if (distBps <= maxBps + 1e-9) {
+      const notional = level.px * level.sz;
+      if (Number.isFinite(notional) && notional >= 0) {
+        total += notional;
+      }
     }
   }
   return roundTo(total, 2);
@@ -174,6 +234,19 @@ export function computePerpsSnapshot(
 
   const bidDepth5Usd = sumTopDepthUsd(book.bids, TOP_LEVELS_COUNT);
   const askDepth5Usd = sumTopDepthUsd(book.asks, TOP_LEVELS_COUNT);
+  const visibleDepth20BidUsd = sumTopDepthUsd(book.bids, VISIBLE_L2_LEVELS_COUNT);
+  const visibleDepth20AskUsd = sumTopDepthUsd(book.asks, VISIBLE_L2_LEVELS_COUNT);
+  const visibleBookSpanBidBps = computeVisibleBookSpanBps(book.bids, slippageRefMid, "bid");
+  const visibleBookSpanAskBps = computeVisibleBookSpanBps(book.asks, slippageRefMid, "ask");
+  const depth10BpsBidUsd = sumDepthWithinBpsUsd(book.bids, slippageRefMid, DEPTH_BAND_BPS, "bid");
+  const depth10BpsAskUsd = sumDepthWithinBpsUsd(book.asks, slippageRefMid, DEPTH_BAND_BPS, "ask");
+  const depth10BpsCappedByL2 =
+    (book.bids.length >= VISIBLE_L2_LEVELS_COUNT &&
+      visibleBookSpanBidBps !== null &&
+      visibleBookSpanBidBps < DEPTH_BAND_BPS) ||
+    (book.asks.length >= VISIBLE_L2_LEVELS_COUNT &&
+      visibleBookSpanAskBps !== null &&
+      visibleBookSpanAskBps < DEPTH_BAND_BPS);
 
   const totalDepth5 =
     bidDepth5Usd !== null && askDepth5Usd !== null ? bidDepth5Usd + askDepth5Usd : null;
@@ -205,6 +278,8 @@ export function computePerpsSnapshot(
       open_interest_usd: openInterestUsd,
       volume_to_oi_ratio: volumeToOiRatio,
       max_leverage: entry.maxLeverage !== null ? Math.round(entry.maxLeverage) : null,
+      impact_bid_px: ctx.impactBidPx ?? null,
+      impact_ask_px: ctx.impactAskPx ?? null,
     },
     funding: {
       hourly_rate: ctx.funding,
@@ -221,6 +296,13 @@ export function computePerpsSnapshot(
       imbalance_5: imbalance5,
       slippage_10k_buy_bps: slippage10kBuyBps,
       slippage_10k_sell_bps: slippage10kSellBps,
+      visible_depth_20_bid_usd: visibleDepth20BidUsd,
+      visible_depth_20_ask_usd: visibleDepth20AskUsd,
+      visible_book_span_bid_bps: visibleBookSpanBidBps,
+      visible_book_span_ask_bps: visibleBookSpanAskBps,
+      depth_10bps_bid_usd: depth10BpsBidUsd,
+      depth_10bps_ask_usd: depth10BpsAskUsd,
+      depth_10bps_capped_by_l2: depth10BpsCappedByL2,
       levels_sampled: levelsSampled,
     },
     metadata: {

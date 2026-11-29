@@ -152,6 +152,98 @@ describe("perpMetrics", () => {
     expect(parsedBook.asks.length).toBe(1);
     expect(parsedBook.asks[0]?.px).toBe(0.0181);
   });
+
+  it("parses Hyperliquid impactPxs and computes 20-level L2 span, 10bps depth, and L2 cap flag", () => {
+    const map = indexMetaAndAssetCtxs([
+      {
+        universe: [
+          { name: "BTC", maxLeverage: 50, szDecimals: 5 },
+          { name: "SOL", maxLeverage: 20, szDecimals: 2 },
+        ],
+      },
+      [
+        {
+          markPx: "100000",
+          oraclePx: "100000",
+          midPx: "100000",
+          funding: "0.00001",
+          openInterest: "100",
+          impactPxs: ["99998.5", "100001.5"],
+        },
+        {
+          markPx: "100",
+          oraclePx: "100",
+          midPx: "100",
+          funding: "0.00001",
+          openInterest: "1000",
+          impactPxs: null,
+        },
+      ],
+    ]);
+
+    const btcEntry = map.get("btc")!;
+    expect(btcEntry.ctx.impactBidPx).toBe(99_998.5);
+    expect(btcEntry.ctx.impactAskPx).toBe(100_001.5);
+    expect(map.get("sol")!.ctx.impactBidPx).toBeNull();
+    expect(map.get("sol")!.ctx.impactAskPx).toBeNull();
+
+    // 20-level tight BTC book spanning 2 bps (< 10 bps) -> capped by 20-level L2 window
+    const tightBids = Array.from({ length: 20 }, (_, i) => ({
+      px: 99_999 - i,
+      sz: 1,
+      n: 1,
+    }));
+    const tightAsks = Array.from({ length: 20 }, (_, i) => ({
+      px: 100_001 + i,
+      sz: 1,
+      n: 1,
+    }));
+    const tightRes = computePerpsSnapshot(btcEntry, {
+      coin: "BTC",
+      time: 1_700_000_000_000,
+      bids: tightBids,
+      asks: tightAsks,
+    });
+    expect(tightRes.market.impact_bid_px).toBe(99_998.5);
+    expect(tightRes.market.impact_ask_px).toBe(100_001.5);
+    expect(tightRes.orderbook.visible_book_span_bid_bps).toBe(2);
+    expect(tightRes.orderbook.visible_book_span_ask_bps).toBe(2);
+    expect(tightRes.orderbook.depth_10bps_bid_usd).toBe(tightRes.orderbook.visible_depth_20_bid_usd);
+    expect(tightRes.orderbook.depth_10bps_ask_usd).toBe(tightRes.orderbook.visible_depth_20_ask_usd);
+    expect(tightRes.orderbook.depth_10bps_capped_by_l2).toBe(true);
+
+    // 20-level wide SOL book spanning 200 bps (>= 10 bps) -> NOT capped; 10bps band stops at 99.9 / 100.1
+    const wideBids = Array.from({ length: 20 }, (_, i) => ({
+      px: Number((99.9 - i * 0.1).toFixed(2)),
+      sz: 10,
+      n: 1,
+    }));
+    const wideAsks = Array.from({ length: 20 }, (_, i) => ({
+      px: Number((100.1 + i * 0.1).toFixed(2)),
+      sz: 10,
+      n: 1,
+    }));
+    const wideRes = computePerpsSnapshot(map.get("sol")!, {
+      coin: "SOL",
+      time: 1_700_000_000_000,
+      bids: wideBids,
+      asks: wideAsks,
+    });
+    expect(wideRes.orderbook.visible_book_span_bid_bps).toBe(200);
+    expect(wideRes.orderbook.visible_book_span_ask_bps).toBe(200);
+    expect(wideRes.orderbook.depth_10bps_bid_usd).toBe(999);
+    expect(wideRes.orderbook.depth_10bps_ask_usd).toBe(1001);
+    expect(wideRes.orderbook.depth_10bps_capped_by_l2).toBe(false);
+
+    // Thin book with < 20 total levels and empty book must never report capped_by_l2 = true
+    const thinRes = computePerpsSnapshot(BTC_ENTRY, BTC_BOOK);
+    expect(thinRes.orderbook.depth_10bps_capped_by_l2).toBe(false);
+    const emptyRes = computePerpsSnapshot(BTC_ENTRY, { coin: "BTC", time: null, bids: [], asks: [] });
+    expect(emptyRes.orderbook.visible_depth_20_bid_usd).toBeNull();
+    expect(emptyRes.orderbook.visible_book_span_bid_bps).toBeNull();
+    expect(emptyRes.orderbook.depth_10bps_bid_usd).toBeNull();
+    expect(emptyRes.orderbook.depth_10bps_capped_by_l2).toBe(false);
+  });
 });
 
 describe("perpsSnapshotHandler", () => {

@@ -117,6 +117,8 @@ export interface HyperliquidAssetCtx {
   oraclePx: number | null;
   markPx: number | null;
   midPx: number | null;
+  impactBidPx?: number | null;
+  impactAskPx?: number | null;
 }
 
 export interface HyperliquidAssetEntry {
@@ -153,6 +155,8 @@ export interface PerpsSnapshotResponse {
     open_interest_usd: number | null;
     volume_to_oi_ratio: number | null;
     max_leverage: number | null;
+    impact_bid_px: number | null;
+    impact_ask_px: number | null;
   };
   funding: {
     hourly_rate: number | null;
@@ -169,6 +173,13 @@ export interface PerpsSnapshotResponse {
     imbalance_5: number | null;
     slippage_10k_buy_bps: number | null;
     slippage_10k_sell_bps: number | null;
+    visible_depth_20_bid_usd: number | null;
+    visible_depth_20_ask_usd: number | null;
+    visible_book_span_bid_bps: number | null;
+    visible_book_span_ask_bps: number | null;
+    depth_10bps_bid_usd: number | null;
+    depth_10bps_ask_usd: number | null;
+    depth_10bps_capped_by_l2: boolean;
     levels_sampled: number;
   };
   metadata: {
@@ -205,6 +216,8 @@ export interface PerpsScreenerResponse {
     total_open_interest_usd: number;
     total_volume_24h_usd: number;
     median_funding_annualized_pct: number | null;
+    oi_weighted_funding_annualized_pct: number | null;
+    top3_oi_share_pct: number | null;
     positive_funding_count: number;
     negative_funding_count: number;
     neutral_funding_count: number;
@@ -213,6 +226,8 @@ export interface PerpsScreenerResponse {
   lowest_funding: ScreenerMarketItem[];
   widest_basis: ScreenerMarketItem[];
   highest_turnover: ScreenerMarketItem[];
+  top_gainers_24h: ScreenerMarketItem[];
+  top_losers_24h: ScreenerMarketItem[];
   metadata: {
     fetched_at: string;
     sources: string[];
@@ -249,6 +264,11 @@ export interface FundingArbOpportunity {
   highest_funding_venue: PerpVenueName;
   lowest_funding_venue: PerpVenueName;
   mark_price_spread_bps: number | null;
+  entry_basis_edge_bps: number | null;
+  estimated_roundtrip_fees_bps: number;
+  hourly_carry_bps: number;
+  breakeven_hours: number | null;
+  net_7d_carry_bps: number;
   min_open_interest_usd: number | null;
   max_open_interest_usd: number | null;
   venues: Partial<Record<PerpVenueName, FundingArbVenueQuote>>;
@@ -266,6 +286,7 @@ export interface FundingArbResponse {
   metadata: {
     fetched_at: string;
     sources: string[];
+    fee_model: string;
     disclaimer: string;
   };
 }

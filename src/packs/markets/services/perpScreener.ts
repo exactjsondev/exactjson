@@ -48,6 +48,9 @@ export function computePerpsScreener(
 
   let totalOiUsd = 0;
   let totalVolUsd = 0;
+  let weightedFundingNum = 0;
+  let weightedFundingDenom = 0;
+  const positiveOis: number[] = [];
   let positiveCount = 0;
   let negativeCount = 0;
   let neutralCount = 0;
@@ -62,7 +65,10 @@ export function computePerpsScreener(
         : null;
     const volUsd = ctx.dayNtlVlm !== null ? roundTo(ctx.dayNtlVlm, 2) : null;
 
-    if (oiUsd !== null && oiUsd > 0) totalOiUsd += oiUsd;
+    if (oiUsd !== null && oiUsd > 0) {
+      totalOiUsd += oiUsd;
+      positiveOis.push(oiUsd);
+    }
     if (volUsd !== null && volUsd > 0) totalVolUsd += volUsd;
 
     const fundingAnnualized =
@@ -74,6 +80,10 @@ export function computePerpsScreener(
 
     if (fundingAnnualized !== null) {
       allAnnualizedFunding.push(fundingAnnualized);
+      if (oiUsd !== null && oiUsd > 0) {
+        weightedFundingNum += oiUsd * fundingAnnualized;
+        weightedFundingDenom += oiUsd;
+      }
     }
 
     if ((oiUsd ?? 0) < minOiUsd) continue;
@@ -132,6 +142,25 @@ export function computePerpsScreener(
     .sort((a, b) => (b.volume_to_oi_ratio ?? 0) - (a.volume_to_oi_ratio ?? 0))
     .slice(0, limit);
 
+  const moverLimit = Math.min(limit, 5);
+  const topGainers24h = qualifying
+    .filter((m) => m.price_change_24h_pct !== null && m.price_change_24h_pct > 0)
+    .sort((a, b) => (b.price_change_24h_pct ?? 0) - (a.price_change_24h_pct ?? 0))
+    .slice(0, moverLimit);
+
+  const topLosers24h = qualifying
+    .filter((m) => m.price_change_24h_pct !== null && m.price_change_24h_pct < 0)
+    .sort((a, b) => (a.price_change_24h_pct ?? 0) - (b.price_change_24h_pct ?? 0))
+    .slice(0, moverLimit);
+
+  const oiWeightedFundingPct =
+    weightedFundingDenom > 0 ? roundTo(weightedFundingNum / weightedFundingDenom, 4) : null;
+  const top3OiSum = positiveOis
+    .sort((a, b) => b - a)
+    .slice(0, 3)
+    .reduce((acc, v) => acc + v, 0);
+  const top3OiSharePct = totalOiUsd > 0 ? roundTo((top3OiSum / totalOiUsd) * 100, 2) : null;
+
   return {
     venue: "hyperliquid",
     filters: {
@@ -144,6 +173,8 @@ export function computePerpsScreener(
       total_open_interest_usd: roundTo(totalOiUsd, 2) ?? 0,
       total_volume_24h_usd: roundTo(totalVolUsd, 2) ?? 0,
       median_funding_annualized_pct: computeMedian(allAnnualizedFunding),
+      oi_weighted_funding_annualized_pct: oiWeightedFundingPct,
+      top3_oi_share_pct: top3OiSharePct,
       positive_funding_count: positiveCount,
       negative_funding_count: negativeCount,
       neutral_funding_count: neutralCount,
@@ -152,6 +183,8 @@ export function computePerpsScreener(
     lowest_funding: lowestFunding,
     widest_basis: widestBasis,
     highest_turnover: highestTurnover,
+    top_gainers_24h: topGainers24h,
+    top_losers_24h: topLosers24h,
     metadata: {
       fetched_at: fetchedAtIso,
       sources: ["hyperliquid"],

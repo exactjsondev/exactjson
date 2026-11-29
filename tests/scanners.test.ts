@@ -80,6 +80,61 @@ describe("perpsScreener", () => {
     expect(res.widest_basis[0]?.coin).toBe("SOL");
     expect(res.highest_turnover[0]?.coin).toBe("SOL");
     expect(res.metadata.disclaimer).toBe(DISCLAIMER);
+
+    // OI-weighted funding, top3 OI share, and sign-filtered 24h movers (all positive -> top_losers_24h empty)
+    expect(res.market_summary.oi_weighted_funding_annualized_pct).not.toBeNull();
+    expect(res.market_summary.top3_oi_share_pct).toBe(100);
+    expect(res.top_gainers_24h.map((m) => m.coin)).toEqual(["SOL", "BTC"]);
+    expect(res.top_losers_24h).toEqual([]);
+  });
+
+  it("caps top_gainers_24h and top_losers_24h at Math.min(limit, 5) and computes OI concentration", () => {
+    const map = new Map<string, HyperliquidAssetEntry>();
+    for (let i = 1; i <= 7; i += 1) {
+      map.set(`gain${i}`, {
+        canonicalName: `GAIN${i}`,
+        maxLeverage: 10,
+        szDecimals: 2,
+        ctx: {
+          funding: 0.00001,
+          openInterest: i * 1_000_000,
+          prevDayPx: 1,
+          dayNtlVlm: 5_000_000,
+          premium: 0,
+          oraclePx: 1,
+          markPx: 1 + i * 0.02,
+          midPx: 1 + i * 0.02,
+        },
+      });
+      map.set(`loss${i}`, {
+        canonicalName: `LOSS${i}`,
+        maxLeverage: 10,
+        szDecimals: 2,
+        ctx: {
+          funding: -0.00001,
+          openInterest: 1_000_000,
+          prevDayPx: 1,
+          dayNtlVlm: 5_000_000,
+          premium: 0,
+          oraclePx: 1,
+          markPx: 1 - i * 0.02,
+          midPx: 1 - i * 0.02,
+        },
+      });
+    }
+
+    const res = computePerpsScreener(map, { minOiUsd: 500_000, limit: 10 });
+    expect(res.top_gainers_24h.length).toBe(5);
+    expect(res.top_losers_24h.length).toBe(5);
+    expect(res.top_gainers_24h[0]?.coin).toBe("GAIN7");
+    expect(res.top_losers_24h[0]?.coin).toBe("LOSS7");
+    expect(res.market_summary.top3_oi_share_pct).toBeLessThan(100);
+    expect(res.market_summary.top3_oi_share_pct).toBeGreaterThan(40);
+    expect(res.market_summary.oi_weighted_funding_annualized_pct).toBeGreaterThan(0);
+
+    const smallLimit = computePerpsScreener(map, { minOiUsd: 500_000, limit: 2 });
+    expect(smallLimit.top_gainers_24h.length).toBe(2);
+    expect(smallLimit.top_losers_24h.length).toBe(2);
   });
 
   it("validates query bounds and returns 400 on bad limit", async () => {
@@ -192,6 +247,11 @@ describe("fundingArb (Hyperliquid vs dYdX v4 vs Kraken Futures)", () => {
     expect(res.opportunities[0]?.asset).toBe("PEPE");
     expect(res.opportunities[0]?.spread_annualized_pct).toBe(52.56);
     expect(res.opportunities[0]?.mark_price_spread_bps).toBeNull();
+    expect(res.opportunities[0]?.entry_basis_edge_bps).toBeNull();
+    expect(res.opportunities[0]?.estimated_roundtrip_fees_bps).toBe(19);
+    expect(res.opportunities[0]?.hourly_carry_bps).toBeCloseTo(0.6, 4);
+    expect(res.opportunities[0]?.breakeven_hours).toBeCloseTo(31.67, 2);
+    expect(res.opportunities[0]?.net_7d_carry_bps).toBeCloseTo(81.8, 2);
 
     // BTC spread = 17.52 (kraken) - (-8.76) (dydx) = 26.28% APR across 3 venues
     const btc = res.opportunities.find((o) => o.asset === "BTC");
@@ -200,6 +260,12 @@ describe("fundingArb (Hyperliquid vs dYdX v4 vs Kraken Futures)", () => {
     expect(btc?.lowest_funding_venue).toBe("dydx");
     expect(btc?.spread_annualized_pct).toBe(26.28);
     expect(btc?.mark_price_spread_bps).toBe(5);
+    expect(btc?.entry_basis_edge_bps).toBe(5);
+    expect(btc?.estimated_roundtrip_fees_bps).toBe(20);
+    expect(btc?.hourly_carry_bps).toBeCloseTo(0.3, 4);
+    expect(btc?.breakeven_hours).toBe(50);
+    expect(btc?.net_7d_carry_bps).toBeCloseTo(35.4, 2);
+    expect(res.metadata.fee_model).toContain("4.5");
     expect(btc?.min_open_interest_usd).toBe(6_000_000);
     expect(btc?.max_open_interest_usd).toBe(30_000_000);
 
@@ -227,9 +293,41 @@ describe("fundingArb (Hyperliquid vs dYdX v4 vs Kraken Futures)", () => {
       { minOiUsd: 100_000, limit: 10 }
     );
     expect(tiedRes.opportunities[0]?.spread_annualized_pct).toBe(0);
+    expect(tiedRes.opportunities[0]?.breakeven_hours).toBeNull();
+    expect(tiedRes.opportunities[0]?.net_7d_carry_bps).toBe(-19);
     expect(tiedRes.opportunities[0]?.highest_funding_venue).not.toBe(
       tiedRes.opportunities[0]?.lowest_funding_venue
     );
+
+    // Negative entry basis headwind increases breakeven_hours and lowers net_7d_carry_bps; large positive basis clamps breakeven to 0
+    const headwindRes = computeFundingArb(
+      {
+        hyperliquid: new Map([
+          ["eth", { venue: "hyperliquid", symbol: "ETH", baseAsset: "ETH", scaledUnit: false, markPrice: 2997, hourlyFundingRate: 0.00005, openInterestUsd: 5_000_000, volume24hUsd: 10_000_000 }],
+        ]),
+        dydx: new Map([
+          ["eth", { venue: "dydx", symbol: "ETH-USD", baseAsset: "ETH", scaledUnit: false, markPrice: 3000, hourlyFundingRate: 0, openInterestUsd: 5_000_000, volume24hUsd: 10_000_000 }],
+        ]),
+      },
+      { minOiUsd: 100_000, limit: 10 }
+    );
+    expect(headwindRes.opportunities[0]?.entry_basis_edge_bps).toBe(-10);
+    expect(headwindRes.opportunities[0]?.breakeven_hours).toBe(58);
+    expect(headwindRes.opportunities[0]?.net_7d_carry_bps).toBe(55);
+
+    const tailwindRes = computeFundingArb(
+      {
+        hyperliquid: new Map([
+          ["eth", { venue: "hyperliquid", symbol: "ETH", baseAsset: "ETH", scaledUnit: false, markPrice: 3015, hourlyFundingRate: 0.00005, openInterestUsd: 5_000_000, volume24hUsd: 10_000_000 }],
+        ]),
+        dydx: new Map([
+          ["eth", { venue: "dydx", symbol: "ETH-USD", baseAsset: "ETH", scaledUnit: false, markPrice: 3000, hourlyFundingRate: 0, openInterestUsd: 5_000_000, volume24hUsd: 10_000_000 }],
+        ]),
+      },
+      { minOiUsd: 100_000, limit: 10 }
+    );
+    expect(tailwindRes.opportunities[0]?.entry_basis_edge_bps).toBe(50);
+    expect(tailwindRes.opportunities[0]?.breakeven_hours).toBe(0);
   });
 
   it("resolves lowercase ?coin=kpepe via Hyperliquid canonical name without breaking K* tickers", async () => {

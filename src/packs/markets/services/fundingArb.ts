@@ -11,6 +11,16 @@ import type {
 } from "../../../types";
 
 const HOURS_PER_YEAR = 24 * 365;
+const HOURS_PER_7D = 24 * 7;
+
+const PERP_TAKER_FEE_BPS: Readonly<Record<PerpVenueName, number>> = {
+  hyperliquid: 4.5,
+  dydx: 5.0,
+  kraken: 5.0,
+};
+
+const FUNDING_ARB_FEE_MODEL =
+  "Roundtrip taker fees 2*(short+long): hyperliquid 4.5bps, dydx 5.0bps, kraken 5.0bps per fill";
 
 export function hyperliquidToVenueMap(
   hlMap: Map<string, HyperliquidAssetEntry>
@@ -122,6 +132,7 @@ export function computeFundingArb(
     }
 
     const venuesRecord: Partial<Record<PerpVenueName, FundingArbVenueQuote>> = {};
+    const matchedByVenue = new Map<PerpVenueName, VenuePerpMarket>();
     const venueRates: Array<{ venue: PerpVenueName; apr: number }> = [];
 
     // Compare mark prices ONLY across unscaled 1:1 contracts (never mix 1000PEPE vs PEPE)
@@ -141,6 +152,7 @@ export function computeFundingArb(
         volume_24h_usd: m.volume24hUsd,
       };
 
+      matchedByVenue.set(m.venue, m);
       venueRates.push({ venue: m.venue, apr });
 
       if (!m.scaledUnit && m.markPrice !== null && m.markPrice > 0) {
@@ -173,6 +185,36 @@ export function computeFundingArb(
       }
     }
 
+    const shortLeg = matchedByVenue.get(highest.venue);
+    const longLeg = matchedByVenue.get(lowest.venue);
+    const entryBasisEdgeBps =
+      shortLeg &&
+      longLeg &&
+      !shortLeg.scaledUnit &&
+      !longLeg.scaledUnit &&
+      shortLeg.markPrice !== null &&
+      shortLeg.markPrice > 0 &&
+      longLeg.markPrice !== null &&
+      longLeg.markPrice > 0
+        ? roundTo(((shortLeg.markPrice - longLeg.markPrice) / longLeg.markPrice) * 10_000, 2)
+        : null;
+
+    const estimatedRoundtripFeesBps =
+      roundTo(2 * (PERP_TAKER_FEE_BPS[highest.venue] + PERP_TAKER_FEE_BPS[lowest.venue]), 2) ?? 0;
+    const rawHourlyCarryBps = (spreadApr / HOURS_PER_YEAR) * 100;
+    const hourlyCarryBps = roundTo(rawHourlyCarryBps, 4) ?? 0;
+    const basisEdgeForCarry = entryBasisEdgeBps ?? 0;
+    const breakevenHours =
+      rawHourlyCarryBps > 0
+        ? Math.max(
+            0,
+            roundTo((estimatedRoundtripFeesBps - basisEdgeForCarry) / rawHourlyCarryBps, 2) ?? 0
+          )
+        : null;
+    const net7dCarryBps =
+      roundTo(rawHourlyCarryBps * HOURS_PER_7D - estimatedRoundtripFeesBps + basisEdgeForCarry, 2) ??
+      0;
+
     allOpportunities.push({
       asset: matched[0]!.baseAsset,
       venues_compared: Object.keys(venuesRecord).length,
@@ -180,6 +222,11 @@ export function computeFundingArb(
       highest_funding_venue: highest.venue,
       lowest_funding_venue: lowest.venue,
       mark_price_spread_bps: markSpreadBps,
+      entry_basis_edge_bps: entryBasisEdgeBps,
+      estimated_roundtrip_fees_bps: estimatedRoundtripFeesBps,
+      hourly_carry_bps: hourlyCarryBps,
+      breakeven_hours: breakevenHours,
+      net_7d_carry_bps: net7dCarryBps,
       min_open_interest_usd: minOi,
       max_open_interest_usd: maxOi,
       venues: venuesRecord,
@@ -205,6 +252,7 @@ export function computeFundingArb(
     metadata: {
       fetched_at: fetchedAtIso,
       sources: activeVenues,
+      fee_model: FUNDING_ARB_FEE_MODEL,
       disclaimer: DISCLAIMER,
     },
   };
