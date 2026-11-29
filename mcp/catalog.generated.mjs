@@ -653,7 +653,7 @@ export const ENDPOINTS = [
     "pack": "world",
     "path": "/v1/aviation/airport-delays",
     "priceFormatted": "$0.01",
-    "description": "Decode live airport conditions and delay risk from NOAA AviationWeather METAR/TAF/SIGMET plus US FAA NAS Ground Stops and Closures into flight category (VFR/MVFR/IFR/LIFR) and dispatch status. Do NOT use for country entry/health travel advisories (use exactjson_travel_destination_brief) or drone GNSS storms (use exactjson_space_weather_gnss). Informational weather/hazard data only; never use as sole life-safety or flight-navigation source.",
+    "description": "Decode live airport METAR/TAF/SIGMET plus US FAA NAS Ground Stops and Closures into flight category, 6h/12h TAF trend, LLWS, fog/icing, and dispatch status. Do NOT use for country entry/health travel advisories (use exactjson_travel_destination_brief) or drone GNSS storms (use exactjson_space_weather_gnss). Informational weather/hazard data only; never use as sole life-safety or flight-navigation source.",
     "inputSchema": {
       "properties": {
         "airport": {
@@ -773,7 +773,7 @@ export const ENDPOINTS = [
     "pack": "world",
     "path": "/v1/solar/site-window",
     "priceFormatted": "$0.01",
-    "description": "Compute PV solar irradiance climatology (NASA POWER), 7-day low-wind/dry drone or agricultural spray operating windows (MET Norway), and exact UTC sunrise, sunset, and civil twilight for a site. Do NOT use for GNSS/geomagnetic storm checks (use exactjson_space_weather_gnss). Informational weather/hazard data only; never use as sole life-safety or flight-navigation source.",
+    "description": "Compute NASA POWER PV climatology, daytime-weighted 7-day PV yield, 1h-sliced wind/daylight/icing drone or ag spray windows (MET Norway), and exact UTC civil twilight. Do NOT use for GNSS/geomagnetic storm checks (use exactjson_space_weather_gnss). Informational weather/hazard data only; never use as sole life-safety or flight-navigation source.",
     "inputSchema": {
       "properties": {
         "lat": {
@@ -813,6 +813,20 @@ export const ENDPOINTS = [
           "maximum": 25,
           "description": "Maximum sustained wind threshold in m/s for safe drone/ag spray windows (1 to 25, default 7.0).",
           "example": "7"
+        },
+        "daylight_only": {
+          "type": "string",
+          "mcpType": "boolean",
+          "description": "Restrict primary dispatchable hours and best_windows to civil daylight (solar elevation >= -6°). Defaults to false.",
+          "example": "false"
+        },
+        "min_temp_c": {
+          "type": "string",
+          "mcpType": "number",
+          "minimum": -40,
+          "maximum": 40,
+          "description": "Optional minimum air temperature threshold in °C (-40 to 40) to exclude cold or icing hours (e.g., 2).",
+          "example": "2"
         }
       },
       "required": []

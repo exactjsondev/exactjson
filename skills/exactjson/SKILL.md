@@ -66,11 +66,11 @@ Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.5
 
 | Endpoint | Price (USDC) | Query Params | Best Used For |
 | --- | --- | --- | --- |
-| `GET /v1/aviation/airport-delays` | `$0.01` | `airport` (req, IATA e.g. `JFK`/`LHR` or ICAO e.g. `KJFK`/`EGLL`) | NOAA AviationWeather METAR/TAF/SIGMET flight category (`VFR`/`MVFR`/`IFR`/`LIFR`) + US FAA NAS Ground Stops & Closures |
+| `GET /v1/aviation/airport-delays` | `$0.01` | `airport` (req, IATA e.g. `JFK`/`LHR` or ICAO e.g. `KJFK`/`EGLL`) | NOAA AviationWeather METAR/TAF/SIGMET flight category, 6h/12h TAF trend, LLWS, fog/icing, staleness + US FAA NAS Ground Stops & Closures |
 | `GET /v1/space/weather-gnss` | `$0.01` | `lat` (opt, `-90..90`) | NOAA SWPC R/S/G scales, Kp forecast, solar wind `Bz` & CelesTrak `F10.7` flux -> RTK-GPS, drone compass, HF/SATCOM & LEO drag Go/No-Go |
 | `GET /v1/geo/hazard-brief` | `$0.015` | `lat`+`lon`, `iata`, or US `address`, plus `radius_km` (25–500) & opt `zip` | Multi-agency physical hazard brief: UN/EU GDACS alerts, USGS seismic 30d, NASA EONET wildfires/storms, MET Norway & US EPA TRI |
 | `GET /v1/travel/destination-brief` | `$0.01` | `country` (req, ISO-2/3 or name e.g. `JP`, `UA`, `Japan`) | GOV.UK FCDO foreign travel advisory compression (`95 KB -> ~1.5 KB`), active GDACS disasters & Nager.Date public holidays |
-| `GET /v1/solar/site-window` | `$0.01` | `lat`+`lon` or `iata`, opt `date` (`YYYY-MM-DD`) & `max_wind_ms` (`1..25`) | NASA POWER PV irradiance climatology, 7-day MET Norway low-wind/dry drone or ag spray windows & exact UTC sunrise/civil twilight |
+| `GET /v1/solar/site-window` | `$0.01` | `lat`+`lon` or `iata`, opt `date` (`YYYY-MM-DD`), `max_wind_ms` (`1..25`), `daylight_only` (`true`/`false`), `min_temp_c` (`-40..40`) | NASA POWER PV climatology & daytime-weighted 7d yield, 1h-sliced wind/daylight/icing drone or ag spray windows (MET Norway) & exact UTC civil twilight |
 
 ### Commerce Pack (`/mcp/commerce` / `--pack commerce`)
 
