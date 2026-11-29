@@ -194,6 +194,8 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
     expect(lhrBody.airport.icao).toBe("EGLL");
     expect(lhrBody.flight_category).toBe("MVFR");
     expect(lhrBody.faa_nas.source_status).toBe("not_applicable_non_us");
+    expect(lhrBody.forecast_taf.available).toBe(false);
+    expect(lhrBody.forecast_taf.trend_6h).toBe("UNKNOWN");
 
     // 2. US hub (JFK -> KJFK): combines NOAA METAR/TAF/SIGMET + FAA Ground Delay Program
     const usApp = makeApp();
@@ -248,6 +250,399 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
     const failApp = makeApp();
     const res502 = await failApp.request("http://localhost/v1/aviation/airport-delays?airport=JFK");
     expect(res502.status).toBe(502);
+  });
+
+  it("decodes NOAA TAF 6h/12h trend, PROB30 isolation, LLWS, METAR staleness, fog/icing risks, and keeps dispatch_go independent of future TAF", async () => {
+    const nowMs = Date.UTC(2026, 10, 27, 18, 0, 0);
+    const epochSec = (hoursOffset: number) => Math.floor(nowMs / 1000) + hoursOffset * 3600;
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+
+      if (url.hostname === "nasstatus.faa.gov") {
+        return new Response("<AIRPORT_STATUS_INFORMATION></AIRPORT_STATUS_INFORMATION>", {
+          status: 200,
+        });
+      }
+
+      if (url.hostname === "aviationweather.gov") {
+        if (url.pathname === "/api/data/metar") {
+          const ids = url.searchParams.get("ids");
+          if (ids === "KJFK") {
+            return new Response(
+              JSON.stringify([
+                {
+                  icaoId: "KJFK",
+                  reportTime: "2026-11-27T17:45:00.000Z",
+                  temp: 10.4,
+                  dewp: 8.6,
+                  wdir: 210,
+                  wspd: 12,
+                  visib: "10",
+                  altim: 1012,
+                  rawOb: "METAR KJFK 271745Z 21012KT 10SM SCT045 10/09 A2988",
+                  clouds: [{ cover: "SCT", base: 4500 }],
+                  fltCat: "VFR",
+                },
+              ]),
+              { status: 200 }
+            );
+          }
+          if (ids === "EGLL") {
+            return new Response(
+              JSON.stringify([
+                {
+                  icaoId: "EGLL",
+                  reportTime: "2026-11-27T16:10:00.000Z", // 110 min old -> STALE_METAR_OVER_90M
+                  temp: 1.5,
+                  dewp: -0.5,
+                  wdir: 90,
+                  wspd: 6,
+                  visib: "6+",
+                  altim: 1022,
+                  rawOb: "METAR EGLL 271610Z 09006KT 9999 FEW035 02/M01 Q1022",
+                  clouds: [{ cover: "FEW", base: 3500 }],
+                  fltCat: "VFR",
+                },
+              ]),
+              { status: 200 }
+            );
+          }
+          if (ids === "KICT") {
+            // Dry cold air at KICT (ICAO contains "IC") + currently IFR improving to VFR
+            return new Response(
+              JSON.stringify([
+                {
+                  icaoId: "KICT",
+                  reportTime: "2026-11-27T17:50:00.000Z",
+                  temp: 1.0,
+                  dewp: -8.0,
+                  wdir: 350,
+                  wspd: 10,
+                  visib: "2",
+                  altim: 1018,
+                  rawOb: "METAR KICT 271750Z 35010KT 2SM OVC008 01/M08 A3006",
+                  clouds: [{ cover: "OVC", base: 800 }],
+                  fltCat: "IFR",
+                },
+              ]),
+              { status: 200 }
+            );
+          }
+          if (ids === "KDEN") {
+            // High current score (IFR +35, high surface winds +25, nearby SIGMET +15 = 75) to verify TAF +22 never auto-flips dispatch_go
+            return new Response(
+              JSON.stringify([
+                {
+                  icaoId: "KDEN",
+                  reportTime: "2026-11-27T17:50:00.000Z",
+                  lat: 39.8561,
+                  lon: -104.6737,
+                  temp: 1.0,
+                  dewp: -6.0,
+                  wdir: 300,
+                  wspd: 30,
+                  wgst: 38,
+                  visib: "2",
+                  altim: 1004,
+                  wxString: "-SN",
+                  rawOb: "METAR KDEN 271750Z 30030G38KT 2SM -SN OVC007 01/M06 A2965",
+                  clouds: [{ cover: "OVC", base: 700 }],
+                  fltCat: "IFR",
+                },
+              ]),
+              { status: 200 }
+            );
+          }
+          return new Response("[]", { status: 200 });
+        }
+
+        if (url.pathname === "/api/data/taf") {
+          const ids = url.searchParams.get("ids");
+          if (ids === "KJFK") {
+            return new Response(
+              JSON.stringify([
+                {
+                  icaoId: "KJFK",
+                  rawTAF: "TAF KJFK 271720Z 2718/2824 21012KT P6SM SCT045 TEMPO 2720/2723 2SM +TSRA BKN008 WS020/24045KT",
+                  fcsts: [
+                    {
+                      timeFrom: epochSec(0),
+                      timeTo: epochSec(6),
+                      fcstChange: null,
+                      probability: null,
+                      wspd: 12,
+                      wgst: null,
+                      visib: "6+",
+                      clouds: [{ cover: "SCT", base: 4500 }],
+                      wxString: null,
+                      wshearHgt: null,
+                      wshearDir: null,
+                      wshearSpd: null,
+                    },
+                    {
+                      timeFrom: epochSec(2),
+                      timeTo: epochSec(5),
+                      fcstChange: "TEMPO",
+                      probability: 40,
+                      wspd: null,
+                      wgst: 38,
+                      visib: 2,
+                      clouds: [{ cover: "BKN", base: 800 }],
+                      wxString: "+TSRA BR",
+                      wshearHgt: 20,
+                      wshearDir: 240,
+                      wshearSpd: 45,
+                    },
+                    {
+                      timeFrom: epochSec(7),
+                      timeTo: epochSec(11),
+                      fcstChange: "FM",
+                      probability: null,
+                      wspd: 14,
+                      wgst: null,
+                      visib: "1/2",
+                      clouds: [{ cover: "OVC", base: 300 }],
+                      wxString: "FG",
+                      wshearHgt: null,
+                      wshearDir: null,
+                      wshearSpd: null,
+                    },
+                  ],
+                },
+              ]),
+              { status: 200 }
+            );
+          }
+          if (ids === "EGLL") {
+            return new Response(
+              JSON.stringify([
+                {
+                  icaoId: "EGLL",
+                  rawTAF: "TAF EGLL 271700Z 2718/2824 09008KT 9999 FEW035 PROB30 TEMPO 2720/2723 0400 FG OVC004",
+                  fcsts: [
+                    {
+                      timeFrom: epochSec(0),
+                      timeTo: epochSec(12),
+                      fcstChange: null,
+                      probability: null,
+                      wspd: 8,
+                      wgst: null,
+                      visib: "6+",
+                      clouds: [{ cover: "FEW", base: 3500 }],
+                      wxString: null,
+                      wshearHgt: null,
+                      wshearDir: null,
+                      wshearSpd: null,
+                    },
+                    {
+                      timeFrom: epochSec(2),
+                      timeTo: epochSec(5),
+                      fcstChange: "TEMPO",
+                      probability: 30,
+                      wspd: null,
+                      wgst: 40,
+                      visib: 0.25,
+                      clouds: [{ cover: "OVC", base: 400 }],
+                      wxString: "+TSRA FG",
+                      wshearHgt: 15,
+                      wshearDir: 220,
+                      wshearSpd: 45,
+                    },
+                  ],
+                },
+              ]),
+              { status: 200 }
+            );
+          }
+          if (ids === "KICT") {
+            return new Response(
+              JSON.stringify([
+                {
+                  icaoId: "KICT",
+                  rawTAF: "TAF KICT 271730Z 2718/2818 35010KT 2SM OVC008 FM272000 35008KT P6SM SCT050",
+                  fcsts: [
+                    {
+                      timeFrom: epochSec(0),
+                      timeTo: epochSec(2),
+                      fcstChange: null,
+                      probability: null,
+                      wspd: 10,
+                      wgst: null,
+                      visib: 2,
+                      clouds: [{ cover: "OVC", base: 800 }],
+                      wxString: null,
+                      wshearHgt: null,
+                      wshearDir: null,
+                      wshearSpd: null,
+                    },
+                    {
+                      timeFrom: epochSec(2),
+                      timeTo: epochSec(12),
+                      fcstChange: "FM",
+                      probability: null,
+                      wspd: 8,
+                      wgst: null,
+                      visib: "6+",
+                      clouds: [{ cover: "SCT", base: 5000 }],
+                      wxString: null,
+                      wshearHgt: null,
+                      wshearDir: null,
+                      wshearSpd: null,
+                    },
+                  ],
+                },
+              ]),
+              { status: 200 }
+            );
+          }
+          if (ids === "KDEN" || ids === "KTEB") {
+            return new Response(
+              JSON.stringify([
+                {
+                  icaoId: ids,
+                  rawTAF: `TAF ${ids} 271730Z 2718/2818 30020KT 1/2SM OVC003 WS020/27050KT`,
+                  fcsts: [
+                    {
+                      timeFrom: epochSec(1),
+                      timeTo: epochSec(5),
+                      fcstChange: "FM",
+                      probability: null,
+                      wspd: 20,
+                      wgst: 32,
+                      visib: "1/2",
+                      clouds: [{ cover: "OVC", base: 300 }],
+                      wxString: "+SN",
+                      wshearHgt: 20,
+                      wshearDir: 270,
+                      wshearSpd: 50,
+                    },
+                  ],
+                },
+              ]),
+              { status: 200 }
+            );
+          }
+          return new Response("[]", { status: 200 });
+        }
+
+        if (url.pathname === "/api/data/isigmet") {
+          return new Response(
+            JSON.stringify([
+              {
+                firId: "KZDV",
+                hazard: "ICE",
+                qualifier: "SEV",
+                base: 10000,
+                top: 24000,
+                coords: [{ lat: 39.85, lon: -104.67 }],
+              },
+            ]),
+            { status: 200 }
+          );
+        }
+      }
+
+      return new Response("unexpected", { status: 500 });
+    };
+
+    const app = new Hono<AppBindings>();
+    const cache = new BoundedTtlCache(64);
+    app.get(
+      "/v1/aviation/airport-delays",
+      createAirportDelaysHandler({
+        cache,
+        referenceCache: cache,
+        fetchImpl: mockFetch,
+        nowMs: () => nowMs,
+      })
+    );
+
+    // 1. KJFK: VFR now -> TEMPO 40% IFR + LLWS + +TSRA in 6h, LIFR in 7-11h (12h window)
+    const jfkRes = await app.request("http://localhost/v1/aviation/airport-delays?airport=JFK");
+    expect(jfkRes.status).toBe(200);
+    const jfk = (await jfkRes.json()) as AirportDelaysResponse;
+    expect(jfk.weather.observed_age_minutes).toBe(15);
+    expect(jfk.weather.dewpoint_spread_c).toBe(1.8);
+    expect(jfk.weather.fog_risk).toBe(true);
+    expect(jfk.weather.surface_icing_risk).toBe(false);
+    expect(jfk.flags).not.toContain("STALE_METAR_OVER_90M");
+    expect(jfk.forecast_taf).toEqual({
+      available: true,
+      trend_6h: "DETERIORATING",
+      worst_category_6h: "IFR",
+      worst_category_12h: "LIFR",
+      prob30_worst_category_6h: null,
+      max_wind_gust_6h_kt: 38,
+      severe_wx_6h: ["+TSRA"],
+      low_level_wind_shear_6h: true,
+    });
+    expect(jfk.flags).toContain("FORECAST_DETERIORATING_IFR");
+    expect(jfk.flags).toContain("TAF_LOW_LEVEL_WIND_SHEAR");
+    expect(jfk.delay_risk_score).toBe(22);
+    expect(jfk.delay_risk_tier).toBe("MODERATE");
+    expect(jfk.dispatch_go).toBe(true);
+
+    // 2. EGLL: Stale METAR (>90m), freezing fog/icing risk, and PROB30 LIFR isolated without inflating score or LLWS
+    const lhrRes = await app.request("http://localhost/v1/aviation/airport-delays?airport=LHR");
+    expect(lhrRes.status).toBe(200);
+    const lhr = (await lhrRes.json()) as AirportDelaysResponse;
+    expect(lhr.weather.observed_age_minutes).toBe(110);
+    expect(lhr.flags).toContain("STALE_METAR_OVER_90M");
+    expect(lhr.weather.dewpoint_spread_c).toBe(2);
+    expect(lhr.weather.fog_risk).toBe(true);
+    expect(lhr.weather.surface_icing_risk).toBe(true);
+    expect(lhr.forecast_taf).toEqual({
+      available: true,
+      trend_6h: "STABLE",
+      worst_category_6h: "VFR",
+      worst_category_12h: "VFR",
+      prob30_worst_category_6h: "LIFR",
+      max_wind_gust_6h_kt: null,
+      severe_wx_6h: [],
+      low_level_wind_shear_6h: false,
+    });
+    expect(lhr.flags).not.toContain("FORECAST_DETERIORATING_IFR");
+    expect(lhr.flags).not.toContain("TAF_LOW_LEVEL_WIND_SHEAR");
+    expect(lhr.delay_risk_score).toBe(0);
+    expect(lhr.dispatch_go).toBe(true);
+
+    // 3. KICT: dry freezing air (ICAO contains "IC" -> must NOT false-positive surface_icing_risk) & IMPROVING IFR -> VFR
+    const ictRes = await app.request("http://localhost/v1/aviation/airport-delays?airport=KICT");
+    expect(ictRes.status).toBe(200);
+    const ict = (await ictRes.json()) as AirportDelaysResponse;
+    expect(ict.weather.dewpoint_spread_c).toBe(9);
+    expect(ict.weather.fog_risk).toBe(false);
+    expect(ict.weather.surface_icing_risk).toBe(false);
+    expect(ict.forecast_taf.trend_6h).toBe("IMPROVING");
+    expect(ict.forecast_taf.worst_category_6h).toBe("IFR");
+    expect(ict.flags).not.toContain("FORECAST_DETERIORATING_IFR");
+
+    // 4. KDEN: dry snow (-SN at +1C -> surface_icing_risk: true) + currentScore=75 + TAF (+22) -> score 97, dispatch_go stays true!
+    const denRes = await app.request("http://localhost/v1/aviation/airport-delays?airport=DEN");
+    expect(denRes.status).toBe(200);
+    const den = (await denRes.json()) as AirportDelaysResponse;
+    expect(den.weather.fog_risk).toBe(false);
+    expect(den.weather.surface_icing_risk).toBe(true);
+    expect(den.flags).toContain("FORECAST_DETERIORATING_IFR");
+    expect(den.flags).toContain("TAF_LOW_LEVEL_WIND_SHEAR");
+    expect(den.delay_risk_score).toBe(97);
+    expect(den.dispatch_go).toBe(true);
+
+    // 5. KTEB: TAF-only (missing METAR -> UNKNOWN flight_category) keeps trend_6h: "UNKNOWN"
+    const tebRes = await app.request("http://localhost/v1/aviation/airport-delays?airport=KTEB");
+    expect(tebRes.status).toBe(200);
+    const teb = (await tebRes.json()) as AirportDelaysResponse;
+    expect(teb.flight_category).toBe("UNKNOWN");
+    expect(teb.weather.observed_age_minutes).toBeNull();
+    expect(teb.weather.dewpoint_spread_c).toBeNull();
+    expect(teb.weather.fog_risk).toBeNull();
+    expect(teb.weather.surface_icing_risk).toBeNull();
+    expect(teb.forecast_taf.available).toBe(true);
+    expect(teb.forecast_taf.worst_category_6h).toBe("LIFR");
+    expect(teb.forecast_taf.trend_6h).toBe("UNKNOWN");
+    expect(teb.flags).not.toContain("FORECAST_DETERIORATING_IFR");
+    expect(teb.dispatch_go).toBe(false);
   });
 
   it("evaluates space/weather-gnss Go/No-Go gates, keeps next_24h_forecast strictly to Day-1, ignores CelesTrak 2041 PRM rows, and fails closed on 502", async () => {

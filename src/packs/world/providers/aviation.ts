@@ -9,6 +9,27 @@ import { UpstreamError, fetchJsonWithTimeout, fetchTextWithTimeout } from "../..
 import { toFiniteNumber } from "../../../lib/numbers";
 
 export type FlightCategory = "VFR" | "MVFR" | "IFR" | "LIFR" | "UNKNOWN";
+export type TafChangeIndicator = "FM" | "BECMG" | "TEMPO" | "PROB" | null;
+
+export interface SlimTafForecastPeriod {
+  timeFromMs: number;
+  timeToMs: number;
+  fcstChange: TafChangeIndicator;
+  probability: number | null;
+  windSpeedKt: number | null;
+  windGustKt: number | null;
+  visibilitySm: number | null;
+  ceilingFtAgl: number | null;
+  wxString: string | null;
+  wshearHgt: number | null;
+  wshearDirDeg: number | null;
+  wshearSpdKt: number | null;
+}
+
+export interface SlimTafObservation {
+  rawTaf: string | null;
+  fcsts: SlimTafForecastPeriod[];
+}
 
 export interface SlimMetarObservation {
   icaoId: string;
@@ -49,6 +70,51 @@ export interface FaaAirportDisruption {
 
 const VALID_FLT_CATS = new Set(["VFR", "MVFR", "IFR", "LIFR"]);
 const CEILING_COVERS = new Set(["BKN", "OVC", "VV", "OVX"]);
+const VALID_TAF_CHANGES = new Set(["FM", "BECMG", "TEMPO", "PROB"]);
+
+function extractCeilingFtAgl(clouds: unknown, vertVis: unknown): number | null {
+  let ceilingFtAgl: number | null = null;
+  if (Array.isArray(clouds)) {
+    for (const cl of clouds as Array<{ cover?: unknown; base?: unknown }>) {
+      const cover = typeof cl?.cover === "string" ? cl.cover.toUpperCase() : "";
+      const base = toFiniteNumber(cl?.base);
+      if (CEILING_COVERS.has(cover) && base !== null && base >= 0) {
+        if (ceilingFtAgl === null || base < ceilingFtAgl) {
+          ceilingFtAgl = Math.round(base);
+        }
+      }
+    }
+  }
+  const vv = toFiniteNumber(vertVis);
+  if (vv !== null && vv >= 0) {
+    if (ceilingFtAgl === null || vv < ceilingFtAgl) {
+      ceilingFtAgl = Math.round(vv);
+    }
+  }
+  return ceilingFtAgl;
+}
+
+function parseTafEpochMs(raw: unknown): number | null {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+      const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)
+        ? `${trimmed.replace(" ", "T")}Z`
+        : trimmed;
+      const ms = Date.parse(normalized);
+      return Number.isFinite(ms) ? ms : null;
+    }
+  }
+  const num = toFiniteNumber(raw);
+  if (num === null || num <= 0) return null;
+  return num >= 1e12 ? Math.round(num) : Math.round(num * 1000);
+}
+
+function parseTafFcstChange(raw: unknown): TafChangeIndicator {
+  if (typeof raw !== "string") return null;
+  const upper = raw.trim().toUpperCase();
+  return VALID_TAF_CHANGES.has(upper) ? (upper as TafChangeIndicator) : null;
+}
 
 export function parseVisibilityStatuteMiles(raw: unknown): number | null {
   if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) {
@@ -141,24 +207,7 @@ export async function fetchAirportMetar(
         throw new UpstreamError("AWC", "AWC_METAR_BAD_SCHEMA", "Invalid NOAA AWC METAR row");
       }
 
-      let ceilingFtAgl: number | null = null;
-      if (Array.isArray(row.clouds)) {
-        for (const cl of row.clouds as Array<{ cover?: unknown; base?: unknown }>) {
-          const cover = typeof cl?.cover === "string" ? cl.cover.toUpperCase() : "";
-          const base = toFiniteNumber(cl?.base);
-          if (CEILING_COVERS.has(cover) && base !== null && base >= 0) {
-            if (ceilingFtAgl === null || base < ceilingFtAgl) {
-              ceilingFtAgl = Math.round(base);
-            }
-          }
-        }
-      }
-      const vertVis = toFiniteNumber(row.vertVis);
-      if (vertVis !== null && vertVis >= 0) {
-        if (ceilingFtAgl === null || vertVis < ceilingFtAgl) {
-          ceilingFtAgl = Math.round(vertVis);
-        }
-      }
+      const ceilingFtAgl = extractCeilingFtAgl(row.clouds, row.vertVis);
 
       const fltCatRaw = typeof row.fltCat === "string" ? row.fltCat.trim().toUpperCase() : "";
       const reportedFlightCategory: FlightCategory | null = VALID_FLT_CATS.has(fltCatRaw)
@@ -202,9 +251,9 @@ export async function fetchAirportTaf(
   cache: BoundedTtlCache = isolateCache,
   fetchImpl: typeof fetch = fetch,
   waitUntil?: (promise: Promise<unknown>) => void
-): Promise<{ rawTaf: string | null; cacheHit: boolean }> {
-  const { value, cacheHit } = await withTwoTierCache<string | null>({
-    key: `world:awc:taf:${icao}`,
+): Promise<{ taf: SlimTafObservation | null; rawTaf: string | null; cacheHit: boolean }> {
+  const { value, cacheHit } = await withTwoTierCache<SlimTafObservation | null>({
+    key: `world:awc:taf:v2:${icao}`,
     ttlMs: TTL_MS.AVIATION_TAF,
     cache,
     waitUntil,
@@ -223,13 +272,61 @@ export async function fetchAirportTaf(
       }
       if (res.data.length === 0) return null;
       const row = res.data[0] as Record<string, unknown>;
-      return typeof row?.rawTAF === "string" && row.rawTAF.trim()
-        ? row.rawTAF.trim().slice(0, 600)
-        : null;
+      if (!row || typeof row !== "object") {
+        throw new UpstreamError("AWC", "AWC_TAF_BAD_SCHEMA", "Invalid NOAA AWC TAF row");
+      }
+
+      const rawTaf =
+        typeof row.rawTAF === "string" && row.rawTAF.trim()
+          ? row.rawTAF.trim().slice(0, 600)
+          : null;
+
+      const fcsts: SlimTafForecastPeriod[] = [];
+      if (Array.isArray(row.fcsts)) {
+        for (const item of row.fcsts) {
+          if (!item || typeof item !== "object") continue;
+          const rec = item as Record<string, unknown>;
+          const timeFromMs = parseTafEpochMs(rec.timeFrom);
+          const timeToMs = parseTafEpochMs(rec.timeTo);
+          if (timeFromMs === null || timeToMs === null || timeToMs <= timeFromMs) continue;
+
+          const prob = toFiniteNumber(rec.probability);
+          const wspd = toFiniteNumber(rec.wspd);
+          const wgst = toFiniteNumber(rec.wgst);
+          const wshearHgt = toFiniteNumber(rec.wshearHgt);
+          const wshearDirDeg = toFiniteNumber(rec.wshearDir);
+          const wshearSpdKt = toFiniteNumber(rec.wshearSpd);
+
+          fcsts.push({
+            timeFromMs,
+            timeToMs,
+            fcstChange: parseTafFcstChange(rec.fcstChange),
+            probability: prob !== null && prob >= 0 && prob <= 100 ? prob : null,
+            windSpeedKt: wspd !== null && wspd >= 0 ? wspd : null,
+            windGustKt: wgst !== null && wgst >= 0 ? wgst : null,
+            visibilitySm: parseVisibilityStatuteMiles(rec.visib),
+            ceilingFtAgl: extractCeilingFtAgl(rec.clouds, rec.vertVis),
+            wxString:
+              typeof rec.wxString === "string" && rec.wxString.trim()
+                ? rec.wxString.trim()
+                : null,
+            wshearHgt: wshearHgt !== null && wshearHgt >= 0 ? wshearHgt : null,
+            wshearDirDeg:
+              wshearDirDeg !== null && wshearDirDeg >= 0 && wshearDirDeg <= 360
+                ? wshearDirDeg
+                : null,
+            wshearSpdKt: wshearSpdKt !== null && wshearSpdKt >= 0 ? wshearSpdKt : null,
+          });
+          if (fcsts.length >= 64) break;
+        }
+      }
+
+      if (rawTaf === null && fcsts.length === 0) return null;
+      return { rawTaf, fcsts };
     },
   });
 
-  return { rawTaf: value, cacheHit };
+  return { taf: value, rawTaf: value?.rawTaf ?? null, cacheHit };
 }
 
 export async function fetchActiveSigmets(

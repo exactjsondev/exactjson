@@ -61,7 +61,7 @@ export function createAirportDelaysHandler(deps: AirportDelaysDeps = {}) {
           : Promise.resolve(undefined),
       ]);
 
-      if (metarRes.metar === null && tafRes.rawTaf === null) {
+      if (metarRes.metar === null && tafRes.taf === null) {
         c.set("cache_status", "MISS");
         c.set("upstream_error", "AIRPORT_NOT_FOUND");
         return c.json(
@@ -101,7 +101,7 @@ export function createAirportDelaysHandler(deps: AirportDelaysDeps = {}) {
       const body = computeAirportDelays(
         target,
         metarRes.metar,
-        tafRes.rawTaf,
+        tafRes.taf,
         sigmetRes.sigmets,
         faaStatus,
         faaDisruptions,
