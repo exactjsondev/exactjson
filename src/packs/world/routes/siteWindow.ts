@@ -28,6 +28,8 @@ export function createSiteWindowHandler(deps: SiteWindowDeps = {}) {
         iata: c.req.query("iata"),
         date: c.req.query("date"),
         max_wind_ms: c.req.query("max_wind_ms"),
+        daylight_only: c.req.query("daylight_only"),
+        min_temp_c: c.req.query("min_temp_c"),
       },
       nowMs
     );

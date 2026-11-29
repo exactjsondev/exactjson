@@ -36,6 +36,57 @@ function minutesToUtcIso(dayStartMs: number, minutesFromMidnightUtc: number): st
   return new Date(ms).toISOString();
 }
 
+function computeSolarEphemeris(gamma: number): { eqTime: number; decl: number } {
+  // Equation of time (minutes)
+  const eqTime =
+    229.18 *
+    (0.000075 +
+      0.001868 * Math.cos(gamma) -
+      0.032077 * Math.sin(gamma) -
+      0.014615 * Math.cos(2 * gamma) -
+      0.040849 * Math.sin(2 * gamma));
+
+  // Solar declination (radians)
+  const decl =
+    0.006918 -
+    0.399912 * Math.cos(gamma) +
+    0.070257 * Math.sin(gamma) -
+    0.006758 * Math.cos(2 * gamma) +
+    0.000907 * Math.sin(2 * gamma) -
+    0.002697 * Math.cos(3 * gamma) +
+    0.00148 * Math.sin(3 * gamma);
+
+  return { eqTime, decl };
+}
+
+/**
+ * Pure-math NOAA General Solar Position elevation angle in degrees at a UTC epoch timestamp.
+ * Naturally handles western-longitude UTC date wrap and polar day/night regimes.
+ */
+export function solarElevationDeg(lat: number, lon: number, utcMs: number): number {
+  const dt = new Date(utcMs);
+  const year = dt.getUTCFullYear();
+  const yearStartMs = Date.UTC(year, 0, 1, 0, 0, 0);
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInYear = isLeap ? 366 : 365;
+  const dayOfYear = Math.floor((utcMs - yearStartMs) / 86_400_000) + 1;
+  const utcMinutes =
+    dt.getUTCHours() * 60 +
+    dt.getUTCMinutes() +
+    dt.getUTCSeconds() / 60 +
+    dt.getUTCMilliseconds() / 60_000;
+
+  const gamma = ((2 * Math.PI) / daysInYear) * (dayOfYear - 1 + (utcMinutes / 60 - 12) / 24);
+  const { eqTime, decl } = computeSolarEphemeris(gamma);
+
+  const trueSolarTimeMin = utcMinutes + eqTime + 4 * lon;
+  const haRad = (trueSolarTimeMin / 4 - 180) * DEG_TO_RAD;
+  const latRad = lat * DEG_TO_RAD;
+  const sinElev =
+    Math.sin(latRad) * Math.sin(decl) + Math.cos(latRad) * Math.cos(decl) * Math.cos(haRad);
+  return Math.asin(Math.max(-1, Math.min(1, sinElev))) * RAD_TO_DEG;
+}
+
 /**
  * Pure-math NOAA General Solar Position calculation for UTC sunrise, sunset, solar noon,
  * and civil twilight (-0.833° atmospheric refraction sunrise/sunset; -6.0° civil twilight).
@@ -59,25 +110,7 @@ export function computeSolarTwilight(
 
   // Fractional year in radians at 12:00 UTC
   const gamma = ((2 * Math.PI) / daysInYear) * (dayOfYear - 1 + (12 - 12) / 24);
-
-  // Equation of time (minutes)
-  const eqTime =
-    229.18 *
-    (0.000075 +
-      0.001868 * Math.cos(gamma) -
-      0.032077 * Math.sin(gamma) -
-      0.014615 * Math.cos(2 * gamma) -
-      0.040849 * Math.sin(2 * gamma));
-
-  // Solar declination (radians)
-  const decl =
-    0.006918 -
-    0.399912 * Math.cos(gamma) +
-    0.070257 * Math.sin(gamma) -
-    0.006758 * Math.cos(2 * gamma) +
-    0.000907 * Math.sin(2 * gamma) -
-    0.002697 * Math.cos(3 * gamma) +
-    0.00148 * Math.sin(3 * gamma);
+  const { eqTime, decl } = computeSolarEphemeris(gamma);
 
   const solarNoonMin = 720 - 4 * lon - eqTime;
   const solarNoonUtc = minutesToUtcIso(dayStartMs, solarNoonMin);

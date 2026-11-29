@@ -111,7 +111,7 @@ function parseStrictFloat(
   if (!Number.isFinite(num) || num < min || num > max) {
     return { ok: false, error: `Parameter '${name}' must be between ${min} and ${max}.` };
   }
-  return { ok: true, value: num };
+  return { ok: true, value: num === 0 ? 0 : num };
 }
 
 export function parseSpaceWeatherInput(
@@ -306,6 +306,8 @@ export type ParsedSolarSiteInput =
       iata: string | null;
       date: string;
       maxWindMs: number;
+      daylightOnly: boolean;
+      minTempC: number | null;
     }
   | {
       mode: "unknown_iata";
@@ -336,6 +338,8 @@ export function parseSolarSiteInput(
     iata?: string;
     date?: string;
     max_wind_ms?: string;
+    daylight_only?: string;
+    min_temp_c?: string;
   },
   nowMs: number = Date.now()
 ): ValidationResult<ParsedSolarSiteInput> {
@@ -356,6 +360,28 @@ export function parseSolarSiteInput(
     const windRes = parseStrictFloat(params.max_wind_ms, 1, 25, "max_wind_ms");
     if (!windRes.ok) return windRes;
     maxWindMs = windRes.value;
+  }
+
+  let daylightOnly = false;
+  if (params.daylight_only !== undefined && params.daylight_only.trim().length > 0) {
+    const dlTrim = params.daylight_only.trim().toLowerCase();
+    if (dlTrim === "true") {
+      daylightOnly = true;
+    } else if (dlTrim === "false") {
+      daylightOnly = false;
+    } else {
+      return {
+        ok: false,
+        error: "Invalid 'daylight_only' parameter (expected 'true' or 'false').",
+      };
+    }
+  }
+
+  let minTempC: number | null = null;
+  if (params.min_temp_c !== undefined && params.min_temp_c.trim().length > 0) {
+    const tempRes = parseStrictFloat(params.min_temp_c, -40, 40, "min_temp_c");
+    if (!tempRes.ok) return tempRes;
+    minTempC = tempRes.value;
   }
 
   const hasLat = Boolean(params.lat?.trim());
@@ -387,6 +413,8 @@ export function parseSolarSiteInput(
         iata: airport.iata,
         date: targetDate,
         maxWindMs,
+        daylightOnly,
+        minTempC,
       },
     };
   }
@@ -408,6 +436,8 @@ export function parseSolarSiteInput(
       iata: null,
       date: targetDate,
       maxWindMs,
+      daylightOnly,
+      minTempC,
     },
   };
 }

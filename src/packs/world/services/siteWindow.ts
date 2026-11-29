@@ -1,21 +1,131 @@
 import { WORLD_DISCLAIMER } from "../../../config/catalog/world";
-import { computeSolarTwilight } from "../geoMath";
+import { computeSolarTwilight, solarElevationDeg } from "../geoMath";
 import type { MetNorwayStep } from "../providers/metNorway";
 import { MONTH_KEYS, type MonthKey, type NasaPowerClimatology } from "../providers/nasaPower";
+
+const DEG_TO_RAD = Math.PI / 180;
+const CIVIL_TWILIGHT_MIN_ELEV_DEG = -6;
 
 export interface OperatingWindowBlock {
   start_utc: string;
   end_utc: string;
   duration_hours: number;
   max_wind_ms: number;
+  min_temp_c: number | null;
+  avg_cloud_pct: number | null;
+  all_civil_daylight: boolean;
+  icing_risk: boolean;
+}
+
+interface SubSlicedSlot {
+  startMs: number;
+  endMs: number;
+  hours: number;
+  tempC: number | null;
+  windSpeedMs: number;
+  cloudPct: number | null;
+  solarElevDeg: number;
+  isCivilDaylight: boolean;
+  weatherSafe: boolean;
+}
+
+interface ActiveWindowAccumulator {
+  startMs: number;
+  endMs: number;
+  maxWind: number;
+  minTemp: number | null;
+  cloudWeightedSum: number;
+  cloudHours: number;
+  allCivilDaylight: boolean;
+}
+
+function finalizeWindow(acc: ActiveWindowAccumulator): OperatingWindowBlock {
+  const minTempRounded =
+    acc.minTemp !== null ? Math.round(acc.minTemp * 10) / 10 : null;
+  const minTempNormalized = minTempRounded === 0 ? 0 : minTempRounded;
+  const avgCloudPct =
+    acc.cloudHours > 0
+      ? Math.round((acc.cloudWeightedSum / acc.cloudHours) * 10) / 10
+      : null;
+
+  return {
+    start_utc: new Date(acc.startMs).toISOString().replace(".000Z", "Z"),
+    end_utc: new Date(acc.endMs).toISOString().replace(".000Z", "Z"),
+    duration_hours: Math.round(((acc.endMs - acc.startMs) / 3_600_000) * 100) / 100,
+    max_wind_ms: Math.round(acc.maxWind * 10) / 10,
+    min_temp_c: minTempNormalized,
+    avg_cloud_pct: avgCloudPct,
+    all_civil_daylight: acc.allCivilDaylight,
+    icing_risk: minTempNormalized !== null && minTempNormalized <= 2,
+  };
+}
+
+function buildBestWindows(
+  slots: readonly SubSlicedSlot[],
+  predicate: (slot: SubSlicedSlot) => boolean
+): OperatingWindowBlock[] {
+  const windows: OperatingWindowBlock[] = [];
+  let activeWin: ActiveWindowAccumulator | null = null;
+
+  for (const slot of slots) {
+    if (predicate(slot)) {
+      if (activeWin && activeWin.endMs === slot.startMs) {
+        activeWin.endMs = slot.endMs;
+        if (slot.windSpeedMs > activeWin.maxWind) activeWin.maxWind = slot.windSpeedMs;
+        if (slot.tempC !== null) {
+          activeWin.minTemp =
+            activeWin.minTemp === null ? slot.tempC : Math.min(activeWin.minTemp, slot.tempC);
+        }
+        if (slot.cloudPct !== null) {
+          activeWin.cloudWeightedSum += slot.cloudPct * slot.hours;
+          activeWin.cloudHours += slot.hours;
+        }
+        if (!slot.isCivilDaylight) activeWin.allCivilDaylight = false;
+      } else {
+        if (activeWin) {
+          windows.push(finalizeWindow(activeWin));
+        }
+        activeWin = {
+          startMs: slot.startMs,
+          endMs: slot.endMs,
+          maxWind: slot.windSpeedMs,
+          minTemp: slot.tempC,
+          cloudWeightedSum: slot.cloudPct !== null ? slot.cloudPct * slot.hours : 0,
+          cloudHours: slot.cloudPct !== null ? slot.hours : 0,
+          allCivilDaylight: slot.isCivilDaylight,
+        };
+      }
+    } else if (activeWin) {
+      windows.push(finalizeWindow(activeWin));
+      activeWin = null;
+    }
+  }
+
+  if (activeWin) {
+    windows.push(finalizeWindow(activeWin));
+  }
+
+  return windows
+    .sort((a, b) => b.duration_hours - a.duration_hours || a.start_utc.localeCompare(b.start_utc))
+    .slice(0, 5);
 }
 
 export function computeSiteWindow(
-  site: { lat: number; lon: number; iata: string | null; date: string; maxWindMs: number },
+  site: {
+    lat: number;
+    lon: number;
+    iata: string | null;
+    date: string;
+    maxWindMs: number;
+    daylightOnly?: boolean;
+    minTempC?: number | null;
+  },
   climatology: NasaPowerClimatology,
   metSteps: readonly MetNorwayStep[],
   nowMs: number
 ) {
+  const daylightOnly = site.daylightOnly ?? false;
+  const minTempC = site.minTempC ?? null;
   const twilight = computeSolarTwilight(site.lat, site.lon, site.date);
 
   const monthIdx = Number.parseInt(site.date.slice(5, 7), 10) - 1;
@@ -51,77 +161,106 @@ export function computeSiteWindow(
   const horizon7dMs = nowMs + 7 * 86_400_000;
   const maxGustMs = site.maxWindMs * 1.4;
 
-  let dispatchable72h = 0;
-  let dispatchable7d = 0;
-  const windows: OperatingWindowBlock[] = [];
-  let activeWin: { startMs: number; endMs: number; hours: number; maxWind: number } | null = null;
-
+  // Sub-slice 6-hour steps into 1-hour slots (<= 168 total over 7d) before evaluating civil daylight & PV weighting
+  const slots: SubSlicedSlot[] = [];
   for (const st of metSteps) {
     const rawStepEndMs = st.timeMs + st.stepHours * 3_600_000;
     if (rawStepEndMs <= nowMs) continue;
-    const stepStartMs = Math.max(st.timeMs, nowMs);
-    if (stepStartMs >= horizon7dMs) break;
-    const stepEndMs = Math.min(rawStepEndMs, horizon7dMs);
-    const clampedHours = Math.round(((stepEndMs - stepStartMs) / 3_600_000) * 100) / 100;
-    if (clampedHours <= 0) continue;
+    if (st.timeMs >= horizon7dMs) continue;
 
     const precipPerHour = st.precipMm / st.stepHours;
     const gustOk = st.windGustMs === null || st.windGustMs <= maxGustMs;
-    const stepSafe = st.windSpeedMs <= site.maxWindMs && gustOk && precipPerHour <= 0.2;
+    const tempOk = minTempC === null || (st.tempC !== null && st.tempC >= minTempC);
+    const weatherSafe =
+      st.windSpeedMs <= site.maxWindMs && gustOk && precipPerHour <= 0.2 && tempOk;
 
-    if (stepSafe) {
-      dispatchable7d += clampedHours;
-      if (stepStartMs < horizon72hMs) {
-        const end72h = Math.min(stepEndMs, horizon72hMs);
-        dispatchable72h += Math.max(0, (end72h - stepStartMs) / 3_600_000);
-      }
+    for (let offsetHr = 0; offsetHr < st.stepHours; offsetHr++) {
+      const rawSlotStartMs = st.timeMs + offsetHr * 3_600_000;
+      const rawSlotEndMs = rawSlotStartMs + 3_600_000;
+      if (rawSlotEndMs <= nowMs) continue;
+      const slotStartMs = Math.max(rawSlotStartMs, nowMs);
+      if (slotStartMs >= horizon7dMs) continue;
+      const slotEndMs = Math.min(rawSlotEndMs, horizon7dMs);
+      const hours = (slotEndMs - slotStartMs) / 3_600_000;
+      if (hours <= 0) continue;
 
-      if (activeWin && activeWin.endMs === stepStartMs) {
-        activeWin.endMs = stepEndMs;
-        activeWin.hours = Math.round((activeWin.hours + clampedHours) * 100) / 100;
-        if (st.windSpeedMs > activeWin.maxWind) activeWin.maxWind = st.windSpeedMs;
-      } else {
-        if (activeWin) {
-          windows.push({
-            start_utc: new Date(activeWin.startMs).toISOString().replace(".000Z", "Z"),
-            end_utc: new Date(activeWin.endMs).toISOString().replace(".000Z", "Z"),
-            duration_hours: activeWin.hours,
-            max_wind_ms: Math.round(activeWin.maxWind * 10) / 10,
-          });
-        }
-        activeWin = {
-          startMs: stepStartMs,
-          endMs: stepEndMs,
-          hours: clampedHours,
-          maxWind: st.windSpeedMs,
-        };
-      }
-    } else if (activeWin) {
-      windows.push({
-        start_utc: new Date(activeWin.startMs).toISOString().replace(".000Z", "Z"),
-        end_utc: new Date(activeWin.endMs).toISOString().replace(".000Z", "Z"),
-        duration_hours: activeWin.hours,
-        max_wind_ms: Math.round(activeWin.maxWind * 10) / 10,
+      const midMs = (slotStartMs + slotEndMs) / 2;
+      const elevDeg = solarElevationDeg(site.lat, site.lon, midMs);
+      slots.push({
+        startMs: slotStartMs,
+        endMs: slotEndMs,
+        hours,
+        tempC: st.tempC,
+        windSpeedMs: st.windSpeedMs,
+        cloudPct: st.cloudPct,
+        solarElevDeg: elevDeg,
+        isCivilDaylight: elevDeg >= CIVIL_TWILIGHT_MIN_ELEV_DEG,
+        weatherSafe,
       });
-      activeWin = null;
+    }
+  }
+
+  let dispatchable72h = 0;
+  let dispatchable7d = 0;
+  let daylightDispatchable72h = 0;
+  let daylightDispatchable7d = 0;
+  let weightedCloudSum = 0;
+  let totalSolarWeight = 0;
+
+  for (const slot of slots) {
+    const daylightSafe = slot.weatherSafe && slot.isCivilDaylight;
+    const primarySafe = slot.weatherSafe && (!daylightOnly || slot.isCivilDaylight);
+
+    if (primarySafe) {
+      dispatchable7d += slot.hours;
+      if (slot.startMs < horizon72hMs) {
+        const end72h = Math.min(slot.endMs, horizon72hMs);
+        dispatchable72h += Math.max(0, (end72h - slot.startMs) / 3_600_000);
+      }
+    }
+    if (daylightSafe) {
+      daylightDispatchable7d += slot.hours;
+      if (slot.startMs < horizon72hMs) {
+        const end72h = Math.min(slot.endMs, horizon72hMs);
+        daylightDispatchable72h += Math.max(0, (end72h - slot.startMs) / 3_600_000);
+      }
+    }
+
+    // Weight cloud cover strictly by daytime solar elevation (nighttime clouds receive zero weight)
+    const solarWeight = Math.max(0, Math.sin(slot.solarElevDeg * DEG_TO_RAD)) * slot.hours;
+    if (solarWeight > 0 && slot.cloudPct !== null) {
+      const clampedCloud = Math.max(0, Math.min(100, slot.cloudPct));
+      weightedCloudSum += clampedCloud * solarWeight;
+      totalSolarWeight += solarWeight;
     }
   }
 
   dispatchable72h = Math.round(dispatchable72h * 100) / 100;
   dispatchable7d = Math.round(dispatchable7d * 100) / 100;
+  daylightDispatchable72h = Math.round(daylightDispatchable72h * 100) / 100;
+  daylightDispatchable7d = Math.round(daylightDispatchable7d * 100) / 100;
 
-  if (activeWin) {
-    windows.push({
-      start_utc: new Date(activeWin.startMs).toISOString().replace(".000Z", "Z"),
-      end_utc: new Date(activeWin.endMs).toISOString().replace(".000Z", "Z"),
-      duration_hours: activeWin.hours,
-      max_wind_ms: Math.round(activeWin.maxWind * 10) / 10,
-    });
-  }
+  const bestWindows = buildBestWindows(
+    slots,
+    (slot) => slot.weatherSafe && (!daylightOnly || slot.isCivilDaylight)
+  );
+  const bestDaylightWindows = buildBestWindows(
+    slots,
+    (slot) => slot.weatherSafe && slot.isCivilDaylight
+  );
 
-  const bestWindows = [...windows]
-    .sort((a, b) => b.duration_hours - a.duration_hours || a.start_utc.localeCompare(b.start_utc))
-    .slice(0, 5);
+  // Anchor 7-day PV forecast to nowMs's UTC month (not site.date's calendar month)
+  const forecastMonthIdx = new Date(nowMs).getUTCMonth();
+  const forecastMonth: MonthKey = MONTH_KEYS[forecastMonthIdx]!;
+  const forecastClearSkyGhi = climatology.monthlyClearSkyGhi[forecastMonth];
+  const daytimeAvgCloudPct =
+    totalSolarWeight > 0 ? Math.round((weightedCloudSum / totalSolarWeight) * 10) / 10 : null;
+  const estimatedDailyYield7d =
+    forecastClearSkyGhi !== null && daytimeAvgCloudPct !== null
+      ? Math.round(
+          forecastClearSkyGhi * (1 - 0.75 * (daytimeAvgCloudPct / 100) ** 3.4) * 0.8 * 100
+        ) / 100
+      : null;
 
   return {
     site: {
@@ -140,11 +279,22 @@ export function computeSiteWindow(
       lowest_month: lowestMonth,
       estimated_annual_yield_kwh_per_kwp: annualYieldPerKwp,
     },
+    solar_pv_forecast_7d: {
+      forecast_month: forecastMonth,
+      clear_sky_ghi_kwh_m2_day: forecastClearSkyGhi,
+      daytime_avg_cloud_pct: daytimeAvgCloudPct,
+      estimated_daily_yield_kwh_per_kwp: estimatedDailyYield7d,
+    },
     operating_window_7d: {
       max_wind_threshold_ms: site.maxWindMs,
+      daylight_only_filter: daylightOnly,
+      min_temp_c_filter: minTempC,
       dispatchable_hours_next_72h: dispatchable72h,
       dispatchable_hours_next_7d: dispatchable7d,
+      daylight_dispatchable_hours_next_72h: daylightDispatchable72h,
+      daylight_dispatchable_hours_next_7d: daylightDispatchable7d,
       best_windows: bestWindows,
+      best_daylight_windows: bestDaylightWindows,
     },
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
