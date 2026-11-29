@@ -1,11 +1,17 @@
 import { DISCLAIMER } from "../../../config/catalog";
-import { normalizeMarketTitle, resolveTokenAlias } from "./predictionsArb";
+import {
+  estimateKalshiTakerFeeUsd,
+  normalizeMarketTitle,
+  resolveTokenAlias,
+} from "./predictionsArb";
 import type {
   PredictionMarketItem,
   PredictionVenueName,
   PredictionsScannerResponse,
   RawPredictionMarket,
 } from "../../../types";
+
+const POLYMARKET_EXECUTION_BUFFER_USD = 0.002;
 
 function round(val: number, decimals: number): number {
   const factor = 10 ** decimals;
@@ -46,6 +52,7 @@ function enrichMarket(raw: RawPredictionMarket, nowMs: number): PredictionMarket
 
   // Deterministic simple annualized carry for high-conviction (80%-98.5%) contracts expiring in 12h..90d
   let impliedAnnualizedCarryPct: number | null = null;
+  let feeAdjustedAnnualizedCarryPct: number | null = null;
   if (
     dominantSide !== null &&
     dominantProb !== null &&
@@ -67,6 +74,19 @@ function enrichMarket(raw: RawPredictionMarket, nowMs: number): PredictionMarket
       const apr = simpleReturn * (8760 / hoursToExpiry) * 100;
       if (Number.isFinite(apr) && apr > 0) {
         impliedAnnualizedCarryPct = round(Math.min(apr, 5000), 2);
+      }
+
+      const feeUsd =
+        raw.venue === "kalshi"
+          ? estimateKalshiTakerFeeUsd(entryPrice)
+          : POLYMARKET_EXECUTION_BUFFER_USD;
+      const netCost = entryPrice + feeUsd;
+      if (netCost > 0 && netCost < 1) {
+        const netSimpleReturn = (1 - netCost) / netCost;
+        const netApr = netSimpleReturn * (8760 / hoursToExpiry) * 100;
+        if (Number.isFinite(netApr) && netApr > 0) {
+          feeAdjustedAnnualizedCarryPct = round(Math.min(netApr, 5000), 2);
+        }
       }
     }
   }
@@ -92,6 +112,7 @@ function enrichMarket(raw: RawPredictionMarket, nowMs: number): PredictionMarket
     dominant_side: dominantSide,
     dominant_prob: dominantProb,
     implied_annualized_carry_pct: impliedAnnualizedCarryPct,
+    fee_adjusted_annualized_carry_pct: feeAdjustedAnnualizedCarryPct,
     url: raw.url,
   };
 }

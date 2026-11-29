@@ -405,10 +405,11 @@ describe("prediction markets arbitrage engine & route", () => {
   });
 
   it("caps eligible universe to MAX_MARKETS_PER_VENUE per venue and stays well within CPU budget", () => {
+    expect(MAX_MARKETS_PER_VENUE).toBe(200);
     const poly: RawPredictionMarket[] = [];
     const kalshi: RawPredictionMarket[] = [];
 
-    for (let i = 0; i < 120; i += 1) {
+    for (let i = 0; i < MAX_MARKETS_PER_VENUE + 40; i += 1) {
       poly.push(
         makeMarket({
           venue: "polymarket",
@@ -443,6 +444,7 @@ describe("prediction markets arbitrage engine & route", () => {
 
     expect(res.summary.polymarket_eligible).toBe(MAX_MARKETS_PER_VENUE);
     expect(res.summary.kalshi_eligible).toBe(MAX_MARKETS_PER_VENUE);
+    expect(res.summary.matched_pairs_count).toBe(MAX_MARKETS_PER_VENUE);
     expect(res.opportunities.length).toBe(15);
     expect(elapsedMs).toBeLessThan(100);
   });

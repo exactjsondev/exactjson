@@ -400,6 +400,7 @@ export interface PredictionMarketItem {
   dominant_side: "YES" | "NO" | null;
   dominant_prob: number | null;
   implied_annualized_carry_pct: number | null;
+  fee_adjusted_annualized_carry_pct: number | null;
   url: string | null;
 }
 

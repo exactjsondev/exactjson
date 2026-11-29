@@ -10,7 +10,7 @@ import type {
   RawPredictionMarket,
 } from "../../../types";
 
-export const MAX_MARKETS_PER_VENUE = 80;
+export const MAX_MARKETS_PER_VENUE = 200;
 export const EXPIRY_WINDOW_HOURS = 72;
 const EXPIRY_WINDOW_MS = EXPIRY_WINDOW_HOURS * 3_600_000;
 
@@ -709,24 +709,63 @@ export function computePredictionsArb(
   const polyEligible = prepareVenueMarkets(polymarketMarkets, nowMs, minLiquidityUsd, queryTokens);
   const kalshiEligible = prepareVenueMarkets(kalshiMarkets, nowMs, minLiquidityUsd, queryTokens);
 
+  // Build inverted index over Kalshi tokens so only pairs sharing >= 2 tokens are scored
+  const kalshiTokenIndex = new Map<string, number[]>();
+  for (let j = 0; j < kalshiEligible.length; j += 1) {
+    const kalshi = kalshiEligible[j]!;
+    for (const tok of kalshi.normalized.tokens) {
+      const bucket = kalshiTokenIndex.get(tok);
+      if (bucket) {
+        bucket.push(j);
+      } else {
+        kalshiTokenIndex.set(tok, [j]);
+      }
+    }
+  }
+
   // Collect all valid cross-venue candidate matches within the 72h expiry window
   const candidatePairs: CandidatePair[] = [];
+  const collisionCounts = new Uint16Array(kalshiEligible.length);
+  const touched: number[] = [];
+
   for (const poly of polyEligible) {
-    for (const kalshi of kalshiEligible) {
-      const expiryDiffMs = Math.abs(poly.expiryMs - kalshi.expiryMs);
-      if (expiryDiffMs > EXPIRY_WINDOW_MS) continue;
+    if (poly.normalized.tokens.size < 2) continue;
 
-      const sim = computeTitleSimilarity(poly.normalized, kalshi.normalized);
-      if (!sim.confidence) continue;
+    for (const tok of poly.normalized.tokens) {
+      const bucket = kalshiTokenIndex.get(tok);
+      if (!bucket) continue;
+      for (const j of bucket) {
+        if (collisionCounts[j] === 0) {
+          touched.push(j);
+        }
+        collisionCounts[j] = (collisionCounts[j] ?? 0) + 1;
+      }
+    }
 
-      candidatePairs.push({
-        poly,
-        kalshi,
-        score: sim.score,
-        confidence: sim.confidence,
-        matchedTokens: sim.matchedTokens,
-        expiryDiffMs,
-      });
+    if (touched.length > 0) {
+      touched.sort((a, b) => a - b);
+      for (const j of touched) {
+        const count = collisionCounts[j] ?? 0;
+        collisionCounts[j] = 0;
+        if (count < 2) continue;
+
+        const kalshi = kalshiEligible[j]!;
+        const expiryDiffMs = Math.abs(poly.expiryMs - kalshi.expiryMs);
+        if (expiryDiffMs > EXPIRY_WINDOW_MS) continue;
+
+        const sim = computeTitleSimilarity(poly.normalized, kalshi.normalized);
+        if (!sim.confidence) continue;
+
+        candidatePairs.push({
+          poly,
+          kalshi,
+          score: sim.score,
+          confidence: sim.confidence,
+          matchedTokens: sim.matchedTokens,
+          expiryDiffMs,
+        });
+      }
+      touched.length = 0;
     }
   }
 

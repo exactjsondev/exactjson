@@ -173,11 +173,20 @@ describe("prediction markets providers & scanner", () => {
     expect(result.top_by_volume[0]!.id).toBe("517310");
     expect(result.high_conviction_carry.length).toBe(2);
     // Polymarket BTC: entry yesAsk=0.89, 30 days = 720h -> ((1-0.89)/0.89)*(8760/720)*100 = 150.37%
+    // Fee-adjusted (20 bps Polymarket buffer): ((1-0.892)/0.892)*(8760/720)*100 = 147.31%
     const btcCarry = result.high_conviction_carry.find((m) => m.id === "517310");
     expect(btcCarry?.implied_annualized_carry_pct).toBeCloseTo(150.37, 1);
-    // Widest spread is legacy 600 bps
+    expect(btcCarry?.fee_adjusted_annualized_carry_pct).toBeCloseTo(147.31, 2);
+
+    // Kalshi Fed: entry yesAsk=0.92, 438h -> gross 173.91%, fee=0.07*0.92*0.08=0.005152 -> net 161.81%
+    const fedCarry = result.high_conviction_carry.find((m) => m.id === "KXFED-26DEC-T425");
+    expect(fedCarry?.implied_annualized_carry_pct).toBeCloseTo(173.91, 2);
+    expect(fedCarry?.fee_adjusted_annualized_carry_pct).toBeCloseTo(161.81, 2);
+
+    // Widest spread is legacy 600 bps (non-carry -> null)
     expect(result.widest_spreads[0]!.id).toBe("KXLEGACY-26DEC");
     expect(result.widest_spreads[0]!.bid_ask_spread_bps).toBe(600);
+    expect(result.widest_spreads[0]!.fee_adjusted_annualized_carry_pct).toBeNull();
   });
 
   it("never emits phantom carry APR when Kalshi/Polymarket ask is $1.00 or bid is $0.00", () => {
@@ -228,6 +237,7 @@ describe("prediction markets providers & scanner", () => {
     expect(result.widest_spreads.some((m) => m.id === "KXEMPTYBOOK")).toBe(false);
     for (const item of result.top_by_volume) {
       expect(item.implied_annualized_carry_pct).toBeNull();
+      expect(item.fee_adjusted_annualized_carry_pct).toBeNull();
     }
 
     // Explicit yesAsk=0 or yesBid=1 must never fall back to dominantProb and emit phantom carry
