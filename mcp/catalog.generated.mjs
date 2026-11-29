@@ -59,7 +59,7 @@ export const ENDPOINTS = [
     "pack": "markets",
     "path": "/v1/solana/safety",
     "priceFormatted": "$0.01",
-    "description": "Audit a single Solana SPL token mint before swapping: RugCheck 0-100 risk_score, mint/freeze/mutable authority flags, LP lock %, and DEX liquidity/FDV ratios. Do NOT use for EVM 0x tokens (use exactjson_evm_safety) or broad pool discovery (use exactjson_solana_trending). Informational market/security data only; not financial advice.",
+    "description": "Audit a single Solana SPL or Token-2022 mint before swapping: RugCheck 0-100 risk_score, mint/freeze/mutable authority and Token-2022 extension risks, LP lock %, and DEX liquidity/FDV ratios. Do NOT use for EVM 0x tokens (use exactjson_evm_safety) or broad pool discovery (use exactjson_solana_trending). Informational market/security data only; not financial advice.",
     "inputSchema": {
       "properties": {
         "mint": {
@@ -109,7 +109,7 @@ export const ENDPOINTS = [
     "pack": "markets",
     "path": "/v1/perps/snapshot",
     "priceFormatted": "$0.005",
-    "description": "Fast single-coin Hyperliquid perpetual check: mark/oracle basis, annualized funding APR, open interest, L2 depth imbalance, and $10k VWAP slippage. Use for one known ticker. Do NOT use for market-wide scanning (use exactjson_perps_screener) or multi-tier sizing (use exactjson_execution_quote_check). Informational market/security data only; not financial advice.",
+    "description": "Fast single-coin Hyperliquid perpetual check: mark/oracle basis, impact prices, annualized funding APR, OI, 20-level L2 span & 10bps depth, imbalance, and $10k VWAP slippage. Use for one known ticker. Do NOT use for market-wide scanning (use exactjson_perps_screener) or multi-tier sizing (use exactjson_execution_quote_check). Informational market/security data only; not financial advice.",
     "inputSchema": {
       "properties": {
         "coin": {
@@ -130,7 +130,7 @@ export const ENDPOINTS = [
     "pack": "markets",
     "path": "/v1/perps/screener",
     "priceFormatted": "$0.01",
-    "description": "Scan all ~180+ Hyperliquid perpetuals in one call for market breadth, median funding APR, extreme funding leaderboards, mark/oracle basis dislocations, and turnover. Do NOT use for cross-exchange funding spreads (use exactjson_perps_funding_arb) or single-coin L2 depth (use exactjson_perps_snapshot). Informational market/security data only; not financial advice.",
+    "description": "Scan all ~180+ Hyperliquid perpetuals in one call for OI-weighted & median funding APR, top-3 OI concentration, funding extremes, basis dislocations, turnover, and 24h gainers/losers. Do NOT use for cross-exchange funding spreads (use exactjson_perps_funding_arb) or single-coin L2 depth (use exactjson_perps_snapshot). Informational market/security data only; not financial advice.",
     "inputSchema": {
       "properties": {
         "min_oi_usd": {
@@ -158,7 +158,7 @@ export const ENDPOINTS = [
     "pack": "markets",
     "path": "/v1/perps/funding-arb",
     "priceFormatted": "$0.015",
-    "description": "Compare live hourly and annualized perpetual funding rates across Hyperliquid, dYdX v4, and Kraken Futures to surface cross-venue funding arbitrage spreads and bottleneck leg OI. Do NOT use for single-venue Hyperliquid screening (use exactjson_perps_screener) or order routing. Informational market/security data only; not financial advice.",
+    "description": "Compare live hourly and annualized perpetual funding rates across Hyperliquid, dYdX v4, and Kraken Futures with signed entry basis edge, roundtrip taker fees, breakeven hours, and 7d net carry (bps). Do NOT use for single-venue screening (use exactjson_perps_screener) or order routing. Informational market/security data only; not financial advice.",
     "inputSchema": {
       "properties": {
         "min_oi_usd": {
@@ -193,7 +193,7 @@ export const ENDPOINTS = [
     "pack": "markets",
     "path": "/v1/predictions/scanner",
     "priceFormatted": "$0.01",
-    "description": "Scan live Polymarket & Kalshi prediction markets in one call for implied probabilities, bid-ask spreads, keyword topic search, 24h volume/liquidity, and annualized carry to expiry. Do NOT use for cross-venue arbitrage matching (use exactjson_predictions_arb). Informational market/security data only; not financial advice.",
+    "description": "Scan live Polymarket & Kalshi prediction markets in one call for implied probabilities, bid-ask spreads, keyword topic search, 24h volume/liquidity, and gross & fee-adjusted annualized carry to expiry. Do NOT use for cross-venue arbitrage matching (use exactjson_predictions_arb). Informational market/security data only; not financial advice.",
     "inputSchema": {
       "properties": {
         "venue": {
@@ -238,7 +238,7 @@ export const ENDPOINTS = [
     "pack": "markets",
     "path": "/v1/options/surface",
     "priceFormatted": "$0.015",
-    "description": "Distill 600+ live Deribit BTC or ETH option contracts into ATM IV term structure, contango/backwardation slope, OTM put-call skew, put/call OI ratios, Max Pain strike, and Call/Put OI walls. Do NOT use for equity options, altcoin spot prices, or perp funding (use exactjson_perps_snapshot). Informational market/security data only; not financial advice.",
+    "description": "Distill 600+ live Deribit BTC or ETH options into ATM IV term structure, 30d variance-interpolated IV, Black-76 25-delta risk reversal/butterfly skew, implied moves, nearest-expiry GEX, Max Pain, and OI walls. Do NOT use for equity options or perp funding (use exactjson_perps_snapshot). Informational market/security data only; not financial advice.",
     "inputSchema": {
       "properties": {
         "currency": {
