@@ -10,7 +10,7 @@ import type {
 const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const TOKEN_2022_EXTENSION_RE =
-  /\b(?:transfer\s+hook|permanent\s+delegate|transfer\s+fee|non[-\s]?transferable|default\s+account\s+state)\b/i;
+  /\b(?:transfer[\s_-]?hooks?|permanent[\s_-]?delegates?|transfer[\s_-]?fees?|non[-\s_]?transferable|default[\s_-]?account[\s_-]?state)\b/i;
 
 function classifyTokenStandard(tokenProgram: string | null): SolanaTokenStandard {
   if (tokenProgram === SPL_TOKEN_PROGRAM_ID) return "SPL_TOKEN";
@@ -89,8 +89,9 @@ export function computeSolanaSafety(
     if (label.includes("mint authority")) mintAuthorityFlagged = true;
     if (label.includes("freeze authority")) freezeAuthorityFlagged = true;
     if (label.includes("mutable metadata")) mutableMetadataFlagged = true;
-    if (TOKEN_2022_EXTENSION_RE.test(label) && !seenExtensionRisks.has(risk.name)) {
-      seenExtensionRisks.add(risk.name);
+    const dedupKey = risk.name.toLowerCase();
+    if (TOKEN_2022_EXTENSION_RE.test(label) && !seenExtensionRisks.has(dedupKey)) {
+      seenExtensionRisks.add(dedupKey);
       token2022ExtensionRisks.push(risk.name);
     }
   }

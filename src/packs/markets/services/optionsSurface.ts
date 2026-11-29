@@ -225,10 +225,15 @@ function computeExpirySlice(
 
     for (const c of ivContracts) {
       if (c.markIvPct === null || c.markIvPct <= 0) continue;
+      const isOtm = c.optionType === "P" ? c.strike < forwardPrice : c.strike > forwardPrice;
+      if (!isOtm) continue;
+
       const greeks = computeBlack76Greeks(forwardPrice, c.strike, c.markIvPct, dteDays, c.optionType);
       if (!greeks) continue;
 
       const absDelta = Math.abs(greeks.delta);
+      if (absDelta < DELTA_25_MIN || absDelta > DELTA_25_MAX) continue;
+
       const deltaDist = Math.abs(absDelta - 0.25);
       if (c.optionType === "P") {
         if (
@@ -251,20 +256,9 @@ function computeExpirySlice(
       }
     }
 
-    const validPut25 =
-      best25Put !== null &&
-      best25Put.absDelta >= DELTA_25_MIN &&
-      best25Put.absDelta <= DELTA_25_MAX &&
-      best25Put.contract.markIvPct !== null;
-    const validCall25 =
-      best25Call !== null &&
-      best25Call.absDelta >= DELTA_25_MIN &&
-      best25Call.absDelta <= DELTA_25_MAX &&
-      best25Call.contract.markIvPct !== null;
-
-    if (validPut25 && validCall25) {
-      const iv25P = best25Put!.contract.markIvPct!;
-      const iv25C = best25Call!.contract.markIvPct!;
+    if (best25Put?.contract.markIvPct != null && best25Call?.contract.markIvPct != null) {
+      const iv25P = best25Put.contract.markIvPct;
+      const iv25C = best25Call.contract.markIvPct;
       rr25IvPts = round(iv25P - iv25C, 2);
       if (atmIvPct !== null) {
         bf25IvPts = round(0.5 * (iv25P + iv25C) - atmIvPct, 2);

@@ -212,8 +212,10 @@ describe("safetyScoring", () => {
       risks: [
         { name: "Permanent Delegate", description: "Can seize or burn tokens", level: "info", score: 0 },
         { name: "Transfer Hook", description: "Custom transfer hook program", level: "info", score: 0 },
-        { name: "Permanent Delegate", description: "Duplicate entry", level: "info", score: 0 },
+        { name: "permanent delegate", description: "Duplicate entry different case", level: "info", score: 0 },
         { name: "Non Transferable", description: "Soulbound token", level: "info", score: 0 },
+        { name: "Transfer Fees", description: "Token-2022 transfer_fee extension", level: "info", score: 0 },
+        { name: "TransferHook", description: "Joined label variant", level: "info", score: 0 },
       ],
     };
     const riskyRes = computeSolanaSafety(SOL_MINT, riskyToken2022, HEALTHY_DEX);
@@ -222,6 +224,8 @@ describe("safetyScoring", () => {
       "Permanent Delegate",
       "Transfer Hook",
       "Non Transferable",
+      "Transfer Fees",
+      "TransferHook",
     ]);
     expect(riskyRes.flags).toContain("TOKEN_2022_PROGRAM");
     expect(riskyRes.flags).toContain("TOKEN_2022_RISKY_EXTENSIONS");

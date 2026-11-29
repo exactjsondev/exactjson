@@ -285,4 +285,45 @@ describe("Deribit options volatility surface", () => {
     );
     expect(noIv.nearest_major_expiry?.gex).toBeNull();
   });
+
+  it("filters 25-delta candidates to strictly OTM in-band strikes before choosing closest delta", () => {
+    const nowMs = Date.UTC(2026, 10, 22, 8, 0, 0);
+
+    // 30-DTE chain: 86800P has |delta|≈0.145 (dist 0.105, out of [0.15, 0.38]) while 96000P has |delta|≈0.361 (dist 0.111, in band)
+    const asymmetric = computeOptionsSurface(
+      "BTC",
+      parseDeribitOptions(
+        {
+          result: [
+            { instrument_name: "BTC-22DEC26-86800-P", mark_iv: 50, open_interest: 100, volume: 10, underlying_price: 100_000 },
+            { instrument_name: "BTC-22DEC26-96000-P", mark_iv: 58, open_interest: 200, volume: 20, underlying_price: 100_000 },
+            { instrument_name: "BTC-22DEC26-100000-C", mark_iv: 55, open_interest: 300, volume: 30, underlying_price: 100_000 },
+            { instrument_name: "BTC-22DEC26-112000-C", mark_iv: 52, open_interest: 200, volume: 20, underlying_price: 100_000 },
+          ],
+        },
+        "BTC"
+      ),
+      nowMs
+    );
+    expect(asymmetric.term_structure[0]?.rr25_iv_pts).toBe(6);
+    expect(asymmetric.term_structure[0]?.bf25_iv_pts).toBe(0);
+
+    // 365-DTE 70%-IV chain: ATM put (K=F) has |delta|≈0.363 (inside [0.15, 0.38]) but must NOT substitute as an OTM 25d put
+    const atmPutOnly = computeOptionsSurface(
+      "BTC",
+      parseDeribitOptions(
+        {
+          result: [
+            { instrument_name: "BTC-22NOV27-100000-P", mark_iv: 70, open_interest: 200, volume: 20, underlying_price: 100_000 },
+            { instrument_name: "BTC-22NOV27-100000-C", mark_iv: 70, open_interest: 200, volume: 20, underlying_price: 100_000 },
+            { instrument_name: "BTC-22NOV27-190000-C", mark_iv: 72, open_interest: 200, volume: 20, underlying_price: 100_000 },
+          ],
+        },
+        "BTC"
+      ),
+      nowMs
+    );
+    expect(atmPutOnly.term_structure[0]?.rr25_iv_pts).toBeNull();
+    expect(atmPutOnly.term_structure[0]?.bf25_iv_pts).toBeNull();
+  });
 });
