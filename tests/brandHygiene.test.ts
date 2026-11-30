@@ -205,7 +205,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     expect(mcpSource).toContain("https://exactjson.com");
     expect(mcpSource).toContain("AbortSignal.timeout(");
     expect(mcpSource).toContain("/^0x/i.test(rawKey)");
-    expect(generatedSource).toContain('export const SERVICE_VERSION = "1.5.0";');
+    expect(generatedSource).toContain('export const SERVICE_VERSION = "1.6.0";');
     expect(generatedSource).toContain("Scan live Polymarket & Kalshi");
     expect(generatedSource).not.toContain('"priceFormatted": "$0.015",\n    "summary": "Polymarket + Kalshi');
 
@@ -221,7 +221,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       bin: Record<string, string>;
     };
     expect(mcpPkg.name).toBe("exactjson-mcp");
-    expect(mcpPkg.version).toBe("1.5.0");
+    expect(mcpPkg.version).toBe("1.6.0");
     expect(mcpPkg.mcpName).toBe("io.github.exactjsondev/exactjson");
     expect(mcpPkg.author).toContain("ExactJSON");
     expect(mcpPkg.bugs.url).toBe("https://github.com/exactjsondev/exactjson/issues");
@@ -245,16 +245,17 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     };
     expect(serverJson.name).toBe("io.github.exactjsondev/exactjson");
     expect(serverJson.description.length).toBeLessThanOrEqual(100);
-    expect(serverJson.version).toBe("1.5.0");
+    expect(serverJson.version).toBe("1.6.0");
     expect(serverJson.websiteUrl).toBe("https://exactjson.com");
     expect(serverJson.remotes[0]).toEqual({
       type: "streamable-http",
       url: "https://exactjson.com/mcp",
     });
     expect(serverJson.packages[0]?.identifier).toBe("exactjson-mcp");
-    expect(serverJson.packages[0]?.version).toBe("1.5.0");
+    expect(serverJson.packages[0]?.version).toBe("1.6.0");
     const envVarNames = serverJson.packages[0]?.environmentVariables?.map((v) => v.name) ?? [];
     expect(envVarNames).toContain("EXACTJSON_PACK");
+    expect(envVarNames).toContain("MAX_SESSION_SPEND_USD");
 
     const paymentScript = readFileSync(resolve(ROOT, "scripts/test-payment.ts"), "utf8");
     expect(paymentScript).toContain("Predictions Scanner ($0.01)");

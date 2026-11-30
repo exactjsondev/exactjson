@@ -131,8 +131,8 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
 
   it("uses exact root-app full paths, compliant upstream USER_AGENT, and typed numeric MCP param metadata", () => {
     expect(SERVICE_NAME).toBe("ExactJSON");
-    expect(SERVICE_VERSION).toBe("1.5.0");
-    expect(USER_AGENT).toBe("ExactJSON/1.5 (+https://exactjson.com; mailto:hello@exactjson.com)");
+    expect(SERVICE_VERSION).toBe("1.6.0");
+    expect(USER_AGENT).toBe("ExactJSON/1.6 (+https://exactjson.com; mailto:hello@exactjson.com)");
     expect(DISCLAIMER).toBe("Informational market/security data only; not financial advice.");
 
     expect(CATALOG.map((e) => e.routeKey)).toEqual([

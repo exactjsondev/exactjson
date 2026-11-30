@@ -81,7 +81,7 @@
 ## Native MCP Quickstart (Pack-Scoped `<= 15` Tools/Pack)
 
 - **Remote Streamable HTTP:** `https://exactjson.com/mcp` (`markets`), `https://exactjson.com/mcp/security` (`security`), `https://exactjson.com/mcp/world` (`world`), `https://exactjson.com/mcp/commerce` (`commerce`), `https://exactjson.com/mcp/research` (`research`), or `https://exactjson.com/mcp/all` (`all`)
-- **Local Stdio (`exactjson-mcp@1.5.0`):**
+- **Local Stdio (`exactjson-mcp@1.6.0`):**
 
 ```json
 {

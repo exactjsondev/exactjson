@@ -1,7 +1,7 @@
 export const SERVICE_NAME = "ExactJSON" as const;
-export const SERVICE_VERSION = "1.5.0" as const;
+export const SERVICE_VERSION = "1.6.0" as const;
 export const USER_AGENT =
-  "ExactJSON/1.5 (+https://exactjson.com; mailto:hello@exactjson.com)" as const;
+  "ExactJSON/1.6 (+https://exactjson.com; mailto:hello@exactjson.com)" as const;
 export const DISCLAIMER =
   "Informational market/security data only; not financial advice." as const;
 

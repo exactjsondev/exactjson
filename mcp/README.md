@@ -7,7 +7,7 @@
 
 **ExactJSON — Live, deterministic x402 APIs for AI agents** (Model Context Protocol server).
 
-Give your AI live verified facts and exact math in ~2 KB JSON — **31 Base USDC pay-per-call endpoints (between `$0.005–$0.02`/call, `$0` ETH gas needed) + free `exactjson_health`** organized into 5 focused vertical packs (`<= 15` tools per pack for sharp LLM tool selection) with hard client-side spend caps (`MAX_PAYMENT_USD="$0.05"`) and Pay-Only-On-Success guarantees:
+Give your AI live verified facts and exact math in ~2 KB JSON — **31 Base USDC pay-per-call endpoints (between `$0.005–$0.02`/call, `$0` ETH gas needed) + free `exactjson_health`** organized into 5 focused vertical packs (`<= 15` tools per pack for sharp LLM tool selection) with hard client-side spend caps (`MAX_PAYMENT_USD="$0.05"`, `MAX_SESSION_SPEND_USD="$1.00"`) and Pay-Only-On-Success guarantees:
 
 - **`markets` (default, 13 tools):** `https://exactjson.com/mcp` or `npx -y exactjson-mcp`
 - **`security` (8 tools):** `https://exactjson.com/mcp/security` or `npx -y exactjson-mcp --pack security`
@@ -16,7 +16,7 @@ Give your AI live verified facts and exact math in ~2 KB JSON — **31 Base USDC
 - **`research` (4 tools):** `https://exactjson.com/mcp/research` or `npx -y exactjson-mcp --pack research`
 - **`all` (32 tools):** `https://exactjson.com/mcp/all` or `npx -y exactjson-mcp --pack all`
 
-- **5-Minute Setup & Website:** https://exactjson.com/setup · https://exactjson.com · https://exactjson.com/docs · https://exactjson.com/pricing
+- **Quickstart & Website:** https://exactjson.com/setup · https://exactjson.com · https://exactjson.com/docs · https://exactjson.com/pricing
 - **Official MCP Registry:** `io.github.exactjsondev/exactjson`
 - **x402scan Listing:** https://www.x402scan.com/server/fd682ffe-1911-48a2-9fee-1c7ac6eed7bc
 - **Repository:** https://github.com/exactjsondev/exactjson
@@ -81,13 +81,14 @@ For local desktop hosts (Claude Desktop / Cursor / OpenClaw):
 | --- | --- | --- | --- |
 | `BUYER_PRIVATE_KEY` | For paid tools | — | Dedicated low-balance Base EVM wallet private key (`0x...` or 64-char hex) holding USDC for paid x402 calls. |
 | `MAX_PAYMENT_USD` | No | `$0.05` | Maximum USDC spend per call enforced client-side before signing. |
+| `MAX_SESSION_SPEND_USD` | No | `$1.00` | Maximum cumulative USDC spend per stdio MCP session enforced client-side before signing. |
 | `EXACTJSON_BASE_URL` | No | `https://exactjson.com` | Optional base URL override when self-hosting ExactJSON. |
 | `EXACTJSON_PACK` | No | `markets` | Vertical tool pack filter (`markets`, `security`, `world`, `commerce`, `research`, comma-separated, or `all`; also available via `--pack`). |
 
 ## Security & Spend Controls
 
 - **Local-only signing:** `BUYER_PRIVATE_KEY` never leaves your local `exactjson-mcp` process. EIP-3009 payment authorizations are signed client-side via `viem` + `@x402/fetch`; ExactJSON never custodies user funds.
-- **Hard client-side cap:** `MAX_PAYMENT_USD` (default `$0.05`) enforces `maxAmountPerPayment` locally before any authorization is signed. Use a dedicated low-balance operational wallet.
+- **Hard client-side caps & network allowlist:** `MAX_PAYMENT_USD` (default `$0.05`) bounds each call, `MAX_SESSION_SPEND_USD` (default `$1.00`) caps cumulative session spend, and non-localhost runs only authorize Base Mainnet (`eip155:8453`) USDC. Use a dedicated low-balance operational wallet.
 - **Pay-Only-On-Success:** Unpaid probes (`402`), bad inputs (`400`/`404`), fail-closed upstream outages (`502`), and operator pauses (`503`) never settle payment.
 
 ## Tools (32 Total Across All 5 Active Packs)

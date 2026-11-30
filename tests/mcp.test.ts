@@ -117,7 +117,7 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     expect(initJson.id).toBe(1);
     expect(initJson.result.protocolVersion).toBe("2025-03-26");
     expect(initJson.result.serverInfo.name).toBe("io.github.exactjsondev/exactjson");
-    expect(initJson.result.serverInfo.version).toBe("1.5.0");
+    expect(initJson.result.serverInfo.version).toBe("1.6.0");
     expect(initJson.result.instructions).toContain("https://exactjson.com/mcp");
 
     const notifRes = await rpcCall({ jsonrpc: "2.0", method: "notifications/initialized" }, env);
@@ -166,7 +166,7 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     };
     expect(healthJson.result.isError).toBe(false);
     expect(healthJson.result.structuredContent.status).toBe("ok");
-    expect(healthJson.result.structuredContent.version).toBe("1.5.0");
+    expect(healthJson.result.structuredContent.version).toBe("1.6.0");
 
     // Free MCP routes must never write paid /v1/* telemetry rows
     await new Promise((r) => setTimeout(r, 10));

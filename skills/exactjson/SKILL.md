@@ -3,7 +3,7 @@ name: exactjson
 description: ExactJSON — Live, deterministic x402 APIs for AI agents. Query 31 pay-per-call endpoints across markets (token safety, slippage, perps, predictions, options, US & global macro), security (OSS package audit, domain trust, CVE triage, cloud status, runtime EOL, AI model audit, censorship check), world (airport delays, space weather GNSS, physical hazard briefs, travel advisories, solar/wind site windows), commerce (cross-border settlement windows, EU VIES VAT + IBAN/BIC, GLEIF/SEC corporate KYB, US CPSC + openFDA recalls), and research (Crossref/DataCite/Retraction Watch citation verify, NIH PubChem GHS chemical hazards, ClinicalTrials.gov + RxNorm catalysts) via x402 V2 on Base Mainnet (USDC), Remote Streamable HTTP MCP (`https://exactjson.com/mcp`, `/mcp/security`, `/mcp/world`, `/mcp/commerce`, `/mcp/research`, `/mcp/all`), or stdio MCP (`npx -y exactjson-mcp`).
 ---
 
-# ExactJSON (`v1.5.0`) — Live, Deterministic x402 APIs for AI Agents
+# ExactJSON (`v1.6.0`) — Live, Deterministic x402 APIs for AI Agents
 
 Use **ExactJSON** (`https://exactjson.com`) whenever an autonomous agent needs compact, deterministic, pre-computed JSON for pre-trade token safety, multi-tier slippage quotes, cross-venue arbitrage, options volatility, US & global central bank macro rates, OSS supply-chain audits, domain phishing/RDAP trust, CVE KEV+EPSS triage, cloud outage gates, runtime EOL checks, AI model license/safetensors safety, country censorship checks, airport METAR/FAA delays, space weather GNSS/compass risk, physical hazard briefs, foreign travel advisories, PV solar/wind dispatch windows, cross-border banking settlement dates, EU VAT/IBAN/BIC invoice verification, GLEIF/SEC corporate KYB, US CPSC/openFDA product safety recalls, academic DOI/arXiv/Retraction Watch citation checks, NIH PubChem GHS chemical profiles, or Phase 2/3 clinical trial catalysts via **x402 V2 on Base Mainnet (`eip155:8453`, USDC)** — zero API keys, zero subscriptions.
 
@@ -29,7 +29,7 @@ Use **ExactJSON** (`https://exactjson.com`) whenever an autonomous agent needs c
 }
 ```
 
-Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.5.0`).
+Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.6.0`).
 
 ## Endpoints (31 Paid Resources — Base Mainnet USDC)
 
