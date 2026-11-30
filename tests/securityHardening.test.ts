@@ -156,6 +156,30 @@ describe("Hugging Face filename/tag bounding and country resolution", () => {
     expect(audit.weights_security.python_code_files).toContain("modeling_remote.py");
     expect(audit.weights_security.requires_trust_remote_code).toBe(true);
     expect(audit.sizing.is_moe).toBe(true);
+
+    // Standalone mmproj projector without actual weights must not classify as SAFE_GGUF
+    const mmprojOnlyFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          id: "org/mmproj-only",
+          gated: false,
+          cardData: { license: "apache-2.0" },
+          downloads: 100,
+          likes: 5,
+          siblings: [{ rfilename: "mmproj-F16.gguf" }],
+          tags: [],
+        }),
+        { status: 200 },
+      );
+    const mmprojRes = await fetchHfModelMetadata("org/mmproj-only", new BoundedTtlCache(10), mmprojOnlyFetch);
+    expect(mmprojRes.status).toBe("ok");
+    if (mmprojRes.status === "ok") {
+      expect(mmprojRes.data.filenames).toEqual([]);
+      const mmprojAudit = computeModelAudit(mmprojRes.data, Date.parse("2026-11-30T00:00:00Z"));
+      expect(mmprojAudit.weights_security.has_gguf).toBe(false);
+      expect(mmprojAudit.weights_security.format_verdict).toBe("NO_WEIGHTS_DETECTED");
+      expect(mmprojAudit.deployment_ready).toBe(false);
+    }
   });
 
   it("resolves sovereign country names without territory slug collisions", () => {
@@ -173,6 +197,7 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
   it("retains paused fail-closed state on D1 outage and throws when throwOnError is set", async () => {
     const cache = new BoundedTtlCache(10);
     let failReads = false;
+    let readCalls = 0;
     const mockDb = {
       prepare() {
         return {
@@ -183,6 +208,7 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
             return { meta: { changes: 1 } };
           },
           async first() {
+            readCalls += 1;
             if (failReads) throw new Error("D1 unavailable");
             return { paused: 1, updated_at: "2026-11-30T00:00:00.000Z" };
           },
@@ -196,10 +222,17 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
 
     const failClosed = await getServiceControlState(mockDb, cache, false);
     expect(failClosed.paused).toBe(true);
+    expect(readCalls).toBe(1);
+
+    // Subsequent call within TTL backs off via cache instead of hammering failing D1
+    const backedOff = await getServiceControlState(mockDb, cache, false);
+    expect(backedOff.paused).toBe(true);
+    expect(readCalls).toBe(1);
 
     await expect(
       getServiceControlState(mockDb, cache, { bypassCache: true, throwOnError: true }),
     ).rejects.toThrow("D1 unavailable");
+    expect(readCalls).toBe(2);
 
     clearServiceControlCache(cache);
   });
@@ -439,6 +472,28 @@ describe("Fail-closed scoring, upstream schemas, and validation hardening", () =
         message: "Forbidden",
       }),
     ).toThrow(UpstreamError);
+    expect(() =>
+      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", []),
+    ).toThrow(UpstreamError);
+    expect(() =>
+      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", {}),
+    ).toThrow(UpstreamError);
+    expect(() =>
+      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", {
+        error: "upstream gateway error",
+      }),
+    ).toThrow(UpstreamError);
+    expect(() =>
+      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", {
+        message: "gateway error without code",
+      }),
+    ).toThrow(UpstreamError);
+    expect(
+      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", {
+        code: 4008,
+        message: "route not found",
+      }),
+    ).toEqual({ status: "no_route", reason: "route not found" });
 
     const badSwpcFetch: typeof fetch = async (input) => {
       const url = String(input);

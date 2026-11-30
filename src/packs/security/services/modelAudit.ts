@@ -152,9 +152,9 @@ export function computeModelAudit(info: HfModelRawInfo, nowMs: number) {
     if (lower.endsWith(".safetensors")) {
       hasSafetensors = true;
     } else if (lower.endsWith(".gguf")) {
-      hasGguf = true;
       const base = filename.split("/").pop() ?? filename;
       if (!MMPROJ_PREFIX_RE.test(base)) {
+        hasGguf = true;
         const match = GGUF_QUANT_RE.exec(base);
         if (match?.[1]) {
           ggufQuantSet.add(match[1].toUpperCase());

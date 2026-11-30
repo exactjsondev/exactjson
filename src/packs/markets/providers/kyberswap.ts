@@ -287,7 +287,7 @@ export function parseKyberSwapResponse(
   amountInRaw: string,
   raw: unknown
 ): KyberSwapParsedOutcome {
-  if (raw === null || typeof raw !== "object") {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new UpstreamError(
       "KYBERSWAP",
       "KYBERSWAP_BAD_PAYLOAD",
@@ -295,7 +295,14 @@ export function parseKyberSwapResponse(
     );
   }
 
-  const payload = raw as RawKyberResponse;
+  const payload = raw as RawKyberResponse & { error?: unknown; errors?: unknown };
+  if (payload.error !== undefined || payload.errors !== undefined) {
+    throw new UpstreamError(
+      "KYBERSWAP",
+      "KYBERSWAP_BAD_PAYLOAD",
+      "KyberSwap returned an error payload"
+    );
+  }
   const code = toFiniteNumber(payload.code);
   const message =
     typeof payload.message === "string" && payload.message.trim().length > 0
@@ -303,6 +310,13 @@ export function parseKyberSwapResponse(
       : "No executable swap route found";
 
   const summary = payload.data?.routeSummary;
+  if (code === null && !summary) {
+    throw new UpstreamError(
+      "KYBERSWAP",
+      "KYBERSWAP_BAD_PAYLOAD",
+      "KyberSwap response missing status code and route summary"
+    );
+  }
   if (code !== null && code !== 0) {
     if (code === 401 || code === 403) {
       throw new UpstreamError(

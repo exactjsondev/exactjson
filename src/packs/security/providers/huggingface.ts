@@ -201,15 +201,17 @@ function extractRelevantFilenames(raw: Record<string, unknown>): string[] {
       }
     } else if (lower.endsWith(".gguf")) {
       const base = trimmed.split("/").pop() ?? trimmed;
-      const quantMatch = HF_MMPROJ_PREFIX_RE.test(base) ? null : HF_GGUF_QUANT_RE.exec(base);
-      const quant = quantMatch?.[1]?.toUpperCase();
-      if (quant) {
-        if (!seenGgufQuants.has(quant) && ggufFiles.length < MAX_CACHED_HF_GGUF_FILES) {
-          seenGgufQuants.add(quant);
-          ggufFiles.push(trimmed);
+      if (!HF_MMPROJ_PREFIX_RE.test(base)) {
+        const quantMatch = HF_GGUF_QUANT_RE.exec(base);
+        const quant = quantMatch?.[1]?.toUpperCase();
+        if (quant) {
+          if (!seenGgufQuants.has(quant) && ggufFiles.length < MAX_CACHED_HF_GGUF_FILES) {
+            seenGgufQuants.add(quant);
+            ggufFiles.push(trimmed);
+          }
+        } else if (fallbackGguf === null) {
+          fallbackGguf = trimmed;
         }
-      } else if (fallbackGguf === null) {
-        fallbackGguf = trimmed;
       }
     } else if (lower.endsWith(".py")) {
       if (pyFiles.length < MAX_CACHED_HF_PY_FILES) {

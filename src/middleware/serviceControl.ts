@@ -85,6 +85,7 @@ export async function getServiceControlState(
     // Preserve fail-closed paused state if D1 refresh fails while operator kill switch was active
     const lastKnown = lastKnownStateByCache.get(cache);
     if (lastKnown?.paused) {
+      cache.set(PAUSE_CACHE_KEY, lastKnown, TTL_MS.PAUSE_STATE);
       return lastKnown;
     }
     return { paused: false, updated_at: null };
