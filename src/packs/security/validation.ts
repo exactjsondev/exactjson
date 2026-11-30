@@ -226,11 +226,13 @@ const TWO_LEVEL_SLDS = new Set([
 function hasIllegalIdnLabelHyphens(host: string): boolean {
   const stripped = host.replace(TRAILING_IDN_DOT_RE, "");
   for (const label of stripped.split(IDN_LABEL_SEP_RE)) {
+    const lowerLabel = label.toLowerCase();
     if (
       !label ||
       label.startsWith("-") ||
       label.endsWith("-") ||
-      label.toLowerCase().startsWith("xn---")
+      lowerLabel.startsWith("xn---") ||
+      (lowerLabel.startsWith("xn--") && lowerLabel.length < 6)
     ) {
       return true;
     }
