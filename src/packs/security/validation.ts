@@ -223,6 +223,89 @@ const TWO_LEVEL_SLDS = new Set([
   "com.tw",
 ]);
 
+function adaptPunycodeBias(delta: number, numPoints: number, firstTime: boolean): number {
+  let d = firstTime ? Math.floor(delta / 700) : Math.floor(delta / 2);
+  d += Math.floor(d / numPoints);
+  let k = 0;
+  while (d > 455) {
+    d = Math.floor(d / 35);
+    k += 36;
+  }
+  return k + Math.floor((36 * d) / (d + 38));
+}
+
+function isValidPunycodeLabel(label: string): boolean {
+  if (!label.startsWith("xn--") || label.length > 63) {
+    return false;
+  }
+  const encoded = label.slice(4);
+  if (encoded.length < 2) {
+    return false;
+  }
+  const delim = encoded.lastIndexOf("-");
+  if (delim === 0 || delim === encoded.length - 1) {
+    return false;
+  }
+
+  const basicLen = Math.max(delim, 0);
+  let idx = delim > 0 ? delim + 1 : 0;
+  if (idx >= encoded.length) {
+    return false;
+  }
+
+  let outputLen = basicLen;
+  let n = 128;
+  let i = 0;
+  let bias = 72;
+  let decodedCount = 0;
+
+  while (idx < encoded.length) {
+    const oldi = i;
+    let w = 1;
+    for (let k = 36; ; k += 36) {
+      if (idx >= encoded.length) {
+        return false;
+      }
+      const cp = encoded.charCodeAt(idx++);
+      const digit = cp >= 97 && cp <= 122 ? cp - 97 : cp >= 48 && cp <= 57 ? cp - 48 + 26 : -1;
+      if (digit < 0 || digit > Math.floor((0x7fffffff - i) / w)) {
+        return false;
+      }
+      i += digit * w;
+      const t = k <= bias ? 1 : k >= bias + 26 ? 26 : k - bias;
+      if (digit < t) {
+        break;
+      }
+      if (w > Math.floor(0x7fffffff / (36 - t))) {
+        return false;
+      }
+      w *= 36 - t;
+    }
+
+    const outPlusOne = outputLen + 1;
+    bias = adaptPunycodeBias(i - oldi, outPlusOne, oldi === 0);
+    const nDelta = Math.floor(i / outPlusOne);
+    if (nDelta > 0x10ffff - n) {
+      return false;
+    }
+    n += nDelta;
+    i %= outPlusOne;
+    if (
+      n < 0xa0 ||
+      (n >= 0xd800 && n <= 0xdfff) ||
+      (n >= 0xfdd0 && n <= 0xfdef) ||
+      (n & 0xfffe) === 0xfffe
+    ) {
+      return false;
+    }
+    outputLen += 1;
+    i += 1;
+    decodedCount += 1;
+  }
+
+  return decodedCount > 0;
+}
+
 function hasIllegalIdnLabelHyphens(host: string): boolean {
   const stripped = host.replace(TRAILING_IDN_DOT_RE, "");
   for (const label of stripped.split(IDN_LABEL_SEP_RE)) {
@@ -332,6 +415,14 @@ export function parseDomainInput(raw: string | undefined): ValidationResult<Pars
   }
 
   const labels = candidate.split(".");
+  for (const label of labels) {
+    if (label.startsWith("xn--") && !isValidPunycodeLabel(label)) {
+      return {
+        ok: false,
+        error: "Invalid domain name (expected valid public hostname such as stripe.com).",
+      };
+    }
+  }
   const tld = labels[labels.length - 1]!;
   if (RESERVED_TLDS.has(tld) || RESERVED_TLDS.has(candidate) || TWO_LEVEL_SLDS.has(candidate)) {
     return {
