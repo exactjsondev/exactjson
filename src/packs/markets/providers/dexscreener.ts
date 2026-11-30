@@ -110,13 +110,32 @@ export function extractRawPairs(raw: unknown): RawDexPair[] {
   if (Array.isArray(raw)) {
     return raw as RawDexPair[];
   }
-  if (raw !== null && typeof raw === "object" && "pairs" in raw) {
-    const pairs = (raw as { pairs?: unknown }).pairs;
-    if (Array.isArray(pairs)) {
-      return pairs as RawDexPair[];
+  if (raw !== null && typeof raw === "object") {
+    const obj = raw as { pairs?: unknown; error?: unknown; errors?: unknown };
+    if (obj.error !== undefined || obj.errors !== undefined) {
+      throw new UpstreamError(
+        "DEXSCREENER",
+        "DEXSCREENER_BAD_PAYLOAD",
+        "DEX Screener returned an error payload",
+      );
+    }
+    if ("pairs" in obj) {
+      if (obj.pairs === null) return [];
+      if (Array.isArray(obj.pairs)) {
+        return obj.pairs as RawDexPair[];
+      }
+      throw new UpstreamError(
+        "DEXSCREENER",
+        "DEXSCREENER_BAD_PAYLOAD",
+        "DEX Screener returned non-array pairs field",
+      );
     }
   }
-  return [];
+  throw new UpstreamError(
+    "DEXSCREENER",
+    "DEXSCREENER_BAD_PAYLOAD",
+    "Unexpected DEX Screener payload shape",
+  );
 }
 
 function aggregateDexScreenerPairsForChain(
@@ -235,7 +254,22 @@ export function aggregateDexScreenerEvmPairs(
 }
 
 export function parseGeckoTerminalToken(raw: unknown): DexScreenerAggregated {
-  const payload = (raw !== null && typeof raw === "object" ? raw : {}) as RawGeckoTokenResponse;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new UpstreamError(
+      "GECKOTERMINAL",
+      "GECKOTERMINAL_BAD_PAYLOAD",
+      "Unexpected GeckoTerminal payload shape",
+    );
+  }
+  const obj = raw as RawGeckoTokenResponse & { error?: unknown; errors?: unknown };
+  if (obj.error !== undefined || obj.errors !== undefined) {
+    throw new UpstreamError(
+      "GECKOTERMINAL",
+      "GECKOTERMINAL_BAD_PAYLOAD",
+      "GeckoTerminal returned an error payload",
+    );
+  }
+  const payload = obj;
   const attrs = payload.data?.attributes;
   const included = Array.isArray(payload.included) ? (payload.included as RawGeckoPool[]) : [];
   const pools = included.filter((item) => item && item.type === "pool");

@@ -77,11 +77,14 @@ export interface PubChemHazardBundle {
   degraded?: boolean;
 }
 
+const MAX_PUBCHEM_SECTION_DEPTH = 16;
+
 function collectInfoItems(
   node: unknown,
   out: Array<Record<string, unknown>> = [],
+  depth: number = 0,
 ): Array<Record<string, unknown>> {
-  if (!node || typeof node !== "object") return out;
+  if (!node || typeof node !== "object" || depth > MAX_PUBCHEM_SECTION_DEPTH) return out;
   const obj = node as Record<string, unknown>;
   if (Array.isArray(obj.Information)) {
     for (const info of obj.Information) {
@@ -92,7 +95,7 @@ function collectInfoItems(
   }
   if (Array.isArray(obj.Section)) {
     for (const sec of obj.Section) {
-      collectInfoItems(sec, out);
+      collectInfoItems(sec, out, depth + 1);
     }
   }
   return out;
@@ -153,15 +156,22 @@ export function parsePubChemGhsView(raw: unknown): ParsedGhsClassification {
           explicitlyNotClassified = true;
           continue;
         }
-        const hMatch = /^(H\d{3}[A-Za-z0-9+\s]*?)\s*(?:\([^)]*\))?\s*:\s*(.+)$/.exec(rawStr);
-        if (hMatch?.[1] && hMatch[2]) {
-          const code = hMatch[1].replace(/\s+/g, "").toUpperCase();
-          const cleaned = hMatch[2]
-            .replace(/\s*\[[^\]]*\]\s*$/, "")
-            .replace(/\s+/g, " ")
-            .trim();
-          if (!hazardMap.has(code) && cleaned.length > 0) {
-            hazardMap.set(code, cleaned);
+        const colonIdx = rawStr.indexOf(":");
+        if (colonIdx > 0 && colonIdx < rawStr.length - 1) {
+          const leftPart = rawStr.slice(0, colonIdx).trim();
+          const rightPart = rawStr.slice(colonIdx + 1).trim();
+          const parenIdx = leftPart.indexOf("(");
+          const rawCodePart = (parenIdx >= 0 ? leftPart.slice(0, parenIdx) : leftPart).trim();
+          const hCodeMatch = /^(H\d{3}[A-Za-z0-9+\s]*)$/.exec(rawCodePart);
+          if (hCodeMatch?.[1] && rightPart.length > 0) {
+            const code = hCodeMatch[1].replace(/\s+/g, "").toUpperCase();
+            const cleaned = rightPart
+              .replace(/\s*\[[^\]]*\]\s*$/, "")
+              .replace(/\s+/g, " ")
+              .trim();
+            if (!hazardMap.has(code) && cleaned.length > 0) {
+              hazardMap.set(code, cleaned);
+            }
           }
         }
       }
@@ -345,7 +355,7 @@ export async function fetchPubChemHazardBundle(
     ttlMs: TTL_MS.CHEM_PUBCHEM,
     cache,
     waitUntil,
-    shouldCache: (b) => !b.degraded,
+    shouldCache: (b) => b.found && !b.degraded,
     fetcher: async () => {
       const propsRes = await fetchJsonWithTimeout<{
         PropertyTable?: { Properties?: Array<Record<string, unknown>> };
@@ -418,6 +428,7 @@ export async function fetchPubChemHazardBundle(
             provider: "PUBCHEM",
             allow404: true,
             timeoutMs: 6000,
+            maxBytes: 6 * 1024 * 1024,
             fetchImpl,
           },
         ),
@@ -425,6 +436,7 @@ export async function fetchPubChemHazardBundle(
           provider: "PUBCHEM",
           allow404: true,
           timeoutMs: 4500,
+          maxBytes: 6 * 1024 * 1024,
           fetchImpl,
         }).catch(() => {
           degraded = true;

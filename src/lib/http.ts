@@ -1,6 +1,211 @@
 import { USER_AGENT } from "../config/catalog";
 
 export const DEFAULT_UPSTREAM_TIMEOUT_MS = 3500;
+export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+export type RedirectPolicy = "error" | "same-origin" | "validated";
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const POST_DOWNGRADE_STATUSES = new Set([301, 302, 303]);
+
+function cancelResponseBody(response: Response): void {
+  try {
+    void response.body?.cancel().catch(() => {});
+  } catch {
+    // Ignore cancellation errors on already-closed or synthetic streams
+  }
+}
+
+async function fetchWithRedirectPolicy(
+  url: string,
+  options: {
+    provider: UpstreamProviderId;
+    method: "GET" | "POST";
+    headers: Record<string, string>;
+    body?: string;
+    signal: AbortSignal;
+    redirectPolicy: RedirectPolicy;
+    maxRedirects?: number;
+    validateRedirectUrl?: (url: string) => string | null;
+    fetchImpl: typeof fetch;
+  },
+): Promise<Response> {
+  const {
+    provider,
+    method,
+    headers,
+    body,
+    signal,
+    redirectPolicy,
+    validateRedirectUrl,
+    fetchImpl,
+  } = options;
+  const maxRedirects =
+    options.maxRedirects ?? (redirectPolicy === "validated" ? 3 : 2);
+
+  let currentUrl = url;
+  for (let hop = 0; ; hop += 1) {
+    const response = await fetchImpl(currentUrl, {
+      method,
+      headers,
+      body,
+      signal,
+      redirect: "manual",
+    });
+
+    if (!REDIRECT_STATUSES.has(response.status)) {
+      return response;
+    }
+
+    cancelResponseBody(response);
+
+    if (redirectPolicy === "error") {
+      throw new UpstreamError(
+        provider,
+        `${provider}_REDIRECT_BLOCKED`,
+        `${provider} redirect blocked (HTTP ${response.status})`,
+        response.status,
+      );
+    }
+
+    if (method === "POST" && POST_DOWNGRADE_STATUSES.has(response.status)) {
+      throw new UpstreamError(
+        provider,
+        `${provider}_REDIRECT_BLOCKED`,
+        `${provider} POST redirect downgrade blocked (HTTP ${response.status})`,
+        response.status,
+      );
+    }
+
+    if (hop >= maxRedirects) {
+      throw new UpstreamError(
+        provider,
+        `${provider}_TOO_MANY_REDIRECTS`,
+        `${provider} exceeded maximum redirect hops (${maxRedirects})`,
+        response.status,
+      );
+    }
+
+    const location = response.headers.get("location")?.trim();
+    if (!location) {
+      throw new UpstreamError(
+        provider,
+        `${provider}_BAD_REDIRECT`,
+        `${provider} returned HTTP ${response.status} without Location header`,
+        response.status,
+      );
+    }
+
+    let currentParsed: URL;
+    let nextParsed: URL;
+    try {
+      currentParsed = new URL(currentUrl);
+      nextParsed = new URL(location, currentParsed);
+    } catch {
+      throw new UpstreamError(
+        provider,
+        `${provider}_BAD_REDIRECT`,
+        `${provider} returned an invalid redirect URL`,
+        response.status,
+      );
+    }
+
+    if (nextParsed.protocol !== "https:" || nextParsed.username || nextParsed.password) {
+      throw new UpstreamError(
+        provider,
+        `${provider}_REDIRECT_BLOCKED`,
+        `${provider} redirect to non-HTTPS or credentialed URL blocked`,
+        response.status,
+      );
+    }
+
+    if (redirectPolicy === "same-origin") {
+      if (nextParsed.origin !== currentParsed.origin) {
+        throw new UpstreamError(
+          provider,
+          `${provider}_REDIRECT_BLOCKED`,
+          `${provider} cross-origin redirect blocked`,
+          response.status,
+        );
+      }
+      currentUrl = nextParsed.toString();
+      continue;
+    }
+
+    const validated = validateRedirectUrl ? validateRedirectUrl(nextParsed.toString()) : null;
+    if (!validated) {
+      throw new UpstreamError(
+        provider,
+        `${provider}_REDIRECT_BLOCKED`,
+        `${provider} redirect target failed URL validation`,
+        response.status,
+      );
+    }
+    currentUrl = validated;
+  }
+}
+
+async function readResponseTextWithLimit(
+  response: Response,
+  maxBytes: number,
+  provider: UpstreamProviderId,
+): Promise<string> {
+  const contentLengthHeader = response.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declaredBytes = Number(contentLengthHeader.trim());
+    if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+      cancelResponseBody(response);
+      throw new UpstreamError(
+        provider,
+        `${provider}_BODY_TOO_LARGE`,
+        `${provider} response exceeded ${maxBytes} byte limit`,
+        response.status,
+      );
+    }
+  }
+
+  if (response.body) {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new UpstreamError(
+          provider,
+          `${provider}_BODY_TOO_LARGE`,
+          `${provider} response exceeded ${maxBytes} byte limit`,
+          response.status,
+        );
+      }
+      chunks.push(value);
+    }
+
+    const combined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(combined);
+  }
+
+  const text = await response.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    throw new UpstreamError(
+      provider,
+      `${provider}_BODY_TOO_LARGE`,
+      `${provider} response exceeded ${maxBytes} byte limit`,
+      response.status,
+    );
+  }
+  return text;
+}
 
 export class UpstreamError extends Error {
   readonly code: string;
@@ -86,6 +291,10 @@ export interface FetchJsonOptions<T = unknown> {
   timeoutMs?: number;
   allow404?: boolean;
   empty204Value?: T;
+  redirectPolicy?: RedirectPolicy;
+  maxRedirects?: number;
+  validateRedirectUrl?: (url: string) => string | null;
+  maxBytes?: number;
   fetchImpl?: typeof fetch;
 }
 
@@ -105,6 +314,10 @@ export async function fetchJsonWithTimeout<T>(
     timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS,
     allow404 = false,
     empty204Value,
+    redirectPolicy = "same-origin",
+    maxRedirects,
+    validateRedirectUrl,
+    maxBytes = DEFAULT_MAX_RESPONSE_BYTES,
     fetchImpl = fetch,
   } = options;
 
@@ -124,22 +337,30 @@ export async function fetchJsonWithTimeout<T>(
   }
 
   try {
-    const response = await fetchImpl(url, {
+    const response = await fetchWithRedirectPolicy(url, {
+      provider,
       method,
       headers,
       body: serializedBody,
       signal: controller.signal,
+      redirectPolicy,
+      maxRedirects,
+      validateRedirectUrl,
+      fetchImpl,
     });
 
     if (response.status === 404 && allow404) {
+      cancelResponseBody(response);
       return { status: "not_found" };
     }
 
     if (response.status === 204 && empty204Value !== undefined) {
+      cancelResponseBody(response);
       return { status: "ok", data: empty204Value };
     }
 
     if (!response.ok) {
+      cancelResponseBody(response);
       const code =
         response.status === 403
           ? `${provider}_403`
@@ -157,8 +378,9 @@ export async function fetchJsonWithTimeout<T>(
       );
     }
 
+    const rawText = await readResponseTextWithLimit(response, maxBytes, provider);
     try {
-      const data = (await response.json()) as T;
+      const data = JSON.parse(rawText) as T;
       return { status: "ok", data };
     } catch {
       throw new UpstreamError(
@@ -197,6 +419,10 @@ export interface FetchTextOptions {
   timeoutMs?: number;
   allow404?: boolean;
   allow204?: boolean;
+  redirectPolicy?: RedirectPolicy;
+  maxRedirects?: number;
+  validateRedirectUrl?: (url: string) => string | null;
+  maxBytes?: number;
   fetchImpl?: typeof fetch;
 }
 
@@ -210,6 +436,10 @@ export async function fetchTextWithTimeout(
     timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS,
     allow404 = false,
     allow204 = false,
+    redirectPolicy = "same-origin",
+    maxRedirects,
+    validateRedirectUrl,
+    maxBytes = DEFAULT_MAX_RESPONSE_BYTES,
     fetchImpl = fetch,
   } = options;
 
@@ -223,21 +453,29 @@ export async function fetchTextWithTimeout(
   };
 
   try {
-    const response = await fetchImpl(url, {
+    const response = await fetchWithRedirectPolicy(url, {
+      provider,
       method: "GET",
       headers,
       signal: controller.signal,
+      redirectPolicy,
+      maxRedirects,
+      validateRedirectUrl,
+      fetchImpl,
     });
 
     if (response.status === 404 && allow404) {
+      cancelResponseBody(response);
       return { status: "not_found" };
     }
 
     if (response.status === 204 && allow204) {
+      cancelResponseBody(response);
       return { status: "ok", data: "" };
     }
 
     if (!response.ok) {
+      cancelResponseBody(response);
       const code =
         response.status === 403
           ? `${provider}_403`
@@ -255,7 +493,7 @@ export async function fetchTextWithTimeout(
       );
     }
 
-    const data = await response.text();
+    const data = await readResponseTextWithLimit(response, maxBytes, provider);
     return { status: "ok", data };
   } catch (err) {
     if (err instanceof UpstreamError) {

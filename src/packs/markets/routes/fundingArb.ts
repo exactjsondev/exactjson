@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { type BoundedTtlCache, referenceCache } from "../../../lib/cache";
 import { UpstreamError } from "../../../lib/http";
-import { parsePerpCoin } from "../../../lib/validation";
+import { parseOptionalInteger, parsePerpCoin } from "../../../lib/validation";
 import { fetchDydxMarketsMap } from "../providers/dydx";
 import { fetchHyperliquidMetaMap } from "../providers/hyperliquid";
 import { fetchKrakenPerpsMap } from "../providers/krakenFutures";
@@ -45,7 +45,7 @@ export function createFundingArbHandler(deps: FundingArbDeps = {}) {
       return c.json({ error: "INVALID_MIN_OI", message: parsedMinOi.error }, 400);
     }
 
-    const parsedLimit = parseOptionalNumber(c.req.query("limit"), 10, 1, 25);
+    const parsedLimit = parseOptionalInteger(c.req.query("limit"), 10, 1, 25);
     if (!parsedLimit.ok) {
       c.set("cache_status", "NONE");
       c.set("upstream_error", "INVALID_LIMIT");

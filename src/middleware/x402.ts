@@ -3,7 +3,7 @@ import type { Network, PaymentRequired } from "@x402/core/types";
 import type { MiddlewareHandler } from "hono";
 import { CATALOG, getEndpointByPath, SERVICE_NAME, toHttpInputSchema } from "../config/catalog";
 import { hasPaymentSignatureHeader } from "../lib/headers";
-import { applyHtmlSecurityHeaders } from "../lib/securityHeaders";
+import { applyHtmlSecurityHeaders, resolveBaseUrl } from "../lib/securityHeaders";
 import { renderPaywallHtml } from "../routes/landingHtml";
 import type { AppBindings } from "../types";
 
@@ -14,6 +14,8 @@ interface MemoizedX402Instance {
   initPromise: Promise<void> | null;
 }
 
+const MAX_ISOLATE_INSTANCES = 4;
+const EVM_NETWORK_RE = /^eip155:\d+$/;
 const isolateInstances = new Map<string, MemoizedX402Instance>();
 const isolateCreationPromises = new Map<string, Promise<MemoizedX402Instance>>();
 
@@ -90,15 +92,19 @@ async function buildX402Instance(
 
   const paywallProvider: PaywallProvider = {
     generateHtml(paymentRequired: PaymentRequired): string {
-      const requestedUrl = paymentRequired.resource?.url || baseUrl;
+      const rawRequestedUrl = paymentRequired.resource?.url || baseUrl;
       let pathname = "/";
+      let canonicalRequestedUrl = baseUrl;
       try {
-        pathname = new URL(requestedUrl).pathname;
+        const parsed = new URL(rawRequestedUrl, baseUrl);
+        pathname = parsed.pathname;
+        canonicalRequestedUrl = `${baseUrl}${parsed.pathname}${parsed.search}`;
       } catch {
         pathname = "/";
+        canonicalRequestedUrl = baseUrl;
       }
       const matched = getEndpointByPath(pathname) ?? CATALOG[0]!;
-      return renderPaywallHtml(matched, baseUrl, network, requestedUrl);
+      return renderPaywallHtml(matched, baseUrl, network, canonicalRequestedUrl);
     },
   };
 
@@ -130,6 +136,11 @@ async function getOrCreateInstance(
   if (!creating) {
     creating = buildX402Instance(network, payTo, baseUrl, cdpApiKeyId, cdpApiKeySecret)
       .then((instance) => {
+        while (isolateInstances.size >= MAX_ISOLATE_INSTANCES) {
+          const oldestKey = isolateInstances.keys().next().value;
+          if (oldestKey === undefined) break;
+          isolateInstances.delete(oldestKey);
+        }
         isolateInstances.set(cacheKey, instance);
         isolateCreationPromises.delete(cacheKey);
         return instance;
@@ -252,25 +263,28 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
     );
   }
 
-  const network = c.env.X402_NETWORK as Network;
+  const networkRaw = c.env.X402_NETWORK?.trim();
   const payTo = c.env.X402_PAY_TO?.trim();
 
-  if (!network || !payTo || !/^0x[0-9a-fA-F]{40}$/.test(payTo) || /^0x0{40}$/i.test(payTo)) {
+  if (
+    !networkRaw ||
+    !EVM_NETWORK_RE.test(networkRaw) ||
+    !payTo ||
+    !/^0x[0-9a-fA-F]{40}$/.test(payTo) ||
+    /^0x0{40}$/i.test(payTo)
+  ) {
     c.set("upstream_error", "X402_MISCONFIGURED");
     return c.json(
       {
         error: "SERVER_MISCONFIGURED",
-        message: "X402_NETWORK and a non-zero EVM X402_PAY_TO address must be configured.",
+        message: "X402_NETWORK (eip155:<chainId>) and a non-zero EVM X402_PAY_TO address must be configured.",
       },
       500,
     );
   }
+  const network = networkRaw as Network;
 
-  const configuredBaseUrl = c.env.PUBLIC_BASE_URL?.trim();
-  const baseUrl =
-    configuredBaseUrl && configuredBaseUrl.length > 0
-      ? configuredBaseUrl.replace(/\/+$/, "")
-      : new URL(c.req.url).origin;
+  const baseUrl = resolveBaseUrl(c);
 
   let instance: MemoizedX402Instance;
   try {
@@ -298,8 +312,9 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
   const response = await instance.middleware(c, next);
   const targetRes = response instanceof Response ? response : c.res;
   const contentType = targetRes.headers.get("content-type") || "";
+  targetRes.headers.set("Cache-Control", "no-store");
   if (targetRes.status === 402) {
-    targetRes.headers.set("Cache-Control", "no-store");
+    targetRes.headers.set("Vary", "Accept");
     if (contentType.includes("text/html")) {
       applyHtmlSecurityHeaders(targetRes.headers);
     }

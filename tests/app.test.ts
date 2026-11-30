@@ -873,14 +873,15 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
 
     const blocked = await app.request("http://localhost:8787/v1/perps/snapshot?coin=BTC", {}, env);
     expect(blocked.status).toBe(503);
+    expect(blocked.headers.get("cache-control")).toBe("no-store");
     const blockedBody = (await blocked.json()) as { error: string; message: string };
     expect(blockedBody.error).toBe("SERVICE_PAUSED");
     expect(blockedBody.message).toContain("ExactJSON");
 
     await new Promise((r) => setTimeout(r, 10));
-    expect(insertedRows.length).toBe(1);
+    expect(insertedRows.length).toBe(0);
 
-    // HEAD /v1/* is also tracked by telemetryMiddleware (parity with x402 HEAD matching)
+    // Paused HEAD /v1/* also skips D1 telemetry writes to protect free-tier ceilings
     const blockedHead = await app.request(
       "http://localhost:8787/v1/perps/snapshot?coin=BTC",
       { method: "HEAD" },
@@ -888,7 +889,46 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     );
     expect(blockedHead.status).toBe(503);
     await new Promise((r) => setTimeout(r, 10));
-    expect(insertedRows.length).toBe(2);
+    expect(insertedRows.length).toBe(0);
+
+    // Signed HEAD /v1/* while live returns 405 HEAD_PAYMENT_NOT_ALLOWED without writing to D1
+    await app.request(
+      "http://localhost:8787/dashboard/api/control",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.DASHBOARD_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ paused: false }),
+      },
+      env,
+    );
+    const signedHead = await app.request(
+      "http://localhost:8787/v1/perps/snapshot?coin=BTC",
+      {
+        method: "HEAD",
+        headers: { "PAYMENT-SIGNATURE": "fake-sig" },
+      },
+      env,
+    );
+    expect(signedHead.status).toBe(405);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(insertedRows.length).toBe(0);
+
+    // Re-pause for the remaining health & trailing-slash checks below
+    await app.request(
+      "http://localhost:8787/dashboard/api/control",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.DASHBOARD_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ paused: true }),
+      },
+      env,
+    );
 
     const healthPaused = await app.request("http://localhost:8787/health", {}, env);
     expect(healthPaused.status).toBe(200);
@@ -1065,19 +1105,23 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     ).toBe(true);
   });
 
-  it("prunes both CHALLENGED_402 and VERIFY_FAILED rows without touching SETTLED", async () => {
-    const boundCalls: unknown[][] = [];
+  it("prunes CHALLENGED_402, VERIFY_FAILED, and non-revenue UNSETTLED_ERROR rows without touching SETTLED", async () => {
+    const boundCalls: Array<{ sql: string; params: unknown[] }> = [];
     const mockDb = {
       prepare(sql: string) {
         let args: unknown[] = [];
         return {
           bind(...params: unknown[]) {
             args = params;
-            boundCalls.push(params);
+            boundCalls.push({ sql, params });
             return this;
           },
           async run() {
             expect(sql).toContain("DELETE FROM api_requests");
+            if (args[0] === "UNSETTLED_ERROR") {
+              expect(sql).toContain("http_status IN (400, 404, 405, 503)");
+              return { meta: { changes: 5 } };
+            }
             expect(sql).toContain("WHERE outcome = ? AND created_at < ?");
             return { meta: { changes: args[0] === "CHALLENGED_402" ? 42 : 7 } };
           },
@@ -1086,18 +1130,25 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     } as unknown as D1Database;
 
     const totalDeleted = await pruneOldChallengedRequests(mockDb);
-    expect(totalDeleted).toBe(49);
-    expect(boundCalls.map((b) => b[0])).toEqual(["CHALLENGED_402", "VERIFY_FAILED"]);
+    expect(totalDeleted).toBe(54);
+    expect(boundCalls.map((c) => c.params[0])).toEqual([
+      "CHALLENGED_402",
+      "VERIFY_FAILED",
+      "UNSETTLED_ERROR",
+    ]);
   });
 
   it("sets Cache-Control: no-cache and strict script-src 'self' CSP on /dashboard, caches apple-touch-icon.png, and uses external app.js", () => {
     const headersFile = readFileSync(resolve(process.cwd(), "public/_headers"), "utf8");
     expect(headersFile).toMatch(/\/dashboard\r?\n\s+Cache-Control:\s*no-cache/);
+    expect(headersFile).toMatch(/\/dashboard\/\r?\n\s+Cache-Control:\s*no-cache/);
+    expect(headersFile).toMatch(/\/dashboard\/index\.html\r?\n\s+Cache-Control:\s*no-cache/);
     expect(headersFile).toMatch(/\/dashboard\/app\.js\r?\n\s+Cache-Control:\s*no-cache/);
-    expect(headersFile).toMatch(/\/dashboard\/\*\r?\n\s+Cache-Control:\s*no-cache/);
-    expect(headersFile).toContain("script-src 'self'; style-src");
+    expect(headersFile).not.toMatch(/\/dashboard\/\*\r?\n/);
+    expect(headersFile).toContain("default-src 'none'; script-src 'self'; style-src");
     expect(headersFile).not.toContain("script-src 'self' 'unsafe-inline'");
     expect(headersFile).toContain("Strict-Transport-Security: max-age=31536000; includeSubDomains");
+    expect(headersFile).toContain("Content-Security-Policy: default-src 'none'; sandbox");
     expect(headersFile).toMatch(
       /\/apple-touch-icon\.png\r?\n\s+Cache-Control:\s*public, max-age=86400/,
     );

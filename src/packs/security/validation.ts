@@ -35,6 +35,9 @@ export function parsePackageInput(
   rawEco: string | undefined,
   rawVersion: string | undefined
 ): ValidationResult<ParsedPackageInput> {
+  if (rawPkg !== undefined && rawPkg.length > 256) {
+    return { ok: false, error: "Invalid 'package' name." };
+  }
   if (!rawPkg?.trim()) {
     return { ok: false, error: "Query parameter 'package' is required." };
   }
@@ -44,16 +47,24 @@ export function parsePackageInput(
   }
 
   let ecosystem: PackageEcosystem = "npm";
-  if (rawEco !== undefined && rawEco.trim().length > 0) {
-    const key = rawEco.trim().toLowerCase();
-    const mapped = Object.hasOwn(ECOSYSTEM_ALIASES, key) ? ECOSYSTEM_ALIASES[key] : undefined;
-    if (!mapped) {
+  if (rawEco !== undefined) {
+    if (rawEco.length > 64) {
       return {
         ok: false,
-        error: `Unsupported ecosystem '${rawEco.trim()}'. Supported values: npm, pypi, cargo.`,
+        error: "Unsupported ecosystem. Supported values: npm, pypi, cargo.",
       };
     }
-    ecosystem = mapped;
+    if (rawEco.trim().length > 0) {
+      const key = rawEco.trim().toLowerCase();
+      const mapped = Object.hasOwn(ECOSYSTEM_ALIASES, key) ? ECOSYSTEM_ALIASES[key] : undefined;
+      if (!mapped) {
+        return {
+          ok: false,
+          error: `Unsupported ecosystem '${rawEco.trim().slice(0, 32)}'. Supported values: npm, pypi, cargo.`,
+        };
+      }
+      ecosystem = mapped;
+    }
   }
 
   if (ecosystem === "npm" && !NPM_PKG_RE.test(pkgTrimmed)) {
@@ -67,21 +78,33 @@ export function parsePackageInput(
   }
 
   let version: string | null = null;
-  if (rawVersion !== undefined && rawVersion.trim().length > 0) {
-    const ver = rawVersion.trim();
-    if (!SAFE_VERSION_RE.test(ver) || ver.includes("..")) {
+  if (rawVersion !== undefined) {
+    if (rawVersion.length > 96) {
       return { ok: false, error: "Invalid 'version' parameter." };
     }
-    version = ver;
+    if (rawVersion.trim().length > 0) {
+      const ver = rawVersion.trim();
+      if (!SAFE_VERSION_RE.test(ver) || ver.includes("..")) {
+        return { ok: false, error: "Invalid 'version' parameter." };
+      }
+      version = ver;
+    }
   }
 
   const osvEcosystem =
     ecosystem === "npm" ? "npm" : ecosystem === "pypi" ? "PyPI" : "crates.io";
 
+  const normalizedPackageName =
+    ecosystem === "pypi"
+      ? pkgTrimmed.toLowerCase().replace(/[_.]+/g, "-")
+      : ecosystem === "cargo"
+        ? pkgTrimmed.toLowerCase()
+        : pkgTrimmed;
+
   return {
     ok: true,
     value: {
-      packageName: ecosystem === "pypi" ? pkgTrimmed.toLowerCase().replace(/[_.]+/g, "-") : pkgTrimmed,
+      packageName: normalizedPackageName,
       ecosystem,
       depsDevSystem: ecosystem,
       osvEcosystem,
@@ -119,6 +142,9 @@ export function parseRuntimeInput(
   rawProduct: string | undefined,
   rawCycle: string | undefined
 ): ValidationResult<{ product: string; cycle: string | null }> {
+  if (rawProduct !== undefined && rawProduct.length > 96) {
+    return { ok: false, error: "Invalid 'product' identifier." };
+  }
   if (!rawProduct?.trim()) {
     return { ok: false, error: "Query parameter 'product' is required." };
   }
@@ -129,12 +155,17 @@ export function parseRuntimeInput(
   }
 
   let cycle: string | null = null;
-  if (rawCycle !== undefined && rawCycle.trim().length > 0) {
-    const trimmedCycle = rawCycle.trim().replace(/^[vV](?=\d)/, "");
-    if (!CYCLE_SLUG_RE.test(trimmedCycle) || trimmedCycle.includes("..")) {
+  if (rawCycle !== undefined) {
+    if (rawCycle.length > 64) {
       return { ok: false, error: "Invalid 'cycle' parameter." };
     }
-    cycle = trimmedCycle;
+    if (rawCycle.trim().length > 0) {
+      const trimmedCycle = rawCycle.trim().replace(/^[vV](?=\d)/, "");
+      if (!CYCLE_SLUG_RE.test(trimmedCycle) || trimmedCycle.includes("..")) {
+        return { ok: false, error: "Invalid 'cycle' parameter." };
+      }
+      cycle = trimmedCycle;
+    }
   }
 
   return { ok: true, value: { product, cycle } };
@@ -143,6 +174,12 @@ export function parseRuntimeInput(
 const CVE_RE = /^CVE-\d{4}-\d{4,8}$/;
 
 export function parseCveId(raw: string | undefined): ValidationResult<string> {
+  if (raw !== undefined && raw.length > 64) {
+    return {
+      ok: false,
+      error: "Invalid CVE format (expected CVE-YYYY-NNNN+, e.g., CVE-2024-3094).",
+    };
+  }
   if (!raw?.trim()) {
     return { ok: false, error: "Query parameter 'cve' is required (e.g., CVE-2024-3094)." };
   }
@@ -219,6 +256,9 @@ export interface ParsedDomain {
 }
 
 export function parseDomainInput(raw: string | undefined): ValidationResult<ParsedDomain> {
+  if (raw !== undefined && raw.length > 544) {
+    return { ok: false, error: "Invalid domain name." };
+  }
   if (!raw?.trim()) {
     return { ok: false, error: "Query parameter 'domain' is required." };
   }
@@ -359,6 +399,12 @@ const HF_MODEL_RE =
   /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?$/;
 
 export function parseHfModelId(raw: string | undefined): ValidationResult<string> {
+  if (raw !== undefined && raw.length > 256) {
+    return {
+      ok: false,
+      error: "Invalid Hugging Face model ID (expected 'org/model' or 'model').",
+    };
+  }
   if (!raw?.trim()) {
     return {
       ok: false,
@@ -414,6 +460,13 @@ const ISO_ALPHA2_RE = /^[A-Z]{2}$/;
 const INVALID_ISO_CODES = new Set(["XX", "ZZ", "AA", "QM", "QZ", "XA", "XZ"]);
 
 export function parseCountryCode(raw: string | undefined): ValidationResult<string> {
+  if (raw !== undefined && raw.length > 96) {
+    return {
+      ok: false,
+      error:
+        "Invalid country parameter. Provide a 2-letter ISO-3166 alpha-2 country code (e.g., IR, CN, RU, DE, US).",
+    };
+  }
   if (!raw?.trim()) {
     return {
       ok: false,
@@ -429,7 +482,7 @@ export function parseCountryCode(raw: string | undefined): ValidationResult<stri
   if (!ISO_ALPHA2_RE.test(upper) || INVALID_ISO_CODES.has(upper)) {
     return {
       ok: false,
-      error: `Invalid country '${trimmed}'. Provide a 2-letter ISO-3166 alpha-2 country code (e.g., IR, CN, RU, DE, US).`,
+      error: `Invalid country '${trimmed.slice(0, 32)}'. Provide a 2-letter ISO-3166 alpha-2 country code (e.g., IR, CN, RU, DE, US).`,
     };
   }
   return { ok: true, value: upper };

@@ -254,14 +254,20 @@ const COUNTRY_NAME_LOOKUP: ReadonlyMap<string, StaticCountry> = (() => {
   const m = new Map<string, StaticCountry>();
   for (const c of COUNTRIES_BY_ALPHA2.values()) {
     m.set(c.name.toLowerCase(), c);
+  }
+  for (const c of COUNTRIES_BY_ALPHA2.values()) {
     if (c.fcdoSlug) {
-      m.set(c.fcdoSlug.toLowerCase(), c);
+      const slug = c.fcdoSlug.toLowerCase();
+      if (!m.has(slug)) {
+        m.set(slug, c);
+      }
     }
   }
   const aliases: ReadonlyArray<readonly [string, string]> = [
     ["uk", "GB"],
     ["great britain", "GB"],
     ["england", "GB"],
+    ["usa", "US"],
     ["united states of america", "US"],
     ["america", "US"],
     ["uae", "AE"],

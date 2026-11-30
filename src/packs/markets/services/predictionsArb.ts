@@ -296,13 +296,17 @@ export function normalizeMarketTitle(title: string): NormalizedTitle {
 
   // Replace non-alphanumeric separators (keep underscores for neg_/cur_ markers and decimal dots inside numbers)
   cleaned = cleaned.replace(/[^a-z0-9_.]+/g, " ");
-  // Remove leading/trailing dots not surrounded by digits
-  cleaned = cleaned.replace(/(^|\s)\.+|\.+(\s|$)/g, " ");
 
   const rawParts = stripAdjacentOrdinalDay(
     cleaned
       .split(/\s+/)
-      .map((p) => p.trim())
+      .map((p) => {
+        let start = 0;
+        let end = p.length;
+        while (start < end && p[start] === ".") start += 1;
+        while (end > start && p[end - 1] === ".") end -= 1;
+        return p.slice(start, end);
+      })
       .filter((p) => p.length > 0)
   );
 

@@ -62,6 +62,12 @@
           "isSecret": false
         },
         {
+          "name": "MAX_SESSION_SPEND_USD",
+          "description": "Maximum cumulative USDC spend per stdio MCP session enforced client-side (default $1.00).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
           "name": "EXACTJSON_BASE_URL",
           "description": "Optional base URL override when self-hosting ExactJSON.",
           "isRequired": false,

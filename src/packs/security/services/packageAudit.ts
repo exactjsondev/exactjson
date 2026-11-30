@@ -57,6 +57,10 @@ export function computePackageAudit(
     riskScore += 15;
     flags.push("PACKAGE_DEPRECATED");
   }
+  if (bundle.registryVerified === false) {
+    riskScore += 15;
+    flags.push("REGISTRY_VERSION_NOT_FOUND");
+  }
 
   if (bundle.licenses.length === 0) {
     riskScore += 10;

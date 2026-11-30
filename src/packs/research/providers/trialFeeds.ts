@@ -195,6 +195,7 @@ export async function fetchClinicalTrials(
     ttlMs: TTL_MS.BIO_CLINICAL_TRIALS,
     cache,
     waitUntil,
+    shouldCache: (v) => !v.notFound,
     fetcher: async () => {
       if (input.nct) {
         const res = await fetchJsonWithTimeout<unknown>(
@@ -203,6 +204,7 @@ export async function fetchClinicalTrials(
             provider: "CLINICALTRIALS",
             allow404: true,
             timeoutMs: 5500,
+            maxBytes: 4 * 1024 * 1024,
             fetchImpl,
           },
         );
@@ -316,6 +318,7 @@ export async function fetchRxNormDrugSummary(
     ttlMs: TTL_MS.BIO_RXNAV,
     cache,
     waitUntil,
+    shouldCache: (v) => v.rxcui !== null,
     fetcher: async () => {
       const idRes = await fetchJsonWithTimeout<{ idGroup?: { rxnormId?: string[] } }>(
         `${RXNAV_BASE}/rxcui.json?name=${encodeURIComponent(drugName)}&search=2`,

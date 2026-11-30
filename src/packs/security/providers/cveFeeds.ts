@@ -88,6 +88,7 @@ export async function fetchCisaKevMap(
       const res = await fetchJsonWithTimeout<unknown>(CISA_KEV_URL, {
         provider: "CISA_KEV",
         timeoutMs: 6000,
+        maxBytes: 6 * 1024 * 1024,
         fetchImpl,
       });
       if (res.status !== "ok") {

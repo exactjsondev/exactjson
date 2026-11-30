@@ -10,11 +10,28 @@ export interface ServiceControlState {
   updated_at: string | null;
 }
 
+export interface GetServiceControlOptions {
+  bypassCache?: boolean;
+  throwOnError?: boolean;
+}
+
+const lastKnownStateByCache = new WeakMap<BoundedTtlCache, ServiceControlState>();
+const inFlightControlReads = new WeakMap<BoundedTtlCache, Promise<ServiceControlState>>();
+
 export async function getServiceControlState(
   db: D1Database | undefined,
   cache: BoundedTtlCache = isolateCache,
-  bypassCache: boolean = false,
+  bypassCacheOrOptions: boolean | GetServiceControlOptions = false,
 ): Promise<ServiceControlState> {
+  const bypassCache =
+    typeof bypassCacheOrOptions === "boolean"
+      ? bypassCacheOrOptions
+      : Boolean(bypassCacheOrOptions.bypassCache);
+  const throwOnError =
+    typeof bypassCacheOrOptions === "boolean"
+      ? false
+      : Boolean(bypassCacheOrOptions.throwOnError);
+
   if (!bypassCache) {
     const cached = cache.get<ServiceControlState>(PAUSE_CACHE_KEY);
     if (cached.hit) {
@@ -26,7 +43,20 @@ export async function getServiceControlState(
     return { paused: false, updated_at: null };
   }
 
-  try {
+  if (!bypassCache) {
+    const existingFlight = inFlightControlReads.get(cache);
+    if (existingFlight) {
+      try {
+        return await existingFlight;
+      } catch (err) {
+        if (throwOnError) throw err;
+        const lastKnown = lastKnownStateByCache.get(cache);
+        return lastKnown?.paused ? lastKnown : { paused: false, updated_at: null };
+      }
+    }
+  }
+
+  const readPromise = (async (): Promise<ServiceControlState> => {
     const row = await db
       .prepare("SELECT paused, updated_at FROM service_control WHERE id = ?")
       .bind(1)
@@ -38,10 +68,30 @@ export async function getServiceControlState(
     };
 
     cache.set(PAUSE_CACHE_KEY, state, TTL_MS.PAUSE_STATE);
+    lastKnownStateByCache.set(cache, state);
     return state;
-  } catch {
-    // Fail open on transient D1 error so DB hiccups never break live API traffic
+  })();
+
+  if (!bypassCache) {
+    inFlightControlReads.set(cache, readPromise);
+  }
+
+  try {
+    return await readPromise;
+  } catch (err) {
+    if (throwOnError) {
+      throw err;
+    }
+    // Preserve fail-closed paused state if D1 refresh fails while operator kill switch was active
+    const lastKnown = lastKnownStateByCache.get(cache);
+    if (lastKnown?.paused) {
+      return lastKnown;
+    }
     return { paused: false, updated_at: null };
+  } finally {
+    if (!bypassCache && inFlightControlReads.get(cache) === readPromise) {
+      inFlightControlReads.delete(cache);
+    }
   }
 }
 
@@ -64,11 +114,13 @@ export async function setServicePaused(
 
   const nextState: ServiceControlState = { paused, updated_at: updatedAt };
   cache.set(PAUSE_CACHE_KEY, nextState, TTL_MS.PAUSE_STATE);
+  lastKnownStateByCache.set(cache, nextState);
   return nextState;
 }
 
 export function clearServiceControlCache(cache: BoundedTtlCache = isolateCache): void {
   cache.delete(PAUSE_CACHE_KEY);
+  lastKnownStateByCache.delete(cache);
 }
 
 /**

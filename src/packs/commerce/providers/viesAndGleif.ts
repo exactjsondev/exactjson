@@ -221,6 +221,7 @@ export async function fetchGleifByLei(
     ttlMs: TTL_MS.COMMERCE_GLEIF,
     cache,
     waitUntil,
+    shouldCache: (v) => v !== null,
     fetcher: async () => {
       const res = await fetchJsonWithTimeout<{ data?: unknown }>(
         `https://api.gleif.org/api/v1/lei-records/${encodeURIComponent(lei)}`,
@@ -258,6 +259,7 @@ export async function fetchGleifByFilter(
     ttlMs: TTL_MS.COMMERCE_GLEIF,
     cache,
     waitUntil,
+    shouldCache: (v) => v !== null,
     fetcher: async () => {
       const runQuery = async (paramName: string, val: string) => {
         const params = new URLSearchParams({
@@ -337,6 +339,7 @@ export async function fetchGleifParent(
     ttlMs: TTL_MS.COMMERCE_GLEIF,
     cache,
     waitUntil,
+    shouldCache: (v) => v !== null,
     fetcher: async () => {
       const res = await fetchJsonWithTimeout<{ data?: unknown }>(
         `https://api.gleif.org/api/v1/lei-records/${encodeURIComponent(lei)}/${relation}`,

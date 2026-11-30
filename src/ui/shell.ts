@@ -105,7 +105,7 @@ export function renderSwissShell(opts: SwissShellOptions): string {
   const twDesc = opts.twitterDescription ?? ogDesc;
   const ogUrl = canonicalUrl ?? `${opts.baseUrl}/`;
   const jsonLdScript = opts.jsonLd
-    ? `\n  <script type="application/ld+json">${opts.jsonLd}</script>`
+    ? `\n  <script type="application/ld+json">${opts.jsonLd.replace(/</g, "\\u003c")}</script>`
     : "";
 
   const cur = (route: SwissShellOptions["activeNav"]) =>

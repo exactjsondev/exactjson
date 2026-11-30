@@ -92,10 +92,11 @@ export function computeCompanyVerify(input: ComputeCompanyVerifyInput) {
   ) {
     kybStatus = "INACTIVE_OR_LAPSED";
   } else if (
-    !gleifEntity ||
-    gleifEntity.registrationStatus === "LAPSED" ||
-    gleifEntity.entityStatus !== "ACTIVE"
+    gleifEntity &&
+    (gleifEntity.registrationStatus === "LAPSED" || gleifEntity.entityStatus !== "ACTIVE")
   ) {
+    kybStatus = "ATTENTION_REQUIRED";
+  } else if (!gleifEntity) {
     kybStatus = secProfile ? "VERIFIED_ACTIVE" : "ATTENTION_REQUIRED";
   }
 

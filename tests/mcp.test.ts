@@ -492,11 +492,12 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
   });
 
   it("tags internal /mcp -> /v1/* telemetry as transport='mcp' and prevents external header spoofing", async () => {
-    const { db, insertedRows } = createMockDb(true);
-    const env = makeEnv(db);
+    const { db, insertedRows } = createMockDb(false);
+    // Clear X402_PAY_TO so unpaused requests hit deterministic 500 SERVER_MISCONFIGURED (logged by telemetryMiddleware without hitting facilitator)
+    const env = { ...makeEnv(db), X402_PAY_TO: "" };
 
-    // 1. MCP paid tool call hitting real app.fetch -> serviceControlMiddleware 503 -> telemetryMiddleware
-    const mcpBlocked = await rpcCall(
+    // 1. MCP paid tool call hitting real app.fetch -> x402PaywallMiddleware 500 -> telemetryMiddleware
+    const mcpErrored = await rpcCall(
       {
         jsonrpc: "2.0",
         id: 31,
@@ -508,16 +509,16 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
       },
       env,
     );
-    expect(mcpBlocked.status).toBe(200);
-    const mcpJson = (await mcpBlocked.json()) as {
+    expect(mcpErrored.status).toBe(200);
+    const mcpJson = (await mcpErrored.json()) as {
       result: { isError: boolean; content: Array<{ text: string }>; _meta?: unknown };
     };
     expect(mcpJson.result.isError).toBe(true);
-    expect(mcpJson.result.content[0]?.text).toContain("SERVICE_PAUSED");
+    expect(mcpJson.result.content[0]?.text).toContain("SERVER_MISCONFIGURED");
     expect(mcpJson.result._meta).toBeUndefined();
 
     // 2. Direct HTTP request attempting to spoof a custom transport header must still log 'http'
-    const httpBlocked = await app.request(
+    const httpErrored = await app.request(
       "http://localhost:8787/v1/perps/snapshot?coin=BTC",
       {
         headers: {
@@ -527,7 +528,7 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
       },
       env,
     );
-    expect(httpBlocked.status).toBe(503);
+    expect(httpErrored.status).toBe(500);
 
     await new Promise((r) => setTimeout(r, 15));
     expect(insertedRows.length).toBe(2);

@@ -43,11 +43,11 @@ function readTagText(itemXml: string, tagName: string): string | null {
   const decoded = itemXml
     .slice(bodyStart, end)
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
     .trim();
   return decoded.length > 0 ? decoded : null;
@@ -133,6 +133,7 @@ export async function fetchGdacsActiveEvents(
       const res = await fetchTextWithTimeout("https://www.gdacs.org/xml/rss.xml", {
         provider: "GDACS",
         timeoutMs: 6500,
+        maxBytes: 4 * 1024 * 1024,
         fetchImpl,
       });
       if (res.status !== "ok") {

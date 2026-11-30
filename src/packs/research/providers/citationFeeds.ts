@@ -424,6 +424,7 @@ async function queryCrossrefByDoi(
     provider: "CROSSREF",
     allow404: true,
     timeoutMs: 5000,
+    maxBytes: 4 * 1024 * 1024,
     fetchImpl,
   });
   if (res.status === "not_found") return null;

@@ -145,7 +145,7 @@ function mapCpscRowsNewestFirst(
 
     let firm: string | null = manufacturers[0] ?? null;
     if (!firm && title) {
-      const m = /^(.+?)\s+Recalls\s+/i.exec(title);
+      const m = /^(.+?)\s+Recalls\s+/i.exec(title.slice(0, 200));
       if (m?.[1] && m[1].length <= 80) firm = m[1].trim();
     }
 
@@ -198,6 +198,7 @@ export async function fetchCpscRecalls(
             provider: "US_CPSC",
             timeoutMs: 6000,
             allow404: true,
+            maxBytes: 6 * 1024 * 1024,
             fetchImpl,
           },
         );
@@ -265,17 +266,21 @@ export async function fetchOpenFdaRecalls(
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ items: NormalizedRecallItem[]; cacheHit: boolean }> {
   const cleanQuery = query
-    .replace(/["\\()+:^~*?[\]{}]/g, " ")
+    .replace(/["\\()+:^~*?[\]{}|]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   const cleanBrand = brand
     ? brand
-        .replace(/["\\()+:^~*?[\]{}]/g, " ")
+        .replace(/["\\()+:^~*?[\]{}|]/g, " ")
         .replace(/\s+/g, " ")
         .trim()
     : null;
 
-  const normKey = `${vertical}|${cleanQuery.toLowerCase()}|${(cleanBrand ?? "").toLowerCase()}`;
+  const normKey = JSON.stringify([
+    vertical,
+    cleanQuery.toLowerCase(),
+    (cleanBrand ?? "").toLowerCase(),
+  ]);
   const { value, cacheHit } = await withTwoTierCache<NormalizedRecallItem[]>({
     key: `commerce:openfda:${normKey}`,
     ttlMs: TTL_MS.COMMERCE_OPENFDA_RECALLS,

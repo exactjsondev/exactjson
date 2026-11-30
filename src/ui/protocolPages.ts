@@ -79,11 +79,21 @@ export function renderPaywallHtml(
   );
 
   const utf8Encoder = new TextEncoder();
-  const safeShellUrl = requestedUrl.replace(/[\x00-\x1f\x7f$`"\\!()'\s<>|;]/g, (ch) =>
-    Array.from(
-      utf8Encoder.encode(ch),
-      (b) => `%${b.toString(16).toUpperCase().padStart(2, "0")}`,
-    ).join(""),
+  let canonicalUrl = `${baseUrl}${entry.path}`;
+  try {
+    const parsedReq = new URL(requestedUrl, baseUrl);
+    canonicalUrl = `${baseUrl}${parsedReq.pathname}${parsedReq.search}`;
+  } catch {
+    canonicalUrl = `${baseUrl}${entry.path}`;
+  }
+  const boundedUrl = canonicalUrl.slice(0, 512);
+  const safeShellUrl = boundedUrl.replace(
+    /[\x00-\x1f\x7f$`"\\!()'\s<>|;{}[\]\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/g,
+    (ch) =>
+      Array.from(
+        utf8Encoder.encode(ch),
+        (b) => `%${b.toString(16).toUpperCase().padStart(2, "0")}`,
+      ).join(""),
   );
 
   const curlSnippet = `# Inspect live base64 x402 V2 PAYMENT-REQUIRED header ($0.00)

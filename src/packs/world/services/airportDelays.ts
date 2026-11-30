@@ -430,9 +430,10 @@ export function computeAirportDelays(
     forecast_taf: forecastTaf,
     faa_nas: {
       source_status: faaStatus,
-      ground_stop: hasGroundStop,
-      airport_closed: hasClosure && !isGaOnlyClosure,
-      ground_delay_program: hasGdp,
+      ground_stop: faaStatus === "fallback_metar_only" ? null : hasGroundStop,
+      airport_closed:
+        faaStatus === "fallback_metar_only" ? null : hasClosure && !isGaOnlyClosure,
+      ground_delay_program: faaStatus === "fallback_metar_only" ? null : hasGdp,
       disruptions: faaDisruptions.map((d) => ({
         category: d.category,
         reason: d.reason,

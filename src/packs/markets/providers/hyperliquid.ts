@@ -168,13 +168,26 @@ function parseBookSide(rawLevels: unknown): HyperliquidBookLevel[] {
 }
 
 export function parseL2Book(canonicalCoin: string, raw: unknown): HyperliquidL2Book {
-  const obj = (raw !== null && typeof raw === "object" ? raw : {}) as RawL2BookResponse;
-  const levels = Array.isArray(obj.levels) ? obj.levels : [];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new UpstreamError(
+      "HYPERLIQUID",
+      "HYPERLIQUID_BAD_PAYLOAD",
+      "Unexpected l2Book payload shape",
+    );
+  }
+  const obj = raw as RawL2BookResponse;
+  if (!Array.isArray(obj.levels) || obj.levels.length < 2 || !Array.isArray(obj.levels[0]) || !Array.isArray(obj.levels[1])) {
+    throw new UpstreamError(
+      "HYPERLIQUID",
+      "HYPERLIQUID_BAD_PAYLOAD",
+      "Missing orderbook levels in Hyperliquid l2Book response",
+    );
+  }
   return {
     coin: typeof obj.coin === "string" ? obj.coin : canonicalCoin,
     time: toFiniteNumber(obj.time),
-    bids: parseBookSide(levels[0]),
-    asks: parseBookSide(levels[1]),
+    bids: parseBookSide(obj.levels[0]),
+    asks: parseBookSide(obj.levels[1]),
   };
 }
 

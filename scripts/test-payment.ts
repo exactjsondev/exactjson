@@ -73,6 +73,14 @@ async function main() {
     (arg: string) => arg.startsWith("http://") || arg.startsWith("https://"),
   );
   const baseUrl = (urlArg ?? process.env.TARGET_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const parsedTargetUrl = new URL(baseUrl);
+  if (allowMainnet && parsedTargetUrl.protocol !== "https:") {
+    console.error(
+      `Refusing to run --allow-mainnet against non-HTTPS target '${baseUrl}'. HTTPS is required for mainnet payments.`,
+    );
+    process.exitCode = 1;
+    return;
+  }
 
   const rawKey = process.env.TEST_BUYER_PRIVATE_KEY?.trim();
 

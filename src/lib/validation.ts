@@ -167,6 +167,29 @@ export function parsePerpCoin(raw: string | undefined): ValidationResult<ParsedP
   };
 }
 
+export function parseOptionalInteger(
+  raw: string | undefined,
+  defaultVal: number,
+  min: number,
+  max: number
+): ValidationResult<number> {
+  if (raw === undefined || raw.trim().length === 0) {
+    return { ok: true, value: defaultVal };
+  }
+  if (raw.length > 16) {
+    return { ok: false, error: `Expected an integer between ${min} and ${max}.` };
+  }
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: `Expected an integer between ${min} and ${max}.` };
+  }
+  const num = Number(trimmed);
+  if (!Number.isInteger(num) || num < min || num > max) {
+    return { ok: false, error: `Expected an integer between ${min} and ${max}.` };
+  }
+  return { ok: true, value: num };
+}
+
 export function clampLimit(raw: string | undefined, defaultVal = 50): number {
   if (!raw) return defaultVal;
   const parsed = Number.parseInt(raw, 10);

@@ -141,6 +141,7 @@ export async function fetchDeribitOptions(
       const url = `${DERIBIT_API_BASE}?currency=${encodeURIComponent(currency)}&kind=option`;
       const res = await fetchJsonWithTimeout<unknown>(url, {
         provider: "DERIBIT",
+        maxBytes: 6 * 1024 * 1024,
         fetchImpl,
       });
 

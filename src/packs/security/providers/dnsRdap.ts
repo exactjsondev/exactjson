@@ -442,8 +442,31 @@ export async function fetchDomainDnsBundle(
 
 const SAFE_RDAP_HOST_RE =
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,58}[a-z0-9])$/i;
+const BLOCKED_RDAP_TLDS = [
+  "local",
+  "internal",
+  "localhost",
+  "arpa",
+  "onion",
+  "invalid",
+  "test",
+  "example",
+] as const;
 
-function sanitizeRdapBaseUrl(rawUrl: unknown): string | null {
+function isAllowedRdapHostname(hostname: string): boolean {
+  const lowerHost = hostname.toLowerCase();
+  if (lowerHost.length === 0 || lowerHost.length > 253 || !SAFE_RDAP_HOST_RE.test(lowerHost)) {
+    return false;
+  }
+  for (const blocked of BLOCKED_RDAP_TLDS) {
+    if (lowerHost === blocked || lowerHost.endsWith(`.${blocked}`)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function sanitizeRdapUrl(rawUrl: unknown): string | null {
   if (typeof rawUrl !== "string") return null;
   try {
     const parsed = new URL(rawUrl.trim());
@@ -452,27 +475,27 @@ function sanitizeRdapBaseUrl(rawUrl: unknown): string | null {
       parsed.username ||
       parsed.password ||
       (parsed.port !== "" && parsed.port !== "443") ||
-      parsed.search ||
       parsed.hash ||
-      !SAFE_RDAP_HOST_RE.test(parsed.hostname)
+      !isAllowedRdapHostname(parsed.hostname)
     ) {
       return null;
     }
     const lowerHost = parsed.hostname.toLowerCase();
-    if (
-      lowerHost.endsWith(".local") ||
-      lowerHost.endsWith(".internal") ||
-      lowerHost.endsWith(".localhost")
-    ) {
-      return null;
-    }
-    const normalizedPath = parsed.pathname.endsWith("/")
-      ? parsed.pathname
-      : `${parsed.pathname}/`;
-    return `https://${lowerHost}${normalizedPath}`;
+    return `https://${lowerHost}${parsed.pathname}${parsed.search}`;
   } catch {
     return null;
   }
+}
+
+function sanitizeRdapBaseUrl(rawUrl: unknown): string | null {
+  const safe = sanitizeRdapUrl(rawUrl);
+  if (!safe) return null;
+  const parsed = new URL(safe);
+  if (parsed.search) return null;
+  const normalizedPath = parsed.pathname.endsWith("/")
+    ? parsed.pathname
+    : `${parsed.pathname}/`;
+  return `https://${parsed.hostname.toLowerCase()}${normalizedPath}`;
 }
 
 export function parseIanaRdapDnsMap(raw: unknown): Map<string, string> {
@@ -585,6 +608,7 @@ export async function fetchDomainRdapInfo(
     ttlMs: TTL_MS.NET_RDAP_DOMAIN,
     cache,
     waitUntil,
+    shouldCache: (v) => v.recordFound,
     fetcher: async () => {
       const res = await fetchJsonWithTimeout<Record<string, unknown>>(
         `${rdapBase}domain/${encodeURIComponent(registrableDomain)}`,
@@ -592,6 +616,9 @@ export async function fetchDomainRdapInfo(
           provider: "RDAP",
           allow404: true,
           timeoutMs: 4500,
+          redirectPolicy: "validated",
+          maxRedirects: 3,
+          validateRedirectUrl: sanitizeRdapUrl,
           headers: { Accept: "application/rdap+json, application/json" },
           fetchImpl,
         }
@@ -610,6 +637,17 @@ export async function fetchDomainRdapInfo(
       }
 
       const raw = res.data;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new UpstreamError("RDAP", "RDAP_BAD_SCHEMA", "Invalid RDAP domain response");
+      }
+      if (typeof raw.errorCode === "number" && raw.errorCode >= 400) {
+        throw new UpstreamError(
+          "RDAP",
+          `RDAP_${raw.errorCode}`,
+          `RDAP returned errorCode ${raw.errorCode}`,
+          raw.errorCode,
+        );
+      }
       let registeredAt: string | null = null;
       let expiresAt: string | null = null;
       const events = Array.isArray(raw.events)

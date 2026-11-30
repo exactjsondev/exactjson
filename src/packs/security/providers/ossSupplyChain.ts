@@ -62,6 +62,7 @@ export interface PackageRawBundle {
   } | null;
   installHooks: string[];
   sdistOnlyWarning: boolean;
+  registryVerified?: boolean;
   vulns: Array<{
     id: string;
     isCriticalOrHigh: boolean;
@@ -92,10 +93,10 @@ function extractRepoProjectId(links: RawDepsVersion["links"]): string | null {
   return null;
 }
 
-function formatNpmRegistryPath(pkg: string): string {
+function formatNpmPackumentPath(pkg: string): string {
   if (pkg.startsWith("@") && pkg.includes("/")) {
     const [scope, name] = pkg.slice(1).split("/", 2);
-    return `@${encodeURIComponent(scope ?? "")}/${encodeURIComponent(name ?? "")}`;
+    return `@${encodeURIComponent(scope ?? "")}%2F${encodeURIComponent(name ?? "")}`;
   }
   return encodeURIComponent(pkg);
 }
@@ -144,6 +145,7 @@ export async function fetchPackageAuditBundle(
   const pkgRes = await fetchJsonWithTimeout<RawDepsPackage>(pkgUrl, {
     provider: "DEPS_DEV",
     allow404: true,
+    maxBytes: 4 * 1024 * 1024,
     fetchImpl,
   });
 
@@ -200,16 +202,43 @@ export async function fetchPackageAuditBundle(
     sdistOnlyWarning: boolean;
   }> => {
     if (input.ecosystem === "npm") {
-      const npmUrl = `https://registry.npmjs.org/${formatNpmRegistryPath(input.packageName)}/${encodeURIComponent(targetVersion)}`;
-      const npmRes = await fetchJsonWithTimeout<{
-        deprecated?: unknown;
-        scripts?: Record<string, unknown>;
-      }>(npmUrl, {
-        provider: "NPM_REGISTRY",
-        allow404: true,
-        fetchImpl,
-      });
-      if (npmRes.status === "not_found") {
+      let versionDoc: { deprecated?: unknown; scripts?: Record<string, unknown> } | null = null;
+      if (input.packageName.startsWith("@")) {
+        // Scoped packages do not support /{version} on registry.npmjs.org; fetch abbreviated packument instead
+        const npmPackumentUrl = `https://registry.npmjs.org/${formatNpmPackumentPath(input.packageName)}`;
+        const npmPackRes = await fetchJsonWithTimeout<{
+          versions?: Record<string, { deprecated?: unknown; scripts?: Record<string, unknown> }>;
+        }>(npmPackumentUrl, {
+          provider: "NPM_REGISTRY",
+          headers: { Accept: "application/vnd.npm.install-v1+json" },
+          allow404: true,
+          maxBytes: 6 * 1024 * 1024,
+          fetchImpl,
+        });
+        if (
+          npmPackRes.status === "ok" &&
+          npmPackRes.data?.versions &&
+          typeof npmPackRes.data.versions === "object" &&
+          Object.hasOwn(npmPackRes.data.versions, targetVersion)
+        ) {
+          versionDoc = npmPackRes.data.versions[targetVersion] ?? null;
+        }
+      } else {
+        const npmUrl = `https://registry.npmjs.org/${encodeURIComponent(input.packageName)}/${encodeURIComponent(targetVersion)}`;
+        const npmRes = await fetchJsonWithTimeout<{
+          deprecated?: unknown;
+          scripts?: Record<string, unknown>;
+        }>(npmUrl, {
+          provider: "NPM_REGISTRY",
+          allow404: true,
+          fetchImpl,
+        });
+        if (npmRes.status === "ok" && npmRes.data && typeof npmRes.data === "object") {
+          versionDoc = npmRes.data;
+        }
+      }
+
+      if (!versionDoc) {
         return {
           source: "npm_registry",
           found: false,
@@ -220,16 +249,14 @@ export async function fetchPackageAuditBundle(
         };
       }
       const scripts =
-        npmRes.data.scripts && typeof npmRes.data.scripts === "object"
-          ? npmRes.data.scripts
-          : {};
+        versionDoc.scripts && typeof versionDoc.scripts === "object" ? versionDoc.scripts : {};
       const hooks = ["preinstall", "install", "postinstall"].filter(
         (hook) => typeof scripts[hook] === "string" && String(scripts[hook]).trim().length > 0
       );
       return {
         source: "npm_registry",
         found: true,
-        isDeprecated: Boolean(npmRes.data.deprecated),
+        isDeprecated: Boolean(versionDoc.deprecated),
         isYanked: false,
         installHooks: hooks,
         sdistOnlyWarning: false,
@@ -311,6 +338,17 @@ export async function fetchPackageAuditBundle(
   if (osvRes.status !== "ok") {
     throw new UpstreamError("OSV", "OSV_UNAVAILABLE", "OSV query failed");
   }
+  const osvRaw = osvRes.data as unknown;
+  if (!osvRaw || typeof osvRaw !== "object" || Array.isArray(osvRaw)) {
+    throw new UpstreamError("OSV", "OSV_BAD_SCHEMA", "Invalid OSV response payload");
+  }
+  const osvObj = osvRaw as Record<string, unknown>;
+  if (
+    ("code" in osvObj && "message" in osvObj) ||
+    (osvObj.vulns !== undefined && !Array.isArray(osvObj.vulns))
+  ) {
+    throw new UpstreamError("OSV", "OSV_BAD_SCHEMA", "Malformed OSV response payload");
+  }
 
   const verData = verRes.data;
   const sourceRepo = extractRepoProjectId(verData.links);
@@ -388,6 +426,7 @@ export async function fetchPackageAuditBundle(
       scorecard,
       installHooks: regDetail.installHooks,
       sdistOnlyWarning: regDetail.sdistOnlyWarning,
+      registryVerified: regDetail.found,
       vulns,
       sources: regDetail.found
         ? ["deps_dev", "osv_dev", regDetail.source]

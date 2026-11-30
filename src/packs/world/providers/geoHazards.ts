@@ -188,10 +188,14 @@ export async function fetchUsgsQuakes(
         if (maxMagnitude === null || mag > maxMagnitude) {
           maxMagnitude = Math.round(mag * 100) / 100;
           if (qLat !== null && qLon !== null) {
+            const safeTimeUtc =
+              timeMs !== null && Math.abs(timeMs) <= 8.64e15
+                ? new Date(timeMs).toISOString()
+                : null;
             strongest = {
               magnitude: Math.round(mag * 100) / 100,
               place: typeof feat?.properties?.place === "string" ? feat.properties.place : null,
-              timeUtc: timeMs !== null ? new Date(timeMs).toISOString() : null,
+              timeUtc: safeTimeUtc,
               depthKm: depthKm !== null ? Math.round(depthKm * 10) / 10 : null,
               lat: qLat,
               lon: qLon,

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { getEndpointByPath } from "./config/catalog";
 import { negotiateContentType } from "./lib/contentNegotiation";
-import { applyHtmlSecurityHeaders } from "./lib/securityHeaders";
+import { applyHtmlSecurityHeaders, HSTS_HEADER } from "./lib/securityHeaders";
 import { adminAuthMiddleware } from "./middleware/adminAuth";
 import { serviceControlMiddleware } from "./middleware/serviceControl";
 import { telemetryMiddleware } from "./middleware/telemetry";
@@ -43,6 +43,16 @@ import { createMcpHandler } from "./routes/mcp";
 import type { AppBindings, Env } from "./types";
 
 const app = new Hono<AppBindings>({ strict: false });
+
+// Global baseline security headers across all Worker-rendered routes
+app.use("*", async (c, next) => {
+  await next();
+  c.res.headers.set("X-Content-Type-Options", "nosniff");
+  c.res.headers.set("Strict-Transport-Security", HSTS_HEADER);
+  if (!c.res.headers.has("Referrer-Policy")) {
+    c.res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  }
+});
 
 const x402Cors = cors({
   origin: "*",
@@ -122,7 +132,11 @@ app.all("/mcp", mcpMethodNotAllowedHandler);
 app.all("/mcp/:pack", mcpMethodNotAllowedHandler);
 app.get("/llms-full.txt", llmsTxtHandler);
 
-// Paid /v1/* pipeline: telemetry -> operator pause gate -> lazy x402 V2 paywall -> pack route handlers
+// Paid /v1/* pipeline: no-store header -> telemetry -> operator pause gate -> lazy x402 V2 paywall -> pack route handlers
+app.use("/v1/*", async (c, next) => {
+  await next();
+  c.res.headers.set("Cache-Control", "no-store");
+});
 app.use("/v1/*", telemetryMiddleware);
 app.use("/v1/*", serviceControlMiddleware);
 app.use("/v1/*", x402PaywallMiddleware);
@@ -155,7 +169,9 @@ app.use("/dashboard/api/*", async (c, next) => {
   await next();
   c.header("Cache-Control", "no-store");
   c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Frame-Options", "DENY");
   c.header("Referrer-Policy", "no-referrer");
+  c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
 });
 app.use("/dashboard/api/*", adminAuthMiddleware);
 app.get("/dashboard/api/overview", dashboardOverviewHandler);
@@ -168,6 +184,7 @@ app.notFound((c) => {
   const baseUrl = resolveBaseUrl(c);
   const path = c.req.path;
   const format = negotiateContentType(c.req.header("accept"));
+  c.header("Cache-Control", "no-store");
   c.header("Vary", "Accept");
   c.header("X-Content-Type-Options", "nosniff");
 
@@ -177,10 +194,14 @@ app.notFound((c) => {
   }
 
   if (format === "markdown") {
+    const safeMdPath = path
+      .slice(0, 200)
+      .replace(/[\r\n]+/g, " ")
+      .replace(/([`[\]\\])/g, "\\$1");
     const md = [
-      `# 404 Not Found — ${path}`,
+      `# 404 Not Found — ${safeMdPath}`,
       "",
-      `No ExactJSON route matches \`${path}\`. All paid endpoints live under \`/v1/*\`.`,
+      `No ExactJSON route matches \`${safeMdPath}\`. All paid endpoints live under \`/v1/*\`.`,
       "",
       "## Helpful Links",
       `- [Setup Guide](${baseUrl}/setup)`,
@@ -229,6 +250,7 @@ app.onError((err, c) => {
 
 const RETENTION_DAYS_402 = 7;
 const RETENTION_DAYS_VERIFY_FAILED = 14;
+const RETENTION_DAYS_NON_REVENUE_ERROR = 30;
 const PRUNE_BATCH_LIMIT = 5000;
 const MAX_PRUNE_ITERATIONS = 4;
 
@@ -237,9 +259,12 @@ export async function pruneOldChallengedRequests(db: Env["DB"]): Promise<number>
   const cutoffVerifyFailed = new Date(
     Date.now() - RETENTION_DAYS_VERIFY_FAILED * 24 * 60 * 60 * 1000,
   ).toISOString();
+  const cutoffNonRevenueError = new Date(
+    Date.now() - RETENTION_DAYS_NON_REVENUE_ERROR * 24 * 60 * 60 * 1000,
+  ).toISOString();
 
-  // Covering index scan on idx_api_requests_outcome_created via rowid; SETTLED revenue and UNSETTLED_ERROR rows are kept
-  const deleteSql = `DELETE FROM api_requests
+  // Covering index scan on idx_api_requests_outcome_created via rowid; SETTLED revenue and 500/502 outage rows are kept
+  const deleteOutcomeSql = `DELETE FROM api_requests
        WHERE rowid IN (
          SELECT rowid FROM api_requests
          WHERE outcome = ? AND created_at < ?
@@ -247,16 +272,29 @@ export async function pruneOldChallengedRequests(db: Env["DB"]): Promise<number>
          LIMIT ?
        )`;
 
+  const deleteNonRevenueErrorSql = `DELETE FROM api_requests
+       WHERE rowid IN (
+         SELECT rowid FROM api_requests
+         WHERE outcome = ? AND http_status IN (400, 404, 405, 503) AND created_at < ?
+         ORDER BY created_at ASC
+         LIMIT ?
+       )`;
+
   let totalDeleted = 0;
   for (let i = 0; i < MAX_PRUNE_ITERATIONS; i += 1) {
-    const [res402, resVerify] = await Promise.all([
-      db.prepare(deleteSql).bind("CHALLENGED_402", cutoff402, PRUNE_BATCH_LIMIT).run(),
-      db.prepare(deleteSql).bind("VERIFY_FAILED", cutoffVerifyFailed, PRUNE_BATCH_LIMIT).run(),
+    const [res402, resVerify, resNonRevErr] = await Promise.all([
+      db.prepare(deleteOutcomeSql).bind("CHALLENGED_402", cutoff402, PRUNE_BATCH_LIMIT).run(),
+      db.prepare(deleteOutcomeSql).bind("VERIFY_FAILED", cutoffVerifyFailed, PRUNE_BATCH_LIMIT).run(),
+      db
+        .prepare(deleteNonRevenueErrorSql)
+        .bind("UNSETTLED_ERROR", cutoffNonRevenueError, PRUNE_BATCH_LIMIT)
+        .run(),
     ]);
     const c402 = Number(res402.meta?.changes ?? 0);
     const cVer = Number(resVerify.meta?.changes ?? 0);
-    totalDeleted += c402 + cVer;
-    if (c402 < PRUNE_BATCH_LIMIT && cVer < PRUNE_BATCH_LIMIT) {
+    const cErr = Number(resNonRevErr.meta?.changes ?? 0);
+    totalDeleted += c402 + cVer + cErr;
+    if (c402 < PRUNE_BATCH_LIMIT && cVer < PRUNE_BATCH_LIMIT && cErr < PRUNE_BATCH_LIMIT) {
       break;
     }
   }
@@ -279,7 +317,7 @@ export default {
         .then((deleted) => {
           if (deleted > 0) {
             console.log(
-              `Pruned ${deleted} unpaid rows (CHALLENGED_402 > ${RETENTION_DAYS_402}d, VERIFY_FAILED > ${RETENTION_DAYS_VERIFY_FAILED}d)`,
+              `Pruned ${deleted} unpaid rows (CHALLENGED_402 > ${RETENTION_DAYS_402}d, VERIFY_FAILED > ${RETENTION_DAYS_VERIFY_FAILED}d, non-revenue UNSETTLED_ERROR > ${RETENTION_DAYS_NON_REVENUE_ERROR}d)`,
             );
           }
         })

@@ -369,12 +369,14 @@ export async function fetchBisPolicyRates(
           provider: "BIS",
           headers: { Accept: "text/csv" },
           timeoutMs: 6000,
+          maxBytes: 6 * 1024 * 1024,
           fetchImpl,
         }),
         fetchTextWithTimeout(BIS_DAILY_CSV_URL, {
           provider: "BIS",
           headers: { Accept: "text/csv" },
           timeoutMs: 6000,
+          maxBytes: 6 * 1024 * 1024,
           fetchImpl,
         }).catch(() => {
           dailyFailed = true;

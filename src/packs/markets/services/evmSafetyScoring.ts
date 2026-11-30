@@ -245,13 +245,18 @@ export function computeEvmSafety(
     flags.push("NEW_PAIR_UNDER_24H");
   }
 
-  // 6. Degraded coverage signal on dual-engine chains
+  // 6. Degraded coverage signal on dual-engine chains & missing privilege audit floor
+  if (goplus === null) {
+    score += 25;
+    flags.push("CONTRACT_PRIVILEGE_AUDIT_UNAVAILABLE");
+  }
   if (chain.honeypotSupported && (goplus === null || honeypot === null)) {
     score += 5;
     flags.push("SINGLE_SECURITY_ENGINE");
   }
 
-  const finalScore = Math.min(100, Math.max(0, Math.round(score)));
+  const rawScore = Math.min(100, Math.max(0, Math.round(score)));
+  const finalScore = goplus === null ? Math.max(25, rawScore) : rawScore;
   const riskTier = classifyRiskTier(finalScore);
 
   const sources: string[] = [];

@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { type BoundedTtlCache, referenceCache } from "../../../lib/cache";
+import { parseOptionalInteger } from "../../../lib/validation";
 import { UpstreamError } from "../../../lib/http";
 import { fetchKalshiMarkets } from "../providers/kalshi";
 import { fetchPolymarketMarkets } from "../providers/polymarket";
@@ -52,7 +53,7 @@ export function createPredictionsArbHandler(deps: PredictionsArbDeps = {}) {
       return c.json({ error: "INVALID_MIN_LIQUIDITY", message: parsedMinLiq.error }, 400);
     }
 
-    const parsedLimit = parseOptionalNumber(c.req.query("limit"), 15, 1, 30);
+    const parsedLimit = parseOptionalInteger(c.req.query("limit"), 15, 1, 30);
     if (!parsedLimit.ok) {
       c.set("cache_status", "NONE");
       c.set("upstream_error", "INVALID_LIMIT");

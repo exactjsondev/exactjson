@@ -98,9 +98,32 @@ export function extractTelemetryError(
   return null;
 }
 
+const CHALLENGED_402_WINDOW_MS = 60_000;
+const CHALLENGED_402_MAX_PER_WINDOW = 60;
+let challenged402WindowStartMs = 0;
+let challenged402WindowCount = 0;
+
+export function resetTelemetryRateLimits(): void {
+  challenged402WindowStartMs = 0;
+  challenged402WindowCount = 0;
+}
+
+function allowChallenged402Write(nowMs: number = Date.now()): boolean {
+  if (nowMs - challenged402WindowStartMs >= CHALLENGED_402_WINDOW_MS) {
+    challenged402WindowStartMs = nowMs;
+    challenged402WindowCount = 1;
+    return true;
+  }
+  if (challenged402WindowCount >= CHALLENGED_402_MAX_PER_WINDOW) {
+    return false;
+  }
+  challenged402WindowCount += 1;
+  return true;
+}
+
 /**
  * Mounted BEFORE x402 paymentMiddleware on /v1/*.
- * Logs strictly 1 D1 row per matched paid endpoint asynchronously via safeWaitUntil().
+ * Logs paid endpoint outcomes asynchronously via safeWaitUntil() while protecting D1 write ceilings.
  */
 export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, next) => {
   const endpoint = c.get("matched_endpoint") ?? getEndpointByPath(c.req.path);
@@ -126,12 +149,26 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
   const httpStatus = res.status;
   const paymentResponse = extractPaymentResponse(res.headers);
   const outcome = classifyOutcome(httpStatus, hadPaymentHeader, paymentResponse);
+  const explicitError = c.get("upstream_error");
+
+  // Skip D1 writes for unauthenticated rejected probes (paused 503 / signed HEAD 405)
+  if (
+    httpStatus === 405 ||
+    (httpStatus === 503 && explicitError === "SERVICE_PAUSED")
+  ) {
+    return;
+  }
+
+  // Bound unpaid 402 challenge writes per isolate window without throttling revenue or outage telemetry
+  if (outcome === "CHALLENGED_402" && !allowChallenged402Write()) {
+    return;
+  }
+
   const extensionResponses = truncate(extractExtensionResponses(res.headers), 2048);
 
   const queryTarget = truncate(c.get("query_target") ?? rawTarget, 128);
   const cacheStatus = c.get("cache_status") ?? null;
   const upstreamSource = truncate(c.get("upstream_source"), 64);
-  const explicitError = c.get("upstream_error");
   const paymentRequired =
     outcome === "VERIFY_FAILED" && !explicitError
       ? extractPaymentRequired(res.headers)

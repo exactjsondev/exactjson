@@ -138,7 +138,7 @@ export function parseCitationVerifyInput(raw: {
   let expectedYear: number | null = null;
   if (raw.expected_year !== undefined && raw.expected_year.trim().length > 0) {
     const yStr = raw.expected_year.trim();
-    if (yStr.length > 8) {
+    if (!/^\d{4}$/.test(yStr)) {
       return {
         ok: false,
         error: "Parameter 'expected_year' must be an integer between 1665 and 2100.",
@@ -377,7 +377,7 @@ export function parseDrugTrialInput(raw: {
   if (raw.limit !== undefined && raw.limit.trim().length > 0) {
     const lStr = raw.limit.trim();
     const lNum = Number(lStr);
-    if (lStr.length > 8 || !Number.isInteger(lNum) || lNum < 1 || lNum > 15) {
+    if (!/^\d{1,2}$/.test(lStr) || !Number.isInteger(lNum) || lNum < 1 || lNum > 15) {
       return {
         ok: false,
         error: "Parameter 'limit' must be an integer between 1 and 15.",

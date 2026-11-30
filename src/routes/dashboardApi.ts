@@ -324,7 +324,10 @@ export async function dashboardRequestsHandler(c: Context<AppBindings>) {
 
 export async function dashboardGetControlHandler(c: Context<AppBindings>) {
   try {
-    const control = await getServiceControlState(c.env.DB, isolateCache, true);
+    const control = await getServiceControlState(c.env.DB, isolateCache, {
+      bypassCache: true,
+      throwOnError: true,
+    });
     return c.json(control);
   } catch (err) {
     return d1ErrorResponse(c, err);

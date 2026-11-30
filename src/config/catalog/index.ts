@@ -92,7 +92,7 @@ export function getEndpointByPath(path: string): EndpointCatalogEntry | undefine
   } catch {
     decoded = path;
   }
-  const normalized = decoded.length > 1 ? decoded.replace(/\/+$/, "") : decoded;
+  const normalized = decoded.length > 1 ? decoded.replace(/\/$/, "") : decoded;
   return Object.hasOwn(CATALOG_BY_PATH, normalized) ? CATALOG_BY_PATH[normalized] : undefined;
 }
 

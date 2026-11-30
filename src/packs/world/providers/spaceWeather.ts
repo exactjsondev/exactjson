@@ -98,12 +98,23 @@ export async function fetchSwpcSpaceWeather(
         throw new UpstreamError("NOAA_SWPC", "SWPC_BAD_SCHEMA", "Invalid NOAA SWPC payload");
       }
 
-      const curScales = (scalesRes.data["0"] ?? {}) as Record<string, Record<string, unknown> | undefined>;
+      const curScales = scalesRes.data["0"] as Record<string, Record<string, unknown> | undefined> | undefined;
       const day1Scales = (scalesRes.data["1"] ?? {}) as Record<string, Record<string, unknown> | undefined>;
 
-      const rCurrent = clampScale(curScales.R?.Scale);
-      const sCurrent = clampScale(curScales.S?.Scale);
-      const gCurrent = clampScale(curScales.G?.Scale);
+      const rawR = toFiniteNumber(curScales?.R?.Scale);
+      const rawS = toFiniteNumber(curScales?.S?.Scale);
+      const rawG = toFiniteNumber(curScales?.G?.Scale);
+      if (rawR === null || rawS === null || rawG === null) {
+        throw new UpstreamError(
+          "NOAA_SWPC",
+          "SWPC_BAD_SCHEMA",
+          "Missing current R/S/G scale values in NOAA SWPC payload",
+        );
+      }
+
+      const rCurrent = clampScale(rawR);
+      const sCurrent = clampScale(rawS);
+      const gCurrent = clampScale(rawG);
       const gNext24hMax = Math.max(gCurrent, clampScale(day1Scales.G?.Scale));
 
       const rMinorProb24h = toFiniteNumber(day1Scales.R?.MinorProb);
@@ -252,6 +263,7 @@ export async function fetchThermosphereDrag(
           {
             provider: "CELESTRAK",
             timeoutMs: 5000,
+            maxBytes: 4 * 1024 * 1024,
             fetchImpl,
           }
         );

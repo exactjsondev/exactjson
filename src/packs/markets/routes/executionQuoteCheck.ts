@@ -47,22 +47,28 @@ function parseMode(raw: string | undefined): ValidationResult<QuoteCheckMode> {
   if (raw === undefined || raw.trim().length === 0) {
     return { ok: false, error: "Query parameter 'mode' is required ('evm' or 'perps')." };
   }
+  if (raw.length > 32) {
+    return { ok: false, error: "Invalid mode. Expected 'evm' or 'perps'." };
+  }
   const norm = raw.trim().toLowerCase();
   if (norm === "evm" || norm === "perps") {
     return { ok: true, value: norm };
   }
-  return { ok: false, error: `Invalid mode '${raw.trim()}'. Expected 'evm' or 'perps'.` };
+  return { ok: false, error: `Invalid mode '${norm.slice(0, 32)}'. Expected 'evm' or 'perps'.` };
 }
 
 function parsePerpSide(raw: string | undefined): ValidationResult<QuoteCheckPerpSide> {
   if (raw === undefined || raw.trim().length === 0) {
     return { ok: true, value: "both" };
   }
+  if (raw.length > 32) {
+    return { ok: false, error: "Invalid side. Expected 'buy', 'sell', or 'both'." };
+  }
   const norm = raw.trim().toLowerCase();
   if (norm === "buy" || norm === "sell" || norm === "both") {
     return { ok: true, value: norm };
   }
-  return { ok: false, error: `Invalid side '${raw.trim()}'. Expected 'buy', 'sell', or 'both'.` };
+  return { ok: false, error: `Invalid side '${norm.slice(0, 32)}'. Expected 'buy', 'sell', or 'both'.` };
 }
 
 function parseSizesUsd(

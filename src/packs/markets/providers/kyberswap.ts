@@ -304,6 +304,14 @@ export function parseKyberSwapResponse(
 
   const summary = payload.data?.routeSummary;
   if (code !== null && code !== 0) {
+    if (code === 401 || code === 403) {
+      throw new UpstreamError(
+        "KYBERSWAP",
+        `KYBERSWAP_${code}`,
+        `KyberSwap rejected request (${code}): ${message}`,
+        code,
+      );
+    }
     const isRateLimit = code === 429 || /rate\s*limit|too\s*many/i.test(message);
     const isServerErr =
       (code >= 500 && code < 600) ||

@@ -191,6 +191,7 @@ export async function fetchKalshiMarkets(
       try {
         const primaryRes = await fetchJsonWithTimeout<unknown>(KALSHI_PRIMARY_URL, {
           provider: "KALSHI",
+          maxBytes: 4 * 1024 * 1024,
           fetchImpl,
         });
         if (primaryRes.status !== "ok") {
@@ -200,6 +201,7 @@ export async function fetchKalshiMarkets(
       } catch (primaryErr) {
         const fallbackRes = await fetchJsonWithTimeout<unknown>(KALSHI_FALLBACK_URL, {
           provider: "KALSHI",
+          maxBytes: 4 * 1024 * 1024,
           fetchImpl,
         }).catch(() => {
           throw primaryErr;

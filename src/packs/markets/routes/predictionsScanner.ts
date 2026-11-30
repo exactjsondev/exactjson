@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { type BoundedTtlCache, referenceCache } from "../../../lib/cache";
+import { parseOptionalInteger } from "../../../lib/validation";
 import { UpstreamError } from "../../../lib/http";
 import { fetchKalshiMarkets } from "../providers/kalshi";
 import { fetchPolymarketMarkets } from "../providers/polymarket";
@@ -82,7 +83,7 @@ export function createPredictionsScannerHandler(deps: PredictionsScannerDeps = {
       return c.json({ error: "INVALID_MIN_VOLUME", message: parsedMinVol.error }, 400);
     }
 
-    const parsedLimit = parseOptionalNumber(c.req.query("limit"), 10, 1, 25);
+    const parsedLimit = parseOptionalInteger(c.req.query("limit"), 10, 1, 25);
     if (!parsedLimit.ok) {
       c.set("cache_status", "NONE");
       c.set("upstream_error", "INVALID_LIMIT");

@@ -591,21 +591,26 @@ export function parseVatVerifyInput(query: {
 
   let expectedCountry: string | null = null;
   let explicitVatPrefixHint: string | null = null;
-  if (query.country !== undefined && query.country.trim().length > 0) {
-    const rawCountry = query.country.trim().toUpperCase();
-    if (rawCountry === "XI") {
-      expectedCountry = "GB";
-      explicitVatPrefixHint = "XI";
-    } else if (rawCountry === "EL") {
-      expectedCountry = "GR";
-      explicitVatPrefixHint = "EL";
-    } else {
-      const resolved = lookupStaticCountry(rawCountry);
-      if (!resolved) {
-        return { ok: false, error: `Unknown ISO country '${query.country.trim()}'.` };
+  if (query.country !== undefined) {
+    if (query.country.length > 96) {
+      return { ok: false, error: "Invalid 'country' parameter." };
+    }
+    if (query.country.trim().length > 0) {
+      const rawCountry = query.country.trim().toUpperCase();
+      if (rawCountry === "XI") {
+        expectedCountry = "GB";
+        explicitVatPrefixHint = "XI";
+      } else if (rawCountry === "EL") {
+        expectedCountry = "GR";
+        explicitVatPrefixHint = "EL";
+      } else {
+        const resolved = lookupStaticCountry(rawCountry);
+        if (!resolved) {
+          return { ok: false, error: `Unknown ISO country '${query.country.trim().slice(0, 32)}'.` };
+        }
+        expectedCountry = resolved.alpha2;
+        explicitVatPrefixHint = resolved.alpha2 === "GR" ? "EL" : resolved.alpha2;
       }
-      expectedCountry = resolved.alpha2;
-      explicitVatPrefixHint = resolved.alpha2 === "GR" ? "EL" : resolved.alpha2;
     }
   }
 
@@ -761,12 +766,17 @@ export function parseCompanyVerifyInput(raw: {
   }
 
   let country: string | null = null;
-  if (raw.country !== undefined && raw.country.trim().length > 0) {
-    const resolved = lookupStaticCountry(raw.country);
-    if (!resolved) {
-      return { ok: false, error: `Unknown 'country' filter '${raw.country.trim()}'.` };
+  if (raw.country !== undefined) {
+    if (raw.country.length > 96) {
+      return { ok: false, error: "Invalid 'country' filter." };
     }
-    country = resolved.alpha2;
+    if (raw.country.trim().length > 0) {
+      const resolved = lookupStaticCountry(raw.country);
+      if (!resolved) {
+        return { ok: false, error: `Unknown 'country' filter '${raw.country.trim().slice(0, 32)}'.` };
+      }
+      country = resolved.alpha2;
+    }
   }
 
   return {

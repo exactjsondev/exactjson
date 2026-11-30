@@ -47,13 +47,13 @@ export function stripHtmlSnippet(html: unknown, maxLen: number = 220): string | 
 
   const cleaned = out
     .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;|&rsquo;|&lsquo;/gi, "'")
     .replace(/&ndash;|&mdash;/gi, "-")
     .replace(/&pound;/gi, "GBP ")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&")
     .replace(/\s+/g, " ")
     .trim();
 

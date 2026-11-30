@@ -257,6 +257,7 @@ export async function fetchAirportTaf(
     ttlMs: TTL_MS.AVIATION_TAF,
     cache,
     waitUntil,
+    shouldCache: (v) => v !== null,
     fetcher: async () => {
       const res = await fetchJsonWithTimeout<unknown[]>(
         `https://aviationweather.gov/api/data/taf?ids=${encodeURIComponent(icao)}&format=json`,
@@ -402,9 +403,9 @@ function extractXmlTag(block: string, tag: string): string | null {
   if (end === -1) return null;
   const val = block
     .slice(contentStart, end)
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
     .trim();
   return val.length > 0 ? val : null;

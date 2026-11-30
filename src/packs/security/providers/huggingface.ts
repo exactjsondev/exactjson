@@ -143,16 +143,94 @@ function extractGgufContextLength(raw: Record<string, unknown>): number | null {
   return ctx !== null && ctx > 0 ? Math.round(ctx) : null;
 }
 
+const MAX_CACHED_HF_TAGS = 64;
+const MAX_CACHED_HF_GGUF_FILES = 64;
+const MAX_CACHED_HF_PY_FILES = 10;
+const MAX_CACHED_HF_PICKLE_FILES = 10;
+const HF_PICKLE_EXT_RE = /\.(?:bin|pt|pth|pkl|pickle|ckpt)$/i;
+const HF_MMPROJ_PREFIX_RE = /^mmproj[-_.]/i;
+const HF_GGUF_QUANT_RE =
+  /(?:^|[-_.])((?:Q[1-8]_[01](?:_[48]_[48])?|Q[2-8]_K(?:_(?:XXS|XS|S|M|L|XL))?|IQ[1-4]_(?:XXS|XS|S|M|L|NL)|TQ[12]_[01]|BF16|F16|F32|FP16|FP32))(?:-\d+-of-\d+)?\.gguf$/i;
+const HF_SECURITY_TAGS = new Set(["custom_code", "moe"]);
+
 function extractTags(raw: Record<string, unknown>): string[] {
   if (!Array.isArray(raw.tags)) return [];
-  const tags: string[] = [];
+  const priorityTags: string[] = [];
+  const otherTags: string[] = [];
+  const seen = new Set<string>();
+
   for (const tag of raw.tags) {
-    if (typeof tag === "string") {
-      const trimmed = tag.trim();
-      if (trimmed) tags.push(trimmed);
+    if (typeof tag !== "string") continue;
+    const trimmed = tag.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+
+    if (HF_SECURITY_TAGS.has(lower)) {
+      priorityTags.push(trimmed);
+    } else if (otherTags.length < MAX_CACHED_HF_TAGS) {
+      otherTags.push(trimmed);
     }
   }
-  return tags;
+
+  return [...priorityTags, ...otherTags].slice(0, MAX_CACHED_HF_TAGS);
+}
+
+function extractRelevantFilenames(raw: Record<string, unknown>): string[] {
+  const siblings = Array.isArray(raw.siblings)
+    ? (raw.siblings as Array<{ rfilename?: unknown }>)
+    : [];
+
+  let safetensorsFile: string | null = null;
+  const ggufFiles: string[] = [];
+  const seenGgufQuants = new Set<string>();
+  let fallbackGguf: string | null = null;
+  const pyFiles: string[] = [];
+  const pickleFiles: string[] = [];
+
+  for (const sib of siblings) {
+    if (typeof sib?.rfilename !== "string") continue;
+    const trimmed = sib.rfilename.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+
+    if (lower.endsWith(".safetensors")) {
+      if (safetensorsFile === null) {
+        safetensorsFile = trimmed;
+      }
+    } else if (lower.endsWith(".gguf")) {
+      const base = trimmed.split("/").pop() ?? trimmed;
+      const quantMatch = HF_MMPROJ_PREFIX_RE.test(base) ? null : HF_GGUF_QUANT_RE.exec(base);
+      const quant = quantMatch?.[1]?.toUpperCase();
+      if (quant) {
+        if (!seenGgufQuants.has(quant) && ggufFiles.length < MAX_CACHED_HF_GGUF_FILES) {
+          seenGgufQuants.add(quant);
+          ggufFiles.push(trimmed);
+        }
+      } else if (fallbackGguf === null) {
+        fallbackGguf = trimmed;
+      }
+    } else if (lower.endsWith(".py")) {
+      if (pyFiles.length < MAX_CACHED_HF_PY_FILES) {
+        pyFiles.push(trimmed);
+      }
+    } else if (HF_PICKLE_EXT_RE.test(lower)) {
+      if (pickleFiles.length < MAX_CACHED_HF_PICKLE_FILES) {
+        pickleFiles.push(trimmed);
+      }
+    }
+  }
+
+  const filenames: string[] = [];
+  if (safetensorsFile !== null) filenames.push(safetensorsFile);
+  if (ggufFiles.length > 0) {
+    filenames.push(...ggufFiles);
+  } else if (fallbackGguf !== null) {
+    filenames.push(fallbackGguf);
+  }
+  filenames.push(...pyFiles, ...pickleFiles);
+  return filenames;
 }
 
 export async function fetchHfModelMetadata(
@@ -202,15 +280,7 @@ export async function fetchHfModelMetadata(
         throw new UpstreamError("HF_HUB", "HF_HUB_BAD_SCHEMA", "Invalid Hugging Face model response");
       }
 
-      const siblings = Array.isArray(raw.siblings)
-        ? (raw.siblings as Array<{ rfilename?: unknown }>)
-        : [];
-      const filenames: string[] = [];
-      for (const sib of siblings) {
-        if (typeof sib?.rfilename === "string" && sib.rfilename.trim()) {
-          filenames.push(sib.rfilename.trim());
-        }
-      }
+      const filenames = extractRelevantFilenames(raw);
 
       const gatedRaw = raw.gated;
       const gated =

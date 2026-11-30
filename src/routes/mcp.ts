@@ -320,27 +320,58 @@ function buildToolTargetUrl(origin: string, path: string, args: Record<string, u
   return url.toString();
 }
 
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
+const MAX_PAYMENT_META_LENGTH = 16_384;
+
 function resolvePaymentHeaders(
   c: Context<AppBindings>,
   meta: Record<string, unknown> | undefined,
-): Headers {
+): { ok: true; headers: Headers } | { ok: false; message: string } {
   const headers = new Headers({ Accept: "application/json" });
-  const mcpPayment = meta?.["x402/payment"];
+  const hasMcpPayment = meta !== undefined && Object.hasOwn(meta, "x402/payment");
+  const mcpPayment = hasMcpPayment ? meta["x402/payment"] : undefined;
 
-  if (typeof mcpPayment === "string" && mcpPayment.trim().length > 0) {
-    headers.set("PAYMENT-SIGNATURE", mcpPayment.trim());
-    return headers;
-  }
+  if (hasMcpPayment && mcpPayment !== undefined) {
+    if (typeof mcpPayment === "string") {
+      const trimmed = mcpPayment.trim();
+      if (
+        trimmed.length === 0 ||
+        trimmed.length > MAX_PAYMENT_META_LENGTH ||
+        !STRICT_BASE64_RE.test(trimmed)
+      ) {
+        return {
+          ok: false,
+          message:
+            "Invalid params: '_meta[\"x402/payment\"]' must be a valid base64/base64url string or JSON payment object.",
+        };
+      }
+      headers.set("PAYMENT-SIGNATURE", trimmed);
+      return { ok: true, headers };
+    }
 
-  if (isPlainObject(mcpPayment)) {
-    headers.set("PAYMENT-SIGNATURE", encodeBase64Json(mcpPayment));
-    return headers;
+    if (isPlainObject(mcpPayment)) {
+      const encoded = encodeBase64Json(mcpPayment);
+      if (encoded.length > MAX_PAYMENT_META_LENGTH) {
+        return {
+          ok: false,
+          message: "Invalid params: '_meta[\"x402/payment\"]' exceeds maximum size.",
+        };
+      }
+      headers.set("PAYMENT-SIGNATURE", encoded);
+      return { ok: true, headers };
+    }
+
+    return {
+      ok: false,
+      message:
+        "Invalid params: '_meta[\"x402/payment\"]' must be a base64 string or JSON payment object.",
+    };
   }
 
   const incomingSig = c.req.header("payment-signature")?.trim();
   if (incomingSig) {
     headers.set("PAYMENT-SIGNATURE", incomingSig);
-    return headers;
+    return { ok: true, headers };
   }
 
   const incomingV1 = c.req.header("x-payment")?.trim();
@@ -348,7 +379,7 @@ function resolvePaymentHeaders(
     headers.set("X-PAYMENT", incomingV1);
   }
 
-  return headers;
+  return { ok: true, headers };
 }
 
 async function handleHealthToolCall(
@@ -375,12 +406,11 @@ async function handlePaidToolCall(
   c: Context<AppBindings>,
   entry: EndpointCatalogEntry,
   args: Record<string, unknown>,
-  meta: Record<string, unknown> | undefined,
+  headers: Headers,
   dispatchInternal: InternalRequestDispatcher,
 ): Promise<Record<string, unknown>> {
   const origin = resolveBaseUrl(c);
   const url = buildToolTargetUrl(origin, entry.path, args);
-  const headers = resolvePaymentHeaders(c, meta);
   const internalReq = markMcpInternalRequest(
     new Request(url, {
       method: "GET",
@@ -614,11 +644,16 @@ export function createMcpHandler(
         return jsonRpcErrorResponse(c, 200, rpcId, -32602, argCheck.message, defaultVersion);
       }
 
+      const paymentHeaders = resolvePaymentHeaders(c, rawMeta);
+      if (!paymentHeaders.ok) {
+        return jsonRpcErrorResponse(c, 200, rpcId, -32602, paymentHeaders.message, defaultVersion);
+      }
+
       const result = await handlePaidToolCall(
         c,
         target.entry,
         normalizedArgs,
-        rawMeta,
+        paymentHeaders.headers,
         dispatchInternal,
       );
 

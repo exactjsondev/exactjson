@@ -19,9 +19,51 @@ if (parsedBaseUrl.protocol !== "https:" && !(parsedBaseUrl.protocol === "http:" 
     `Unsafe EXACTJSON_BASE_URL protocol '${parsedBaseUrl.protocol}': HTTPS is required for non-localhost hosts.`,
   );
 }
-const MAX_PAYMENT = process.env.MAX_PAYMENT_USD?.trim() || "$0.05";
 const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_PAID_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_HEALTH_RESPONSE_BYTES = 64 * 1024;
+const MAX_ALLOWED_USD_MICRO = 1_000_000_000n; // $1,000 hard sanity ceiling
 const VALID_PACK_SET = new Set(PACK_IDS);
+const ALLOWED_NETWORKS = new Set(
+  isLocalHost || process.env.EXACTJSON_ALLOW_TESTNET?.trim() === "1"
+    ? ["eip155:8453", "eip155:84532"]
+    : ["eip155:8453"],
+);
+
+function parseUsdLimit(rawValue, envName, defaultFormatted) {
+  const raw = rawValue === undefined || rawValue.trim().length === 0 ? defaultFormatted : rawValue.trim();
+  const match = /^\$?(?:(\d+)(?:\.(\d{1,6}))?|\.(\d{1,6}))$/.exec(raw);
+  if (!match) {
+    throw new Error(
+      `Invalid ${envName} value '${raw}': expected a positive USD amount such as '$0.05' or '1.00'.`,
+    );
+  }
+  const wholePart = match[1] ?? "0";
+  const fracPart = (match[2] ?? match[3] ?? "").padEnd(6, "0");
+  const microUsdc = BigInt(wholePart) * 1_000_000n + BigInt(fracPart);
+  if (microUsdc <= 0n || microUsdc > MAX_ALLOWED_USD_MICRO) {
+    throw new Error(
+      `Invalid ${envName} value '${raw}': amount must be greater than $0.00 and at most $1000.00.`,
+    );
+  }
+  const fracTrimmed = fracPart.replace(/0+$/, "");
+  const formatted = fracTrimmed.length > 0 ? `$${wholePart}.${fracTrimmed}` : `$${wholePart}`;
+  return { microUsdc, formatted };
+}
+
+function formatMicroUsdc(microUsdc) {
+  const whole = microUsdc / 1_000_000n;
+  const frac = (microUsdc % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return frac.length > 0 ? `$${whole}.${frac}` : `$${whole}.00`;
+}
+
+const MAX_PAYMENT_LIMIT = parseUsdLimit(process.env.MAX_PAYMENT_USD, "MAX_PAYMENT_USD", "$0.05");
+const MAX_SESSION_SPEND_LIMIT = parseUsdLimit(
+  process.env.MAX_SESSION_SPEND_USD,
+  "MAX_SESSION_SPEND_USD",
+  "$1.00",
+);
+const MAX_PAYMENT = MAX_PAYMENT_LIMIT.formatted;
 
 function extractCliPackArg(argv) {
   let cliPack;
@@ -154,6 +196,65 @@ function buildZodShape(inputSchema) {
 
 let paidFetchKey = null;
 let paidFetchPromise = null;
+let sessionSpentMicroUsdc = 0n;
+let sessionPendingMicroUsdc = 0n;
+const pendingReservations = new WeakMap();
+
+function extractAtomicRequirementAmount(requirements) {
+  const raw = requirements?.amount ?? requirements?.maxAmountRequired;
+  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0) {
+    return BigInt(raw);
+  }
+  if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
+    return BigInt(raw.trim());
+  }
+  return null;
+}
+
+async function readResponseTextLimited(res, maxBytes) {
+  const contentLengthHeader = res.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declared = Number(contentLengthHeader.trim());
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      try {
+        await res.body?.cancel();
+      } catch {
+        // ignore cancel errors
+      }
+      throw new Error(`Response exceeded ${maxBytes} byte safety limit.`);
+    }
+  }
+
+  if (res.body && typeof res.body.getReader === "function") {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`Response exceeded ${maxBytes} byte safety limit.`);
+      }
+      chunks.push(value);
+    }
+    const combined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(combined);
+  }
+
+  const text = await res.text();
+  if (Buffer.byteLength(text, "utf8") > maxBytes) {
+    throw new Error(`Response exceeded ${maxBytes} byte safety limit.`);
+  }
+  return text;
+}
 
 async function getPaidFetch() {
   const rawKey = process.env.BUYER_PRIVATE_KEY?.trim();
@@ -169,7 +270,7 @@ async function getPaidFetch() {
     );
   }
 
-  const cacheIdentity = `${normalizedKey}|${MAX_PAYMENT}`;
+  const cacheIdentity = `${normalizedKey}|${MAX_PAYMENT}|${MAX_SESSION_SPEND_LIMIT.formatted}`;
   if (paidFetchPromise && paidFetchKey === cacheIdentity) {
     return paidFetchPromise;
   }
@@ -187,7 +288,72 @@ async function getPaidFetch() {
         { privateKeyToAccount },
       ]) => {
         const account = privateKeyToAccount(normalizedKey);
-        const client = new x402Client().setSpendControls({ maxAmountPerPayment: MAX_PAYMENT });
+        const client = new x402Client()
+          .setSpendControls({ maxAmountPerPayment: MAX_PAYMENT })
+          .registerPolicy((_version, reqs) =>
+            reqs.filter((r) => typeof r?.network === "string" && ALLOWED_NETWORKS.has(r.network)),
+          )
+          .onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
+            const network = selectedRequirements?.network;
+            if (typeof network !== "string" || !ALLOWED_NETWORKS.has(network)) {
+              return {
+                abort: true,
+                reason: `Blocked payment on disallowed network '${String(network)}'. Allowed: ${Array.from(ALLOWED_NETWORKS).join(", ")}.`,
+              };
+            }
+            const amountMicro = extractAtomicRequirementAmount(selectedRequirements);
+            if (amountMicro === null) {
+              return {
+                abort: true,
+                reason: "Blocked payment with invalid or missing atomic amount.",
+              };
+            }
+            if (amountMicro > MAX_PAYMENT_LIMIT.microUsdc) {
+              return {
+                abort: true,
+                reason: `Payment ${formatMicroUsdc(amountMicro)} exceeds MAX_PAYMENT_USD (${MAX_PAYMENT_LIMIT.formatted}).`,
+              };
+            }
+            const projectedMicro = sessionSpentMicroUsdc + sessionPendingMicroUsdc + amountMicro;
+            if (projectedMicro > MAX_SESSION_SPEND_LIMIT.microUsdc) {
+              return {
+                abort: true,
+                reason: `Cumulative session spend (${formatMicroUsdc(projectedMicro)}) would exceed MAX_SESSION_SPEND_USD (${MAX_SESSION_SPEND_LIMIT.formatted}).`,
+              };
+            }
+            if (paymentRequired && typeof paymentRequired === "object") {
+              pendingReservations.set(paymentRequired, amountMicro);
+            }
+            sessionPendingMicroUsdc += amountMicro;
+          })
+          .onAfterPaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
+            const reserved =
+              paymentRequired && typeof paymentRequired === "object"
+                ? pendingReservations.get(paymentRequired)
+                : undefined;
+            if (reserved !== undefined) {
+              pendingReservations.delete(paymentRequired);
+              sessionPendingMicroUsdc =
+                sessionPendingMicroUsdc >= reserved ? sessionPendingMicroUsdc - reserved : 0n;
+              sessionSpentMicroUsdc += reserved;
+            } else {
+              const fallback = extractAtomicRequirementAmount(selectedRequirements);
+              if (fallback !== null) {
+                sessionSpentMicroUsdc += fallback;
+              }
+            }
+          })
+          .onPaymentCreationFailure(async ({ paymentRequired }) => {
+            const reserved =
+              paymentRequired && typeof paymentRequired === "object"
+                ? pendingReservations.get(paymentRequired)
+                : undefined;
+            if (reserved !== undefined) {
+              pendingReservations.delete(paymentRequired);
+              sessionPendingMicroUsdc =
+                sessionPendingMicroUsdc >= reserved ? sessionPendingMicroUsdc - reserved : 0n;
+            }
+          });
         registerExactEvmScheme(client, { signer: account });
         return wrapFetchWithPayment(fetch, client);
       },
@@ -229,9 +395,10 @@ async function callPaidEndpoint(path, params = {}) {
     const fetchWithPay = await getPaidFetch();
     const res = await fetchWithPay(buildUrl(path, params), {
       headers: { Accept: "application/json" },
+      redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    const text = await res.text();
+    const text = await readResponseTextLimited(res, MAX_PAID_RESPONSE_BYTES);
     if (!res.ok) {
       let detail = text;
       if (res.status === 402 && (!detail || detail.trim() === "{}")) {
@@ -305,9 +472,10 @@ server.tool(
     try {
       const res = await fetch(`${BASE_URL}/health`, {
         headers: { Accept: "application/json" },
+        redirect: "error",
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      const text = await res.text();
+      const text = await readResponseTextLimited(res, MAX_HEALTH_RESPONSE_BYTES);
       if (!res.ok) {
         return {
           isError: true,

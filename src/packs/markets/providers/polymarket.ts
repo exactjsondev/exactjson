@@ -181,7 +181,7 @@ export function parsePolymarketMarkets(rawList: unknown): RawPredictionMarket[] 
       liquidityUsd: liquidityUsd !== null ? Math.max(0, liquidityUsd) : null,
       openInterestUsd: null,
       expiresAt,
-      url: slug ? `https://polymarket.com/market/${slug}` : null,
+      url: slug ? `https://polymarket.com/market/${encodeURIComponent(slug)}` : null,
     });
   }
 
@@ -201,6 +201,7 @@ export async function fetchPolymarketMarkets(
     fetcher: async () => {
       const res = await fetchJsonWithTimeout<unknown>(POLYMARKET_MARKETS_URL, {
         provider: "POLYMARKET",
+        maxBytes: 4 * 1024 * 1024,
         fetchImpl,
       });
 

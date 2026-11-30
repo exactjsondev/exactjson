@@ -17,7 +17,7 @@ export const TTL_MS = {
   DERIBIT_OPTIONS: 30_000,
   MACRO_TREASURY: 1_800_000, // 30 min (daily official US Treasury release)
   MACRO_NYFED: 1_800_000, // 30 min (daily official NY Fed release)
-  PAUSE_STATE: 60_000, // 60s (immediately invalidated on Start/Stop toggle)
+  PAUSE_STATE: 15_000, // 15s (immediately invalidated on Start/Stop toggle)
   DASHBOARD_OVERVIEW: 60_000, // 60s overview aggregate cache to protect D1 free-tier read quota
   DASHBOARD_REQUESTS: 60_000, // 60s recent requests cache to protect D1 free-tier read quota
   OSS_PACKAGE_AUDIT: 600_000, // 10 min
@@ -160,7 +160,7 @@ function getDefaultEdgeCache(): Cache | null {
 }
 
 function buildEdgeCacheKey(key: string): Request {
-  return new Request(`${EDGE_CACHE_ORIGIN}/${encodeURIComponent(key)}`, { method: "GET" });
+  return new Request(`${EDGE_CACHE_ORIGIN}?k=${encodeURIComponent(key)}`, { method: "GET" });
 }
 
 /**
@@ -263,9 +263,11 @@ export async function withTwoTierCache<T, E = T>(
     return existingFlight as Promise<TwoTierCacheResult<T>>;
   }
 
+  const edgeKey = `${cache === referenceCache ? "ref" : "isolate"}:${key}`;
+
   const flight = (async (): Promise<TwoTierCacheResult<T>> => {
     if (useEdgeCache) {
-      const edge = await readEdge(key);
+      const edge = await readEdge(edgeKey);
       if (edge.hit) {
         const value = deserializeEdge
           ? deserializeEdge(edge.value)
@@ -283,7 +285,7 @@ export async function withTwoTierCache<T, E = T>(
       cache.set(key, value, ttlMs);
       if (useEdgeCache) {
         const edgePayload = serializeEdge ? serializeEdge(value) : (value as unknown as E);
-        const writePromise = writeEdge(key, edgePayload, ttlMs);
+        const writePromise = writeEdge(edgeKey, edgePayload, ttlMs);
         if (waitUntil) {
           waitUntil(writePromise);
         } else {

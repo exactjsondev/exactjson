@@ -34,6 +34,7 @@ export async function fetchWikidataCorporateMeta(
     ttlMs: TTL_MS.COMMERCE_WIKIDATA,
     cache,
     waitUntil,
+    shouldCache: (v) => v !== null,
     fetcher: async () => {
       const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(searchTerm)}&language=en&format=json&limit=4`;
       const searchRes = await fetchJsonWithTimeout<{
@@ -193,6 +194,7 @@ export async function fetchSecEdgarSubmissions(
     ttlMs: TTL_MS.COMMERCE_SEC_SUBMISSIONS,
     cache,
     waitUntil,
+    shouldCache: (v) => v !== null,
     fetcher: async () => {
       const res = await fetchJsonWithTimeout<Record<string, unknown>>(
         `https://data.sec.gov/submissions/CIK${padded}.json`,
@@ -200,6 +202,7 @@ export async function fetchSecEdgarSubmissions(
           provider: "SEC_EDGAR",
           timeoutMs: 5000,
           allow404: true,
+          maxBytes: 6 * 1024 * 1024,
           fetchImpl,
         }
       );
