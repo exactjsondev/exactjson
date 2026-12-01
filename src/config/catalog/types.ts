@@ -1,7 +1,7 @@
 export const SERVICE_NAME = "ExactJSON" as const;
-export const SERVICE_VERSION = "1.6.0" as const;
+export const SERVICE_VERSION = "1.7.0" as const;
 export const USER_AGENT =
-  "ExactJSON/1.6 (+https://exactjson.com; mailto:hello@exactjson.com)" as const;
+  "ExactJSON/1.7 (+https://exactjson.com; mailto:hello@exactjson.com)" as const;
 export const DISCLAIMER =
   "Informational market/security data only; not financial advice." as const;
 
@@ -61,7 +61,15 @@ export type EndpointId =
   | "consumer_safety_recall"
   | "science_citation_verify"
   | "chem_hazard_profile"
-  | "bio_drug_trial_brief";
+  | "bio_drug_trial_brief"
+  | "defi_stablecoins_health"
+  | "evm_address_risk"
+  | "net_web_security"
+  | "web_archive_proof"
+  | "gov_regulatory_pulse"
+  | "macro_country_risk"
+  | "maritime_port_conditions"
+  | "energy_grid_carbon";
 
 export type EndpointPath =
   | "/v1/solana/safety"
@@ -94,7 +102,15 @@ export type EndpointPath =
   | "/v1/consumer/safety-recall"
   | "/v1/science/citation-verify"
   | "/v1/chem/hazard-profile"
-  | "/v1/bio/drug-trial-brief";
+  | "/v1/bio/drug-trial-brief"
+  | "/v1/defi/stablecoins-health"
+  | "/v1/evm/address-risk"
+  | "/v1/net/web-security"
+  | "/v1/web/archive-proof"
+  | "/v1/gov/regulatory-pulse"
+  | "/v1/macro/country-risk"
+  | "/v1/maritime/port-conditions"
+  | "/v1/energy/grid-carbon";
 
 export interface EndpointParamSchema {
   type: "string";

@@ -149,7 +149,7 @@ describe("withTwoTierCache", () => {
 
   it("isolates shared referenceCache from isolateCache churn while keeping edge caching enabled by default", async () => {
     expect(CACHE_MAX_ENTRIES).toBe(1000);
-    expect(REFERENCE_CACHE_MAX_ENTRIES).toBe(64);
+    expect(REFERENCE_CACHE_MAX_ENTRIES).toBe(128);
     expect(referenceCache).toBeInstanceOf(BoundedTtlCache);
     expect(referenceCache).not.toBe(isolateCache);
 

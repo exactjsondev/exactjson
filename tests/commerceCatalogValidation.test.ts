@@ -19,10 +19,10 @@ import {
 } from "../src/packs/commerce/validation";
 
 describe("commerce pack — catalog contract, ISO financial checksums, and input validation", () => {
-  it("defines 4 commerce endpoints at v1.6.0 within MCP tool-per-pack and Bazaar 500-char limits", () => {
-    expect(SERVICE_VERSION).toBe("1.6.0");
-    expect(COMMERCE_CATALOG.length).toBe(4);
-    expect(1 + getPackEndpoints(["commerce"]).length).toBe(5);
+  it("defines 6 commerce endpoints at v1.7.0 within MCP tool-per-pack and Bazaar 500-char limits", () => {
+    expect(SERVICE_VERSION).toBe("1.7.0");
+    expect(COMMERCE_CATALOG.length).toBe(6);
+    expect(1 + getPackEndpoints(["commerce"]).length).toBe(7);
     expect(1 + getPackEndpoints(["commerce"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
     expect(COMMERCE_PACK.mcpPath).toBe("/mcp/commerce");
 
@@ -31,8 +31,12 @@ describe("commerce pack — catalog contract, ISO financial checksums, and input
       "GET /v1/commerce/vat-verify",
       "GET /v1/entity/company-verify",
       "GET /v1/consumer/safety-recall",
+      "GET /v1/gov/regulatory-pulse",
+      "GET /v1/macro/country-risk",
     ]);
     expect(COMMERCE_CATALOG.map((e) => e.priceAmount)).toEqual([
+      "0.01",
+      "0.01",
       "0.01",
       "0.01",
       "0.01",

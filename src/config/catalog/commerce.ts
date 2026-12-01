@@ -5,16 +5,16 @@ export const COMMERCE_DISCLAIMER =
 
 export const COMMERCE_PACK: PackDefinition = {
   id: "commerce",
-  title: "Cross-Border Settlement, VAT, Corporate KYB & Consumer Recalls",
+  title: "Cross-Border Settlement, VAT, Corporate KYB, Sovereign Risk & Regulation",
   subtitle:
-    "Mutual banking settlement day calculators with FX VaR buffers, EU VIES VAT + IBAN/BIC/LEI invoice-fraud gates, GLEIF + SEC corporate KYB, and US CPSC + openFDA recall screening.",
+    "Mutual banking settlement day calculators, EU VIES VAT + IBAN/BIC/LEI fraud gates, GLEIF + SEC corporate KYB, World Bank sovereign country risk, US Federal Register dockets, and CPSC + openFDA recall screening.",
   shortDescription:
-    "Cross-border settlement windows, EU VAT/IBAN/BIC checks, GLEIF/SEC corporate KYB, and product/FDA recall gates.",
+    "Cross-border settlement windows, EU VAT/IBAN/BIC checks, corporate KYB, sovereign country risk, Federal Register rules, and recall gates.",
   mcpPath: "/mcp/commerce",
   disclaimer: COMMERCE_DISCLAIMER,
   workflows: [
-    "Before paying a B2B supplier invoice or wiring cross-border funds, call exactjson_entity_company_verify ($0.01), exactjson_commerce_vat_verify ($0.01), and exactjson_commerce_settlement_window ($0.01).",
-    "Before approving an e-commerce product listing or resale SKU, pair exactjson_consumer_safety_recall ($0.01) with exactjson_net_domain_trust ($0.01).",
+    "Before paying a B2B supplier invoice or entering a jurisdiction, call exactjson_entity_company_verify ($0.01), exactjson_commerce_vat_verify ($0.01), exactjson_macro_country_risk ($0.01), and exactjson_commerce_settlement_window ($0.01).",
+    "Before approving a product listing or tracking US federal rulemaking catalysts, call exactjson_consumer_safety_recall ($0.01) or exactjson_gov_regulatory_pulse ($0.01).",
   ],
 };
 
@@ -576,6 +576,224 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
         flags: { type: "array", items: { type: "string" } },
         counts: { type: "object" },
         recalls: { type: "array", items: { type: "object" } },
+        metadata: { type: "object" },
+      },
+    },
+  },
+  {
+    id: "gov_regulatory_pulse",
+    pack: "commerce",
+    method: "GET",
+    path: "/v1/gov/regulatory-pulse",
+    routeKey: "GET /v1/gov/regulatory-pulse",
+    summary:
+      "US Federal Register final rules, proposed rulemakings, comment deadlines & effective-date tracker",
+    description: `Track live US Federal Register final rules, proposed rulemakings, open public comment countdowns, effective-date deadlines, and Executive Order actions by keyword or agency. Do NOT use for consumer product recalls (use exactjson_consumer_safety_recall) or corporate KYB (use exactjson_entity_company_verify). ${COMMERCE_DISCLAIMER}`,
+    tags: ["commerce", "regulation", "federal-register", "compliance", "policy"],
+    priceAmount: "0.01",
+    priceFormatted: "$0.01",
+    priceUsd: 0.01,
+    queryParamName: "query",
+    queryParamDescription:
+      "Regulatory topic or keyword (e.g., stablecoin, artificial intelligence, PFAS), or omit query and pass agency.",
+    queryParamExample: "artificial intelligence",
+    exampleQueryParams: {
+      query: "artificial intelligence",
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          minLength: 2,
+          maxLength: 120,
+          description:
+            "Topic, statute, or keyword to search across Federal Register filings (e.g., 'stablecoin', 'artificial intelligence', 'export controls').",
+          example: "artificial intelligence",
+        },
+        agency: {
+          type: "string",
+          minLength: 2,
+          maxLength: 80,
+          description:
+            "Optional US agency alias (sec, cftc, fda, ftc, epa, faa, fed, treasury, bis, doj) or full Federal Register agency slug.",
+          example: "sec",
+        },
+        type: {
+          type: "string",
+          enum: ["ALL", "RULE", "PRORULE", "NOTICE", "PRESDOCU"],
+          description:
+            "Document type filter: ALL (default), RULE (Final Rule), PRORULE (Proposed Rule), NOTICE, or PRESDOCU (Presidential Document).",
+          example: "ALL",
+        },
+        significant_only: {
+          type: "string",
+          mcpType: "boolean",
+          description:
+            "When true, restrict to economically significant regulatory actions (default false).",
+          example: "false",
+        },
+        limit: {
+          type: "string",
+          mcpType: "integer",
+          minimum: 1,
+          maximum: 20,
+          description: "Maximum number of newest filings to return (1-20, default 10).",
+          example: "10",
+        },
+      },
+      required: [],
+    },
+    outputExample: {
+      filters: {
+        query: "artificial intelligence",
+        agency_slug: null,
+        type: "ALL",
+        significant_only: false,
+        limit: 10,
+      },
+      activity_regime: "HIGH_RULEMAKING_VELOCITY",
+      flags: ["OPEN_PUBLIC_COMMENT_WINDOW"],
+      summary: {
+        total_matching_documents: 1639,
+        returned_count: 1,
+        published_last_30d_in_sample: 1,
+        open_comment_window_count: 1,
+        imminent_effective_30d_count: 0,
+        economically_significant_count: 0,
+      },
+      documents: [
+        {
+          document_number: "2026-26104",
+          type: "Notice",
+          title: "Request for Information Regarding Information Technology Exams",
+          abstract:
+            "The FDIC recognizes and continues to take actions to respond to the rapidly evolving cyber and operational risk landscape...",
+          publication_date: "2026-11-28",
+          effective_on: null,
+          days_until_effective: null,
+          comments_close_on: "2027-01-27",
+          comment_window_open: true,
+          comment_days_remaining: 57,
+          economically_significant: false,
+          agencies: ["Federal Deposit Insurance Corporation"],
+          docket_ids: ["FDIC-2026-0084"],
+          cfr_titles: [12],
+          url: "https://www.federalregister.gov/documents/2026/11/28/2026-26104/request-for-information",
+        },
+      ],
+      metadata: {
+        fetched_at: "2026-12-01T21:35:00.000Z",
+        sources: ["us_federal_register"],
+        disclaimer: COMMERCE_DISCLAIMER,
+      },
+    },
+    outputSchema: {
+      type: "object",
+      required: ["filters", "activity_regime", "flags", "summary", "documents", "metadata"],
+      properties: {
+        filters: { type: "object" },
+        activity_regime: {
+          type: "string",
+          enum: ["HIGH_RULEMAKING_VELOCITY", "ACTIVE_DOCKETS", "QUIET"],
+        },
+        flags: { type: "array", items: { type: "string" } },
+        summary: { type: "object" },
+        documents: { type: "array", items: { type: "object" } },
+        metadata: { type: "object" },
+      },
+    },
+  },
+  {
+    id: "macro_country_risk",
+    pack: "commerce",
+    method: "GET",
+    path: "/v1/macro/country-risk",
+    routeKey: "GET /v1/macro/country-risk",
+    summary:
+      "World Bank sovereign macro & Worldwide Governance Indicators (0-100) institutional risk brief",
+    description: `Score a country's sovereign macro and institutional risk via World Bank WDI and Worldwide Governance Indicators (0-100): Rule of Law, Political Stability, Corruption Control, GDP growth, CPI inflation, current account, and FX reserve import cover. Do NOT use for central bank rate spreads (use exactjson_macro_global_rates). ${COMMERCE_DISCLAIMER}`,
+    tags: ["commerce", "macro", "country-risk", "sovereign", "governance", "worldbank"],
+    priceAmount: "0.01",
+    priceFormatted: "$0.01",
+    priceUsd: 0.01,
+    queryParamName: "country",
+    queryParamDescription:
+      "ISO-3166 alpha-2/alpha-3 code or English country name (e.g., NL, BRA, Japan, Germany).",
+    queryParamExample: "NL",
+    exampleQueryParams: {
+      country: "NL",
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        country: {
+          type: "string",
+          minLength: 2,
+          maxLength: 64,
+          description:
+            "Target country (ISO-3166 alpha-2/alpha-3 code or standard English name, e.g., NL, BRA, USA, Japan).",
+          example: "NL",
+        },
+      },
+      required: ["country"],
+    },
+    outputExample: {
+      country: {
+        alpha2: "NL",
+        alpha3: "NLD",
+        name: "Netherlands",
+        currency: "EUR",
+        region: "Europe & Central Asia",
+        income_level: "High income",
+        lending_type: "Not classified",
+        capital_city: "Amsterdam",
+      },
+      sovereign_risk_score: 9,
+      risk_tier: "LOW",
+      flags: [],
+      governance_wgi_0_100: {
+        composite_score: 84.5,
+        rule_of_law: { value: 86.2, year: 2025 },
+        government_effectiveness: { value: 88.0, year: 2025 },
+        political_stability: { value: 75.0, year: 2025 },
+        regulatory_quality: { value: 87.4, year: 2025 },
+        control_of_corruption: { value: 85.9, year: 2025 },
+      },
+      macro_fundamentals: {
+        gdp_growth_annual_pct: { value: 1.78, year: 2025 },
+        cpi_inflation_annual_pct: { value: 3.2, year: 2025 },
+        inflation_regime: "ANCHORED",
+        current_account_pct_gdp: { value: 7.58, year: 2025 },
+        fx_reserves_months_imports: { value: 1.01, year: 2025 },
+        external_buffer_adequacy: "RESERVE_CURRENCY_ISSUER",
+        unemployment_pct: { value: 3.87, year: 2025 },
+        gdp_per_capita_usd: { value: 68210, year: 2025 },
+      },
+      metadata: {
+        fetched_at: "2026-12-01T21:35:00.000Z",
+        sources: ["worldbank_wdi", "worldbank_wgi"],
+        disclaimer: COMMERCE_DISCLAIMER,
+      },
+    },
+    outputSchema: {
+      type: "object",
+      required: [
+        "country",
+        "sovereign_risk_score",
+        "risk_tier",
+        "flags",
+        "governance_wgi_0_100",
+        "macro_fundamentals",
+        "metadata",
+      ],
+      properties: {
+        country: { type: "object" },
+        sovereign_risk_score: { type: "integer", minimum: 0, maximum: 100 },
+        risk_tier: { type: "string", enum: ["LOW", "MODERATE", "ELEVATED", "HIGH"] },
+        flags: { type: "array", items: { type: "string" } },
+        governance_wgi_0_100: { type: "object" },
+        macro_fundamentals: { type: "object" },
         metadata: { type: "object" },
       },
     },

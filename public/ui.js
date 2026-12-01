@@ -6,7 +6,7 @@ const JSON_TOKEN_RE =
 const PACK_SPECS = {
   all: {
     label: "All packs",
-    plainTitle: "All 31 live tools",
+    plainTitle: "All 39 live tools",
     samplePathWithQuery:
       "/v1/evm/safety?address=0x4200000000000000000000000000000000000006&chain=base",
     mcpRemotePath: "/mcp/all",

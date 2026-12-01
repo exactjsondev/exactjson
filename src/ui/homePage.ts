@@ -452,8 +452,7 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
   return renderSwissShell({
     baseUrl,
     title: `${SERVICE_NAME} — Live, deterministic x402 APIs for AI agents`,
-    description:
-      "Live facts and exact math, distilled to ~2 KB JSON. 31 primary-source x402 APIs and MCP packs on Base USDC ($0.005–$0.02/call, $0 on errors).",
+    description: `Live facts and exact math, distilled to ~2 KB JSON. ${CATALOG.length} primary-source x402 APIs and MCP packs on Base USDC ($0.005–$0.02/call, $0 on errors).`,
     ogDescription: `${CATALOG.length} primary-source x402 APIs distilled to ~2 KB JSON on Base USDC ($0.005–$0.02/call) + native MCP. Pay only on success.`,
     twitterDescription: `${CATALOG.length} primary-source x402 APIs distilled to ~2 KB JSON ($0.005–$0.02 Base USDC, $0 on errors) + native MCP.`,
     canonicalPath: "/",

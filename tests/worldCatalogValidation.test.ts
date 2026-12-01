@@ -16,10 +16,10 @@ import {
 } from "../src/packs/world/validation";
 
 describe("world pack — catalog contract, static IATA/ISO tables, and input validation", () => {
-  it("defines 5 world endpoints at v1.6.0 within MCP tool-per-pack and Bazaar 500-char limits", () => {
-    expect(SERVICE_VERSION).toBe("1.6.0");
-    expect(WORLD_CATALOG.length).toBe(5);
-    expect(1 + getPackEndpoints(["world"]).length).toBe(6);
+  it("defines 7 world endpoints at v1.7.0 within MCP tool-per-pack and Bazaar 500-char limits", () => {
+    expect(SERVICE_VERSION).toBe("1.7.0");
+    expect(WORLD_CATALOG.length).toBe(7);
+    expect(1 + getPackEndpoints(["world"]).length).toBe(8);
     expect(1 + getPackEndpoints(["world"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
     expect(WORLD_PACK.mcpPath).toBe("/mcp/world");
 
@@ -29,6 +29,8 @@ describe("world pack — catalog contract, static IATA/ISO tables, and input val
       "GET /v1/geo/hazard-brief",
       "GET /v1/travel/destination-brief",
       "GET /v1/solar/site-window",
+      "GET /v1/maritime/port-conditions",
+      "GET /v1/energy/grid-carbon",
     ]);
     expect(WORLD_CATALOG.map((e) => e.priceAmount)).toEqual([
       "0.01",
@@ -36,6 +38,8 @@ describe("world pack — catalog contract, static IATA/ISO tables, and input val
       "0.015",
       "0.01",
       "0.01",
+      "0.01",
+      "0.005",
     ]);
 
     for (const entry of WORLD_CATALOG) {

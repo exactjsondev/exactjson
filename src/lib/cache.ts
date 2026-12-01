@@ -1,5 +1,5 @@
 export const CACHE_MAX_ENTRIES = 1000;
-export const REFERENCE_CACHE_MAX_ENTRIES = 64;
+export const REFERENCE_CACHE_MAX_ENTRIES = 128;
 
 export const TTL_MS = {
   RUGCHECK_SUMMARY: 60_000,
@@ -61,6 +61,17 @@ export const TTL_MS = {
   BIO_CLINICAL_TRIALS: 21_600_000, // 6 hr
   BIO_RXNAV: 86_400_000, // 24 hr
   MACRO_GLOBAL_RATES: 21_600_000, // 6 hr (BIS WS_CBPOL, ECB SDMX, BoC Valet)
+  NET_WEB_SECURITY_MDN: 900_000, // 15 min (respects MDN Observatory 1m host rescan cooldown)
+  NET_WEB_SECURITY_DNS: 600_000, // 10 min (CAA, HTTPS SVCB, TLSA, DNSSEC)
+  DEFI_STABLECOINS: 300_000, // 5 min (slimmed DeFiLlama stablecoins reference map)
+  EVM_ADDRESS_RISK: 300_000, // 5 min (GoPlus address security + EVM RPC code/nonce)
+  WEB_ARCHIVE_PROOF: 3_600_000, // 1 hr (Internet Archive Wayback availability + CDX)
+  GOV_REGULATORY_PULSE: 1_800_000, // 30 min (US Federal Register documents)
+  MACRO_COUNTRY_RISK: 43_200_000, // 12 hr (World Bank macro & governance indicators)
+  MARITIME_PORT_OCEAN: 900_000, // 15 min (MET Norway Oceanforecast + Locationforecast)
+  MARITIME_NOAA_COOPS: 300_000, // 5 min (NOAA CO-OPS water level & tide predictions)
+  MARITIME_NDBC_BUOY: 600_000, // 10 min (NOAA NDBC realtime meteorological buoy)
+  ENERGY_GRID_CARBON: 900_000, // 15 min (UK NESO + Fraunhofer Energy-Charts grid intensity)
 } as const;
 
 interface CacheEntry<T> {

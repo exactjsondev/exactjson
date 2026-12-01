@@ -305,6 +305,46 @@ async function main() {
       label: "Bio Drug Trial Brief Semaglutide ($0.015)",
       url: `${baseUrl}/v1/bio/drug-trial-brief?drug=semaglutide`,
     },
+    {
+      key: "defi_stablecoins_health",
+      label: "DeFi Stablecoins Health USDC ($0.01)",
+      url: `${baseUrl}/v1/defi/stablecoins-health?symbol=USDC`,
+    },
+    {
+      key: "evm_address_risk",
+      label: "EVM Address Risk Base WETH ($0.01)",
+      url: `${baseUrl}/v1/evm/address-risk?address=${TEST_BASE_WETH}&chain=base`,
+    },
+    {
+      key: "net_web_security",
+      label: "Web Security Posture stripe.com ($0.01)",
+      url: `${baseUrl}/v1/net/web-security?domain=stripe.com`,
+    },
+    {
+      key: "web_archive_proof",
+      label: "Wayback Archive Proof stripe.com ($0.005)",
+      url: `${baseUrl}/v1/web/archive-proof?url=stripe.com`,
+    },
+    {
+      key: "gov_regulatory_pulse",
+      label: "Federal Register Regulatory Pulse AI ($0.01)",
+      url: `${baseUrl}/v1/gov/regulatory-pulse?query=artificial%20intelligence`,
+    },
+    {
+      key: "macro_country_risk",
+      label: "Sovereign Country Risk Netherlands ($0.01)",
+      url: `${baseUrl}/v1/macro/country-risk?country=NL`,
+    },
+    {
+      key: "maritime_port_conditions",
+      label: "Maritime Port Conditions Rotterdam ($0.01)",
+      url: `${baseUrl}/v1/maritime/port-conditions?port=NLRTM`,
+    },
+    {
+      key: "energy_grid_carbon",
+      label: "Grid Carbon Intensity UK ($0.005)",
+      url: `${baseUrl}/v1/energy/grid-carbon?region=GB`,
+    },
   ];
 
   const marketsKeys = new Set([
@@ -320,6 +360,8 @@ async function main() {
     "predictions_arb",
     "quote_check",
     "macro_global_rates",
+    "defi_stablecoins_health",
+    "evm_address_risk",
   ]);
   const securityKeys = new Set([
     "oss_package_audit",
@@ -329,6 +371,7 @@ async function main() {
     "oss_runtime_eol",
     "ai_model_audit",
     "net_censorship_check",
+    "net_web_security",
   ]);
   const worldKeys = new Set([
     "aviation_airport_delays",
@@ -336,17 +379,22 @@ async function main() {
     "geo_hazard_brief",
     "travel_destination_brief",
     "solar_site_window",
+    "maritime_port_conditions",
+    "energy_grid_carbon",
   ]);
   const commerceKeys = new Set([
     "commerce_settlement_window",
     "commerce_vat_verify",
     "entity_company_verify",
     "consumer_safety_recall",
+    "gov_regulatory_pulse",
+    "macro_country_risk",
   ]);
   const researchKeys = new Set([
     "science_citation_verify",
     "chem_hazard_profile",
     "bio_drug_trial_brief",
+    "web_archive_proof",
   ]);
   const selected =
     onlyTarget === "all"

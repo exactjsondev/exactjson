@@ -47,7 +47,7 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
   all: {
     id: "all",
     label: "All packs",
-    plainTitle: "All 31 live tools",
+    plainTitle: `All ${CATALOG.length} live tools`,
     plainSummary: "Every market, security, travel, business, and research check in one setup.",
     exampleQuestion: "Check a token, an npm package, an EU VAT ID, or a paper DOI in one call.",
     exampleAnswer: "Clean ~2 KB JSON from official live sources.",
@@ -155,6 +155,14 @@ export const HUMAN_ENDPOINT_ONE_LINER: Readonly<Record<EndpointId, string>> = {
   science_citation_verify: "Verify a paper DOI or arXiv link and catch hallucinations or retractions.",
   chem_hazard_profile: "Look up official PubChem GHS toxicity, flammability, and safety ratings.",
   bio_drug_trial_brief: "Track active Phase 2/3 clinical trials and official drug classifications.",
+  defi_stablecoins_health: "Check stablecoin peg drift, 7-day redemption velocity, and chain concentration.",
+  evm_address_risk: "Screen an EVM wallet or contract for sanctions, drainers, and EIP-7702 delegations.",
+  net_web_security: "Audit a website's CSP, HSTS, framing, cookies, CAA records, and HTTP/3 ECH posture.",
+  web_archive_proof: "Verify a URL's Wayback Machine capture age, continuity, and drop-catch gaps.",
+  gov_regulatory_pulse: "Track live US Federal Register rules, open comment deadlines, and effective dates.",
+  macro_country_risk: "Score sovereign macro resilience, FX buffers, and World Bank governance pillars.",
+  maritime_port_conditions: "Check harbor wave height, swell, gale crane limits, and US NOAA tides.",
+  energy_grid_carbon: "Check UK and European grid carbon intensity and the greenest batch compute window.",
 };
 
 export interface HumanFaqItem {

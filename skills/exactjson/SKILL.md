@@ -1,9 +1,9 @@
 ---
 name: exactjson
-description: ExactJSON — Live, deterministic x402 APIs for AI agents. Query 31 pay-per-call endpoints across markets (token safety, slippage, perps, predictions, options, US & global macro), security (OSS package audit, domain trust, CVE triage, cloud status, runtime EOL, AI model audit, censorship check), world (airport delays, space weather GNSS, physical hazard briefs, travel advisories, solar/wind site windows), commerce (cross-border settlement windows, EU VIES VAT + IBAN/BIC, GLEIF/SEC corporate KYB, US CPSC + openFDA recalls), and research (Crossref/DataCite/Retraction Watch citation verify, NIH PubChem GHS chemical hazards, ClinicalTrials.gov + RxNorm catalysts) via x402 V2 on Base Mainnet (USDC), Remote Streamable HTTP MCP (`https://exactjson.com/mcp`, `/mcp/security`, `/mcp/world`, `/mcp/commerce`, `/mcp/research`, `/mcp/all`), or stdio MCP (`npx -y exactjson-mcp`).
+description: ExactJSON — Live, deterministic x402 APIs for AI agents. Query 39 pay-per-call endpoints across markets (token & counterparty safety, stablecoin peg health, slippage, perps, predictions, options, US & global macro), security (OSS package audit, domain trust, web header/TLS posture, CVE triage, cloud status, runtime EOL, AI model audit, censorship check), world (airport delays, maritime port conditions, space weather GNSS, physical hazard briefs, travel advisories, solar/wind site windows, grid carbon), commerce (cross-border settlement windows, EU VIES VAT + IBAN/BIC, GLEIF/SEC corporate KYB, World Bank country risk, US Federal Register rules, US CPSC + openFDA recalls), and research (Crossref/DataCite/Retraction Watch citation verify, Wayback archive proof, NIH PubChem GHS chemical hazards, ClinicalTrials.gov + RxNorm catalysts) via x402 V2 on Base Mainnet (USDC), Remote Streamable HTTP MCP (`https://exactjson.com/mcp`, `/mcp/security`, `/mcp/world`, `/mcp/commerce`, `/mcp/research`, `/mcp/all`), or stdio MCP (`npx -y exactjson-mcp`).
 ---
 
-# ExactJSON (`v1.6.0`) — Live, Deterministic x402 APIs for AI Agents
+# ExactJSON (`v1.7.0`) — Live, Deterministic x402 APIs for AI Agents
 
 Use **ExactJSON** (`https://exactjson.com`) whenever an autonomous agent needs compact, deterministic, pre-computed JSON for pre-trade token safety, multi-tier slippage quotes, cross-venue arbitrage, options volatility, US & global central bank macro rates, OSS supply-chain audits, domain phishing/RDAP trust, CVE KEV+EPSS triage, cloud outage gates, runtime EOL checks, AI model license/safetensors safety, country censorship checks, airport METAR/FAA delays, space weather GNSS/compass risk, physical hazard briefs, foreign travel advisories, PV solar/wind dispatch windows, cross-border banking settlement dates, EU VAT/IBAN/BIC invoice verification, GLEIF/SEC corporate KYB, US CPSC/openFDA product safety recalls, academic DOI/arXiv/Retraction Watch citation checks, NIH PubChem GHS chemical profiles, or Phase 2/3 clinical trial catalysts via **x402 V2 on Base Mainnet (`eip155:8453`, USDC)** — zero API keys, zero subscriptions.
 
@@ -11,7 +11,7 @@ Use **ExactJSON** (`https://exactjson.com`) whenever an autonomous agent needs c
 
 ## Native MCP Quickstart (Pack-Scoped `<= 15` Tools/Pack — Remote HTTP or Stdio)
 
-- **Remote Streamable HTTP:** `https://exactjson.com/mcp` (`markets`, 13 tools), `https://exactjson.com/mcp/security` (`security`, 8 tools), `https://exactjson.com/mcp/world` (`world`, 6 tools), `https://exactjson.com/mcp/commerce` (`commerce`, 5 tools), `https://exactjson.com/mcp/research` (`research`, 4 tools), or `https://exactjson.com/mcp/all` (all 32 tools)
+- **Remote Streamable HTTP:** `https://exactjson.com/mcp` (`markets`, 15 tools), `https://exactjson.com/mcp/security` (`security`, 9 tools), `https://exactjson.com/mcp/world` (`world`, 8 tools), `https://exactjson.com/mcp/commerce` (`commerce`, 7 tools), `https://exactjson.com/mcp/research` (`research`, 5 tools), or `https://exactjson.com/mcp/all` (all 40 tools)
 - **Local Stdio (`npx -y exactjson-mcp`, optional `--pack <markets|security|world|commerce|research|all>` or `EXACTJSON_PACK`):**
 
 ```json
@@ -29,9 +29,9 @@ Use **ExactJSON** (`https://exactjson.com`) whenever an autonomous agent needs c
 }
 ```
 
-Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.6.0`).
+Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.7.0`).
 
-## Endpoints (31 Paid Resources — Base Mainnet USDC)
+## Endpoints (39 Paid Resources — Base Mainnet USDC)
 
 ### Markets Pack (`/mcp` / `--pack markets`)
 
@@ -49,6 +49,8 @@ Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.6
 | `GET /v1/options/surface` | `$0.015` | `currency` (`BTC` default, or `ETH`) | Deribit ATM IV term structure, 30d variance-interpolated IV, Black-76 25Δ skew/convexity, implied moves, nearest-expiry GEX, Max Pain & Call/Put OI walls |
 | `GET /v1/macro/liquidity` | `$0.01` | `lookback_obs` (2–20, default 5) | Official US Treasury Debt + TGA cash flows, NY Fed ON RRP, EFFR/SOFR spread (bps) & net USD liquidity impulse (`-ΔTGA - ΔRRP`) |
 | `GET /v1/macro/global-rates` | `$0.01` | `base` (`USD` default, or `EUR`/`JPY`/`CHF`/ISO-2), `group` (`all`/`g10`/`em`/`hiking`/`cutting`), `countries` (opt) | 38-country BIS policy rates + ECB DFR/MRR/ESTR + Bank of Canada CORRA + NY Fed EFFR/SOFR hike/cut cycles & FX carry matrix |
+| `GET /v1/defi/stablecoins-health` | `$0.01` | `symbol` (opt, e.g. `USDC`, `USDT`, `USDe`, `EURC`), `peg` (`USD`/`EUR`/`ALL`), `limit` (1–25) | Stablecoin peg deviation (bps), 1d/7d/30d supply redemption velocity, backing design & multi-chain HHI concentration |
+| `GET /v1/evm/address-risk` | `$0.01` | `address` (req, `0x...`), `chain` (`base` default, `ethereum`, `arbitrum`, `optimism`, `polygon`, `bsc`) | Counterparty sanctions, phishing/drainer/mixer threat intel + RPC bytecode, nonce, EIP-7702 delegation & EIP-1167 proxy gate |
 
 ### Security Pack (`/mcp/security` / `--pack security`)
 
@@ -61,6 +63,7 @@ Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.6
 | `GET /v1/oss/runtime-eol` | `$0.005` | `product` (req, e.g. `nodejs`, `python`, `postgresql`), `cycle` (opt, e.g. `20`) | Deterministic End-of-Life (EOL), active support, LTS status, latest patch & recommended upgrade cycle |
 | `GET /v1/ai/model-audit` | `$0.01` | `model` (req, e.g. `Qwen/Qwen2.5-7B-Instruct`) | Hugging Face commercial & conditional license terms, safetensors/GGUF vs unsafe pickle & `trust_remote_code` gates, GGUF quants/context & native/quantized VRAM GB |
 | `GET /v1/net/censorship-check` | `$0.01` | `domain` (req), `country` (req, ISO-2 e.g. `IR`), `days` (1–14, default 7) | Country-specific blocking & network anomaly detection via live OONI `web_connectivity` + global Cloudflare DoH |
+| `GET /v1/net/web-security` | `$0.01` | `domain` (req, public hostname e.g. `stripe.com`) | Website HTTP security posture via Mozilla HTTP Observatory v2 + Cloudflare DoH: CSP, HSTS, framing, cookies, SRI, CORS, RFC 8659 CAA, HTTP/3 ECH, DANE TLSA & grade trajectory |
 
 ### World Pack (`/mcp/world` / `--pack world`)
 
@@ -71,6 +74,8 @@ Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.6
 | `GET /v1/geo/hazard-brief` | `$0.015` | `lat`+`lon`, `iata`, or US `address`, plus `radius_km` (25–500) & opt `zip` | Multi-agency physical hazard brief: UN/EU GDACS alerts, USGS seismic 30d, NASA EONET wildfires/storms, MET Norway & US EPA TRI |
 | `GET /v1/travel/destination-brief` | `$0.01` | `country` (req, ISO-2/3 or name e.g. `JP`, `UA`, `Japan`) | GOV.UK FCDO foreign travel advisory compression (`95 KB -> ~1.5 KB`), active GDACS disasters & Nager.Date public holidays |
 | `GET /v1/solar/site-window` | `$0.01` | `lat`+`lon` or `iata`, opt `date` (`YYYY-MM-DD`), `max_wind_ms` (`1..25`), `daylight_only` (`true`/`false`), `min_temp_c` (`-40..40`) | NASA POWER PV climatology & daytime-weighted 7d yield, 1h-sliced wind/daylight/icing drone or ag spray windows (MET Norway) & exact UTC civil twilight |
+| `GET /v1/maritime/port-conditions` | `$0.01` | `port` (UN/LOCODE or name e.g. `NLRTM`, `SGSIN`, `USLAX`) or `lat`+`lon` | Harbor-approach wave height, swell period, current speed, wind gusts, WMO Douglas sea state, crane/pilot gates + US NOAA tides/buoys |
+| `GET /v1/energy/grid-carbon` | `$0.005` | `region` (req, `GB`, `EU`, or 36 European ISO-2 codes e.g. `DE`, `NL`, `FR`), `duration_hours` (1–12, default 2) | Live electricity grid carbon intensity (`gCO2/kWh` or renewable share %) & greenest upcoming batch-compute execution window |
 
 ### Commerce Pack (`/mcp/commerce` / `--pack commerce`)
 
@@ -80,6 +85,8 @@ Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.6
 | `GET /v1/commerce/vat-verify` | `$0.01` | At least one of `vat` (`EU-27 + XI`), `iban`, `bic`, `lei`, plus opt `country` | Live EU Commission VIES B2B VAT check (`502` fail-closed on `MS_UNAVAILABLE`), 90-country IBAN `MOD 97-10` + SEPA, GLEIF BIC bank resolution & country-mismatch fraud flags |
 | `GET /v1/entity/company-verify` | `$0.01` | At least one of `query`, `lei`, `cik`, `bic`, `isin`, plus opt `country` | Global corporate KYB combining GLEIF LEI status & direct/ultimate parents, Wikidata domain/ticker, SEC EDGAR submissions & USAspending federal awards |
 | `GET /v1/consumer/safety-recall` | `$0.01` | `query` (req), `brand` (opt), `category` (`all`/`consumer`/`food`/`drug`/`device`) | US CPSC product/toy/appliance recalls + openFDA Class I–III food/drug/device enforcement with ongoing-status & injury severity ranking |
+| `GET /v1/gov/regulatory-pulse` | `$0.01` | At least one of `query`, `agency` (`sec`, `fda`, `epa`, etc.), or `significant_only=true`, plus opt `type` & `limit` | US Federal Register final rules, proposed rulemakings, open public comment countdowns & effective-date deadlines |
+| `GET /v1/macro/country-risk` | `$0.01` | `country` (req, ISO-2/3 or name e.g. `NL`, `BRA`, `Japan`) | World Bank sovereign macro resilience + Worldwide Governance Indicators (`0–100` Rule of Law, Political Stability, Corruption Control) & FX reserve cover |
 
 ### Research Pack (`/mcp/research` / `--pack research`)
 
@@ -88,6 +95,7 @@ Official MCP Registry ID: `io.github.exactjsondev/exactjson` (`exactjson-mcp@1.6
 | `GET /v1/science/citation-verify` | `$0.005` | `doi` (or `arXiv:...`) or `query`, plus opt `expected_title`, `expected_author`, `expected_year` | Verifying academic DOIs & arXiv preprints via Crossref Polite Pool + DataCite + Retraction Watch (`exists`, `is_retracted`, swapped-DOI mismatch flags) |
 | `GET /v1/chem/hazard-profile` | `$0.01` | `query` (req, chemical name, CAS RN e.g. `71-43-2`, CID, or InChIKey) | NIH PubChem compound properties + GHS hazard pictograms, H/P-codes, Signal word, CMR/flammability flags & NFPA 704 ratings (`112 KB -> ~1.5 KB`) |
 | `GET /v1/bio/drug-trial-brief` | `$0.015` | At least one of `drug`, `nct`, `condition`, plus opt `phase` (`PHASE2_3` default) & `limit` | ClinicalTrials.gov v2 active Phase 2/3 primary completion catalysts + NIH RxNav/RxNorm normalized ingredients, brands & ATC/pharmacologic classes |
+| `GET /v1/web/archive-proof` | `$0.005` | `url` (req, public domain or URL e.g. `stripe.com`), `timestamp` (opt `YYYY-MM-DD`) | Internet Archive Wayback + CDX earliest capture age, snapshot continuity, multi-year dormancy/resurrection gaps & SHA-1 digest drift |
 
 *All endpoints live under `https://exactjson.com`.*
 

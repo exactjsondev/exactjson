@@ -87,7 +87,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       service: "ExactJSON",
       env: "testnet",
       network: "eip155:84532",
-      version: "1.6.0",
+      version: "1.7.0",
       paused: false,
     });
 
@@ -111,6 +111,8 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
         "GET http://localhost:8787/v1/predictions/arb",
         "GET http://localhost:8787/v1/execution/quote-check",
         "GET http://localhost:8787/v1/macro/global-rates",
+        "GET http://localhost:8787/v1/defi/stablecoins-health",
+        "GET http://localhost:8787/v1/evm/address-risk",
         "GET http://localhost:8787/v1/oss/package-audit",
         "GET http://localhost:8787/v1/net/domain-trust",
         "GET http://localhost:8787/v1/sec/cve-triage",
@@ -118,18 +120,24 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
         "GET http://localhost:8787/v1/oss/runtime-eol",
         "GET http://localhost:8787/v1/ai/model-audit",
         "GET http://localhost:8787/v1/net/censorship-check",
+        "GET http://localhost:8787/v1/net/web-security",
         "GET http://localhost:8787/v1/aviation/airport-delays",
         "GET http://localhost:8787/v1/space/weather-gnss",
         "GET http://localhost:8787/v1/geo/hazard-brief",
         "GET http://localhost:8787/v1/travel/destination-brief",
         "GET http://localhost:8787/v1/solar/site-window",
+        "GET http://localhost:8787/v1/maritime/port-conditions",
+        "GET http://localhost:8787/v1/energy/grid-carbon",
         "GET http://localhost:8787/v1/commerce/settlement-window",
         "GET http://localhost:8787/v1/commerce/vat-verify",
         "GET http://localhost:8787/v1/entity/company-verify",
         "GET http://localhost:8787/v1/consumer/safety-recall",
+        "GET http://localhost:8787/v1/gov/regulatory-pulse",
+        "GET http://localhost:8787/v1/macro/country-risk",
         "GET http://localhost:8787/v1/science/citation-verify",
         "GET http://localhost:8787/v1/chem/hazard-profile",
         "GET http://localhost:8787/v1/bio/drug-trial-brief",
+        "GET http://localhost:8787/v1/web/archive-proof",
       ],
     });
 
@@ -159,7 +167,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     };
     expect(oa.openapi).toBe("3.1.0");
     expect(oa.info.title).toContain("ExactJSON");
-    expect(oa.info.version).toBe("1.6.0");
+    expect(oa.info.version).toBe("1.7.0");
     expect(oa.info.contact.email).toBe("hello@exactjson.com");
     expect(oa.info.description).toContain(DISCLAIMER);
     expect(oa.info["x-guidance"]).toContain("x402 V2");
@@ -240,13 +248,13 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       authentication: { schemes: string[] };
     };
     expect(card.name).toBe("ExactJSON");
-    expect(card.version).toBe("1.6.0");
+    expect(card.version).toBe("1.7.0");
     expect(card.description).toContain("$0.005–$0.02");
     expect(card.description.length).toBeLessThan(450);
     const scannerSkill = card.skills.find((s) => s.id === "predictions_scanner");
     expect(scannerSkill?.description).toContain("$0.01 USD");
     expect(scannerSkill?.description).not.toContain("$0.015 USD");
-    expect(card.skills.length).toBe(31);
+    expect(card.skills.length).toBe(39);
     expect(card.authentication.schemes).toContain("x402");
 
     // Legacy A2A alias /.well-known/agent.json
@@ -283,7 +291,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       }>;
     };
     expect(mcpCard.serverInfo.name).toBe("io.github.exactjsondev/exactjson");
-    expect(mcpCard.serverInfo.version).toBe("1.6.0");
+    expect(mcpCard.serverInfo.version).toBe("1.7.0");
     expect(mcpCard.transport.type).toBe("streamable-http");
     expect(mcpCard.transport.endpoint).toBe("http://localhost:8787/mcp");
     expect(mcpCard.remotes).toEqual([
@@ -316,7 +324,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
         url: "http://localhost:8787/mcp/all",
       },
     ]);
-    expect(mcpCard.tools.length).toBe(13);
+    expect(mcpCard.tools.length).toBe(15);
     expect(mcpCard.tools[0]?.name).toBe("exactjson_health");
     expect(mcpCard.tools[1]?.name).toBe("exactjson_solana_safety");
     // MCP server-card numeric parameter types match mcp/index.mjs Zod schemas
@@ -389,7 +397,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       mcp: { package: string; registry_name: string; remote_url: string };
     };
     expect(jsonBody.service).toBe("ExactJSON");
-    expect(jsonBody.version).toBe("1.6.0");
+    expect(jsonBody.version).toBe("1.7.0");
     expect(jsonBody.mcp.package).toBe("exactjson-mcp");
     expect(jsonBody.mcp.registry_name).toBe("io.github.exactjsondev/exactjson");
     expect(jsonBody.mcp.remote_url).toBe("http://localhost:8787/mcp");

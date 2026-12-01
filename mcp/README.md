@@ -7,14 +7,14 @@
 
 **ExactJSON — Live, deterministic x402 APIs for AI agents** (Model Context Protocol server).
 
-Give your AI live verified facts and exact math in ~2 KB JSON — **31 Base USDC pay-per-call endpoints (between `$0.005–$0.02`/call, `$0` ETH gas needed) + free `exactjson_health`** organized into 5 focused vertical packs (`<= 15` tools per pack for sharp LLM tool selection) with hard client-side spend caps (`MAX_PAYMENT_USD="$0.05"`, `MAX_SESSION_SPEND_USD="$1.00"`) and Pay-Only-On-Success guarantees:
+Give your AI live verified facts and exact math in ~2 KB JSON — **39 Base USDC pay-per-call endpoints (between `$0.005–$0.02`/call, `$0` ETH gas needed) + free `exactjson_health`** organized into 5 focused vertical packs (`<= 15` tools per pack for sharp LLM tool selection) with hard client-side spend caps (`MAX_PAYMENT_USD="$0.05"`, `MAX_SESSION_SPEND_USD="$1.00"`) and Pay-Only-On-Success guarantees:
 
-- **`markets` (default, 13 tools):** `https://exactjson.com/mcp` or `npx -y exactjson-mcp`
-- **`security` (8 tools):** `https://exactjson.com/mcp/security` or `npx -y exactjson-mcp --pack security`
-- **`world` (6 tools):** `https://exactjson.com/mcp/world` or `npx -y exactjson-mcp --pack world`
-- **`commerce` (5 tools):** `https://exactjson.com/mcp/commerce` or `npx -y exactjson-mcp --pack commerce`
-- **`research` (4 tools):** `https://exactjson.com/mcp/research` or `npx -y exactjson-mcp --pack research`
-- **`all` (32 tools):** `https://exactjson.com/mcp/all` or `npx -y exactjson-mcp --pack all`
+- **`markets` (default, 15 tools):** `https://exactjson.com/mcp` or `npx -y exactjson-mcp`
+- **`security` (9 tools):** `https://exactjson.com/mcp/security` or `npx -y exactjson-mcp --pack security`
+- **`world` (8 tools):** `https://exactjson.com/mcp/world` or `npx -y exactjson-mcp --pack world`
+- **`commerce` (7 tools):** `https://exactjson.com/mcp/commerce` or `npx -y exactjson-mcp --pack commerce`
+- **`research` (5 tools):** `https://exactjson.com/mcp/research` or `npx -y exactjson-mcp --pack research`
+- **`all` (40 tools):** `https://exactjson.com/mcp/all` or `npx -y exactjson-mcp --pack all`
 
 - **Quickstart & Website:** https://exactjson.com/setup · https://exactjson.com · https://exactjson.com/docs · https://exactjson.com/pricing
 - **Official MCP Registry:** `io.github.exactjsondev/exactjson`
@@ -91,12 +91,14 @@ For local desktop hosts (Claude Desktop / Cursor / OpenClaw):
 - **Hard client-side caps & network allowlist:** `MAX_PAYMENT_USD` (default `$0.05`) bounds each call, `MAX_SESSION_SPEND_USD` (default `$1.00`) caps cumulative session spend, and non-localhost runs only authorize Base Mainnet (`eip155:8453`) USDC. Use a dedicated low-balance operational wallet.
 - **Pay-Only-On-Success:** Unpaid probes (`402`), bad inputs (`400`/`404`), fail-closed upstream outages (`502`), and operator pauses (`503`) never settle payment.
 
-## Tools (32 Total Across All 5 Active Packs)
+## Tools (40 Total Across All 5 Active Packs)
 
 | Pack | Tool | Price (USDC) | Endpoint |
 | --- | --- | --- | --- |
 | All | `exactjson_health` | Free | `GET /health` |
 | `markets` | `exactjson_evm_safety` | `$0.01` | `GET /v1/evm/safety` |
+| `markets` | `exactjson_evm_address_risk` | `$0.01` | `GET /v1/evm/address-risk` |
+| `markets` | `exactjson_defi_stablecoins_health` | `$0.01` | `GET /v1/defi/stablecoins-health` |
 | `markets` | `exactjson_execution_quote_check` | `$0.01` | `GET /v1/execution/quote-check` |
 | `markets` | `exactjson_solana_safety` | `$0.01` | `GET /v1/solana/safety` |
 | `markets` | `exactjson_solana_trending` | `$0.015` | `GET /v1/solana/trending` |
@@ -110,21 +112,27 @@ For local desktop hosts (Claude Desktop / Cursor / OpenClaw):
 | `markets` | `exactjson_macro_global_rates` | `$0.01` | `GET /v1/macro/global-rates` |
 | `security` | `exactjson_oss_package_audit` | `$0.01` | `GET /v1/oss/package-audit` |
 | `security` | `exactjson_net_domain_trust` | `$0.01` | `GET /v1/net/domain-trust` |
+| `security` | `exactjson_net_web_security` | `$0.01` | `GET /v1/net/web-security` |
 | `security` | `exactjson_sec_cve_triage` | `$0.01` | `GET /v1/sec/cve-triage` |
 | `security` | `exactjson_ops_cloud_status` | `$0.005` | `GET /v1/ops/cloud-status` |
 | `security` | `exactjson_oss_runtime_eol` | `$0.005` | `GET /v1/oss/runtime-eol` |
 | `security` | `exactjson_ai_model_audit` | `$0.01` | `GET /v1/ai/model-audit` |
 | `security` | `exactjson_net_censorship_check` | `$0.01` | `GET /v1/net/censorship-check` |
 | `world` | `exactjson_aviation_airport_delays` | `$0.01` | `GET /v1/aviation/airport-delays` |
+| `world` | `exactjson_maritime_port_conditions` | `$0.01` | `GET /v1/maritime/port-conditions` |
 | `world` | `exactjson_space_weather_gnss` | `$0.01` | `GET /v1/space/weather-gnss` |
 | `world` | `exactjson_geo_hazard_brief` | `$0.015` | `GET /v1/geo/hazard-brief` |
 | `world` | `exactjson_travel_destination_brief` | `$0.01` | `GET /v1/travel/destination-brief` |
 | `world` | `exactjson_solar_site_window` | `$0.01` | `GET /v1/solar/site-window` |
+| `world` | `exactjson_energy_grid_carbon` | `$0.005` | `GET /v1/energy/grid-carbon` |
 | `commerce` | `exactjson_commerce_settlement_window` | `$0.01` | `GET /v1/commerce/settlement-window` |
 | `commerce` | `exactjson_commerce_vat_verify` | `$0.01` | `GET /v1/commerce/vat-verify` |
 | `commerce` | `exactjson_entity_company_verify` | `$0.01` | `GET /v1/entity/company-verify` |
+| `commerce` | `exactjson_macro_country_risk` | `$0.01` | `GET /v1/macro/country-risk` |
+| `commerce` | `exactjson_gov_regulatory_pulse` | `$0.01` | `GET /v1/gov/regulatory-pulse` |
 | `commerce` | `exactjson_consumer_safety_recall` | `$0.01` | `GET /v1/consumer/safety-recall` |
 | `research` | `exactjson_science_citation_verify` | `$0.005` | `GET /v1/science/citation-verify` |
+| `research` | `exactjson_web_archive_proof` | `$0.005` | `GET /v1/web/archive-proof` |
 | `research` | `exactjson_chem_hazard_profile` | `$0.01` | `GET /v1/chem/hazard-profile` |
 | `research` | `exactjson_bio_drug_trial_brief` | `$0.015` | `GET /v1/bio/drug-trial-brief` |
 

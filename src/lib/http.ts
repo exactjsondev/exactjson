@@ -281,7 +281,18 @@ export type UpstreamProviderId =
   | "RXNAV"
   | "BIS"
   | "ECB"
-  | "BOC";
+  | "BOC"
+  | "MDN_OBSERVATORY"
+  | "DEFILLAMA_STABLES"
+  | "EVM_RPC"
+  | "WAYBACK"
+  | "FEDERAL_REGISTER"
+  | "NOAA_COOPS"
+  | "NOAA_NDBC"
+  | "NOAA_WW3"
+  | "MET_NORWAY_OCEAN"
+  | "UK_CARBON"
+  | "ENERGY_CHARTS";
 
 export interface FetchJsonOptions<T = unknown> {
   provider: UpstreamProviderId;

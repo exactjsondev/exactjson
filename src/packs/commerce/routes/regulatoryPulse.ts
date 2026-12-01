@@ -1,0 +1,73 @@
+import type { Context } from "hono";
+import { type BoundedTtlCache, isolateCache } from "../../../lib/cache";
+import { UpstreamError } from "../../../lib/http";
+import { createWaitUntil } from "../../../middleware/telemetry";
+import type { AppBindings } from "../../../types";
+import { fetchFederalRegisterPulse } from "../providers/regulatoryPulse";
+import {
+  computeRegulatoryPulse,
+  parseRegulatoryPulseInput,
+} from "../services/regulatoryPulse";
+
+export interface RegulatoryPulseDeps {
+  cache?: BoundedTtlCache;
+  fetchImpl?: typeof fetch;
+  nowMs?: () => number;
+}
+
+export function createRegulatoryPulseHandler(deps: RegulatoryPulseDeps = {}) {
+  const cache = deps.cache ?? isolateCache;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const nowProvider = deps.nowMs ?? (() => Date.now());
+
+  return async (c: Context<AppBindings>) => {
+    const parsed = parseRegulatoryPulseInput({
+      query: c.req.query("query"),
+      agency: c.req.query("agency"),
+      type: c.req.query("type"),
+      significant_only: c.req.query("significant_only"),
+      limit: c.req.query("limit"),
+    });
+
+    if (!parsed.ok) {
+      c.set("cache_status", "NONE");
+      c.set("upstream_error", "INVALID_REGULATORY_QUERY");
+      return c.json({ error: "INVALID_REGULATORY_QUERY", message: parsed.error }, 400);
+    }
+
+    const input = parsed.value;
+    c.set(
+      "query_target",
+      [input.agencySlug ?? "all-agencies", input.query ?? "all-terms"].join(":"),
+    );
+    const waitUntil = createWaitUntil(c);
+
+    try {
+      const { data, cacheHit } = await fetchFederalRegisterPulse(
+        input,
+        cache,
+        fetchImpl,
+        waitUntil,
+      );
+      c.set("cache_status", cacheHit ? "HIT" : "MISS");
+      const body = computeRegulatoryPulse(input, data, nowProvider());
+      c.set("upstream_source", "us_federal_register");
+      return c.json(body, 200);
+    } catch (err) {
+      const code = err instanceof UpstreamError ? err.code : "REGULATORY_PULSE_ERROR";
+      c.set("cache_status", "MISS");
+      c.set("upstream_error", code);
+      return c.json(
+        {
+          error: "UPSTREAM_UNAVAILABLE",
+          upstream_error: code,
+          message:
+            "US Federal Register API is temporarily unavailable; refusing to return incomplete regulatory status. Payment was not settled.",
+        },
+        502,
+      );
+    }
+  };
+}
+
+export const regulatoryPulseHandler = createRegulatoryPulseHandler();
