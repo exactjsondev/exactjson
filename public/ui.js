@@ -491,7 +491,7 @@ function initSetupGenerator() {
       if (statusEl) {
         statusEl.textContent =
           packId === "all"
-            ? `Selected: ${spec.plainTitle} · Single packs (<=15 tools) give sharpest MCP tool selection`
+            ? `Selected: ${spec.plainTitle} · Single packs (≤ 15 tools) give sharpest MCP tool selection`
             : `Selected: ${spec.label} (${spec.plainTitle}) · Remote MCP: ${spec.mcpRemotePath}`;
       }
       if (promptLabelEl) {

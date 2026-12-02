@@ -109,7 +109,7 @@ curl -s ${baseUrl}/openapi.json`;
       <div class="eyebrow-row">
         <span class="sig-badge warn"><span class="sig-dot warn" aria-hidden="true"></span>HTTP 402 · Payment Required</span>
         <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>${escapeHtml(entry.priceFormatted)} USDC · ${escapeHtml(networkLabel)}</span>
-        <span class="sig-badge">Pay only on success</span>
+        <span class="sig-badge">HTTP 200 settlement</span>
       </div>
       <h1 class="page-title"><code>GET ${escapeHtml(entry.path)}</code></h1>
       <p class="lead">${escapeHtml(HUMAN_ENDPOINT_ONE_LINER[entry.id])}</p>

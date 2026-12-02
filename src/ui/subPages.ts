@@ -16,7 +16,7 @@ import {
   X402SCAN_URL,
 } from "./escape";
 import { renderEndpointRows } from "./homePage";
-import { HUMAN_ENDPOINT_ONE_LINER, HUMAN_PACK_META } from "./humanCopy";
+import { HUMAN_ENDPOINT_ONE_LINER, HUMAN_PACK_META, renderPackIcon } from "./humanCopy";
 import { renderBrandJsonLd, renderSwissShell } from "./shell";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in src/ui/* to keep GET / cold starts < 10ms.
@@ -135,7 +135,7 @@ export function renderDocsHtml(baseUrl: string, network: string): string {
             <div class="callout-box ok">
               <strong>Fastest way to wire a client:</strong> Use the <a href="${safeBase}/setup">Quickstart</a> for copy-paste MCP configs, TypeScript SDK snippets, AgentCash direct URLs, and Base USDC signing setup ($0 ETH gas).
             </div>
-            <p>Connect x402-native MCP clients directly to our stateless Remote Streamable HTTP routes (each pack stays <code>&lt;= 15</code> tools for sharp tool selection), or run <code>npx -y exactjson-mcp</code> locally with <code>BUYER_PRIVATE_KEY</code> and <code>MAX_PAYMENT_USD="$0.05"</code>. Listed on <a href="${NPM_URL}" target="_blank" rel="noopener noreferrer">npm</a>, <a href="${GLAMA_URL}" target="_blank" rel="noopener noreferrer">Glama</a>, and <a href="${escapeHtml(X402SCAN_URL)}" target="_blank" rel="noopener noreferrer">x402scan</a>.</p>
+            <p>Connect x402-native MCP clients directly to our stateless Remote Streamable HTTP routes (each pack stays <code>≤ 15</code> tools for sharp tool selection), or run <code>npx -y exactjson-mcp</code> locally with <code>BUYER_PRIVATE_KEY</code> and <code>MAX_PAYMENT_USD="$0.05"</code>. Listed on <a href="${NPM_URL}" target="_blank" rel="noopener noreferrer">npm</a>, <a href="${GLAMA_URL}" target="_blank" rel="noopener noreferrer">Glama</a>, and <a href="${escapeHtml(X402SCAN_URL)}" target="_blank" rel="noopener noreferrer">x402scan</a>.</p>
             ${renderCodeWell({
               id: "docs-mcp-routes",
               label: "Remote Streamable HTTP MCP Endpoints",
@@ -251,7 +251,7 @@ export function renderPricingHtml(baseUrl: string, network: string): string {
   const mainHtml = `
     <section class="spec-cell swiss-section" style="padding: 2.5rem 2rem;">
       <div class="eyebrow-row">
-        <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>Pay only on success</span>
+        <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>HTTP 200 settlement</span>
         <span class="sig-badge">${escapeHtml(humanNet)} USDC · $0 ETH gas</span>
       </div>
       <h1 class="page-title">Half a cent to two cents — only when it works.</h1>
@@ -394,45 +394,80 @@ export function renderAboutHtml(baseUrl: string, network: string): string {
         <span class="coord">Direct public registries &amp; live feeds</span>
       </div>
       <div class="pack-matrix">
-        <article class="spec-cell surface">
-          <span class="coord ok">Markets</span>
-          <h3>${escapeHtml(HUMAN_PACK_META.markets.plainTitle)}</h3>
+        <article class="pack-card" data-pack="markets">
+          <header class="pack-card-head">
+            <div class="pack-title-cluster">
+              <span class="pack-icon-box" aria-hidden="true">${renderPackIcon("markets")}</span>
+              <div class="pack-id-block">
+                <span class="pack-kicker">Markets Pack</span>
+                <h3>${escapeHtml(HUMAN_PACK_META.markets.plainTitle)}</h3>
+              </div>
+            </div>
+          </header>
           <ul class="clean-list">
             <li><strong>Token, wallet &amp; stablecoin safety:</strong> GoPlus, Honeypot.is, EVM JSON-RPC, DeFiLlama, KyberSwap, DEX Screener, RugCheck</li>
             <li><strong>Perps, options &amp; odds:</strong> Hyperliquid, dYdX, Kraken, Deribit, Polymarket, Kalshi</li>
             <li><strong>Macro &amp; central banks:</strong> US Treasury, NY Fed, BIS (38 countries), ECB, Bank of Canada</li>
           </ul>
         </article>
-        <article class="spec-cell surface">
-          <span class="coord ok">Security</span>
-          <h3>${escapeHtml(HUMAN_PACK_META.security.plainTitle)}</h3>
+        <article class="pack-card" data-pack="security">
+          <header class="pack-card-head">
+            <div class="pack-title-cluster">
+              <span class="pack-icon-box" aria-hidden="true">${renderPackIcon("security")}</span>
+              <div class="pack-id-block">
+                <span class="pack-kicker">Security Pack</span>
+                <h3>${escapeHtml(HUMAN_PACK_META.security.plainTitle)}</h3>
+              </div>
+            </div>
+          </header>
           <ul class="clean-list">
             <li><strong>Packages &amp; CVEs:</strong> deps.dev, OSV.dev, npm, PyPI, crates.io, CISA KEV, FIRST EPSS, MITRE CVE</li>
             <li><strong>Domains, web &amp; networks:</strong> Mozilla HTTP Observatory v2, Cloudflare DoH, IANA RDAP, OONI censorship measurements</li>
             <li><strong>Cloud, runtimes &amp; AI:</strong> Statuspage feeds, endoflife.date, Hugging Face Hub</li>
           </ul>
         </article>
-        <article class="spec-cell surface">
-          <span class="coord ok">World</span>
-          <h3>${escapeHtml(HUMAN_PACK_META.world.plainTitle)}</h3>
+        <article class="pack-card" data-pack="world">
+          <header class="pack-card-head">
+            <div class="pack-title-cluster">
+              <span class="pack-icon-box" aria-hidden="true">${renderPackIcon("world")}</span>
+              <div class="pack-id-block">
+                <span class="pack-kicker">World Pack</span>
+                <h3>${escapeHtml(HUMAN_PACK_META.world.plainTitle)}</h3>
+              </div>
+            </div>
+          </header>
           <ul class="clean-list">
             <li><strong>Aviation, maritime &amp; space:</strong> NOAA AviationWeather, FAA NAS, MET Norway Oceanforecast, NOAA WaveWatch III / CO-OPS / NDBC, NOAA SWPC, CelesTrak</li>
             <li><strong>Hazards, solar &amp; grid carbon:</strong> UN/EU GDACS, USGS Seismic, NASA EONET, NASA POWER, MET Norway, UK NESO, Fraunhofer Energy-Charts, US Census &amp; EPA TRI</li>
             <li><strong>Travel:</strong> GOV.UK FCDO advisories, Nager.Date holidays</li>
           </ul>
         </article>
-        <article class="spec-cell surface">
-          <span class="coord ok">Commerce</span>
-          <h3>${escapeHtml(HUMAN_PACK_META.commerce.plainTitle)}</h3>
+        <article class="pack-card" data-pack="commerce">
+          <header class="pack-card-head">
+            <div class="pack-title-cluster">
+              <span class="pack-icon-box" aria-hidden="true">${renderPackIcon("commerce")}</span>
+              <div class="pack-id-block">
+                <span class="pack-kicker">Commerce Pack</span>
+                <h3>${escapeHtml(HUMAN_PACK_META.commerce.plainTitle)}</h3>
+              </div>
+            </div>
+          </header>
           <ul class="clean-list">
             <li><strong>VAT, FX &amp; sovereign risk:</strong> EU Commission VIES, Frankfurter (ECB FX), World Bank WDI &amp; WGI</li>
             <li><strong>Companies &amp; regulation:</strong> GLEIF LEI, Wikidata, SEC EDGAR, USAspending, US Federal Register</li>
             <li><strong>Product safety:</strong> US CPSC, openFDA</li>
           </ul>
         </article>
-        <article class="spec-cell surface">
-          <span class="coord ok">Research</span>
-          <h3>${escapeHtml(HUMAN_PACK_META.research.plainTitle)}</h3>
+        <article class="pack-card" data-pack="research">
+          <header class="pack-card-head">
+            <div class="pack-title-cluster">
+              <span class="pack-icon-box" aria-hidden="true">${renderPackIcon("research")}</span>
+              <div class="pack-id-block">
+                <span class="pack-kicker">Research Pack</span>
+                <h3>${escapeHtml(HUMAN_PACK_META.research.plainTitle)}</h3>
+              </div>
+            </div>
+          </header>
           <ul class="clean-list">
             <li><strong>Citations &amp; web archives:</strong> Crossref Polite Pool, DataCite, Retraction Watch, Internet Archive Wayback &amp; CDX</li>
             <li><strong>Chemistry:</strong> NIH PubChem (PUG-REST, GHS, NFPA)</li>

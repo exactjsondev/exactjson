@@ -188,37 +188,45 @@ export function renderSwissShell(opts: SwissShellOptions): string {
   <footer class="footer-band">
     <div class="footer-inner">
       <div class="footer-grid">
-        <div class="footer-col">
-          <span class="footer-col-title">Product</span>
-          <div class="footer-links">
-            <a href="${safeBase}/setup"${cur("/setup")}>Quickstart</a>
-            <a href="${toolsHref}">Tools</a>
-            <a href="${safeBase}/pricing"${cur("/pricing")}>Pricing</a>
-            <a href="${safeBase}/docs"${cur("/docs")}>Docs</a>
-          </div>
+        <div class="footer-brand">
+          <a class="brand-link" href="${safeBase}/">
+            <span class="brand-mark" aria-hidden="true">{:}</span>
+            <span>${escapeHtml(SERVICE_NAME)}</span>
+          </a>
+          <p class="footer-tagline">Live, deterministic x402 APIs for AI agents.</p>
+          <p class="footer-meta">Base Mainnet USDC · MIT Open Source</p>
         </div>
-        <div class="footer-col">
-          <span class="footer-col-title">Trust &amp; Legal</span>
-          <div class="footer-links">
-            <a href="${safeBase}/about"${cur("/about")}>About</a>
-            <a href="${safeBase}/contact"${cur("/contact")}>Contact</a>
-            <a href="${safeBase}/privacy"${cur("/privacy")}>Privacy</a>
-            <button type="button" class="footer-link-btn" data-open-dialog="disclaimer-dialog">Disclaimer</button>
-            <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>
-          </div>
-        </div>
-        <div class="footer-col">
-          <span class="footer-col-title">Developers &amp; Registries</span>
-          <div class="footer-links">
-            <a href="${safeBase}/openapi.json" target="_blank" rel="noopener noreferrer">OpenAPI</a>
-            <a href="${safeBase}/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
-            <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
-            <a href="${X_URL}" target="_blank" rel="noopener noreferrer">X (${X_HANDLE})</a>
-            <a href="${NPM_URL}" target="_blank" rel="noopener noreferrer">npm</a>
-            <a href="${GLAMA_URL}" target="_blank" rel="noopener noreferrer">Glama</a>
-            <a href="${X402SCAN_URL}" target="_blank" rel="noopener noreferrer">x402scan</a>
-          </div>
-        </div>
+        <nav class="footer-col" aria-labelledby="footer-nav-product">
+          <h2 id="footer-nav-product" class="footer-col-title">Product</h2>
+          <ul class="footer-links">
+            <li><a href="${safeBase}/setup"${cur("/setup")}>Quickstart</a></li>
+            <li><a href="${toolsHref}">Tools</a></li>
+            <li><a href="${safeBase}/pricing"${cur("/pricing")}>Pricing</a></li>
+            <li><a href="${safeBase}/docs"${cur("/docs")}>Docs</a></li>
+          </ul>
+        </nav>
+        <nav class="footer-col" aria-labelledby="footer-nav-developers">
+          <h2 id="footer-nav-developers" class="footer-col-title">Developers</h2>
+          <ul class="footer-links">
+            <li><a href="${safeBase}/openapi.json" target="_blank" rel="noopener noreferrer">OpenAPI 3.1<span class="ext-arrow" aria-hidden="true">↗</span></a></li>
+            <li><a href="${safeBase}/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt<span class="ext-arrow" aria-hidden="true">↗</span></a></li>
+            <li><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub<span class="ext-arrow" aria-hidden="true">↗</span></a></li>
+            <li><a href="${NPM_URL}" target="_blank" rel="noopener noreferrer">npm<span class="ext-arrow" aria-hidden="true">↗</span></a></li>
+            <li><a href="${GLAMA_URL}" target="_blank" rel="noopener noreferrer">Glama<span class="ext-arrow" aria-hidden="true">↗</span></a></li>
+            <li><a href="${X402SCAN_URL}" target="_blank" rel="noopener noreferrer">x402scan<span class="ext-arrow" aria-hidden="true">↗</span></a></li>
+          </ul>
+        </nav>
+        <nav class="footer-col" aria-labelledby="footer-nav-trust">
+          <h2 id="footer-nav-trust" class="footer-col-title">Company &amp; Trust</h2>
+          <ul class="footer-links">
+            <li><a href="${safeBase}/about"${cur("/about")}>About</a></li>
+            <li><a href="${safeBase}/contact"${cur("/contact")}>Contact</a></li>
+            <li><a href="${safeBase}/privacy"${cur("/privacy")}>Privacy</a></li>
+            <li><button type="button" class="footer-link-btn" data-open-dialog="disclaimer-dialog">Disclaimer</button></li>
+            <li><a href="${X_URL}" target="_blank" rel="noopener noreferrer">X (${X_HANDLE})<span class="ext-arrow" aria-hidden="true">↗</span></a></li>
+            <li><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></li>
+          </ul>
+        </nav>
       </div>
       <div class="footer-bottom">
         <div class="footer-disclaimer">${escapeHtml(disclaimerText)}</div>

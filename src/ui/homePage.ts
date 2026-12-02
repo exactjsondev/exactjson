@@ -24,11 +24,26 @@ import {
   POPULAR_ENDPOINT_IDS,
   POPULAR_ENDPOINT_SET,
   renderDialog,
+  renderPackIcon,
   renderPackSetupWidget,
 } from "./humanCopy";
 import { renderBrandJsonLd, renderSwissShell } from "./shell";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in src/ui/* to keep GET / cold starts < 10ms.
+
+function formatPackPriceRange(entries: readonly EndpointCatalogEntry[]): string {
+  const first = entries[0];
+  if (!first) return "$0.01";
+  let min = first;
+  let max = first;
+  for (const entry of entries) {
+    if (entry.priceUsd < min.priceUsd) min = entry;
+    if (entry.priceUsd > max.priceUsd) max = entry;
+  }
+  return min.priceUsd === max.priceUsd
+    ? min.priceFormatted
+    : `${min.priceFormatted}–${max.priceFormatted}`;
+}
 
 const highlightedSampleCache = new Map<EndpointId, string>();
 const escapedSampleJsonCache = new Map<EndpointId, string>();
@@ -114,7 +129,7 @@ function renderCompactEndpointRows(
       const escapedJson = getEscapedSampleJson(entry);
 
       return `<tr data-endpoint-row data-pack="${escapeHtml(entry.pack)}" data-popular="${isPopular ? "true" : "false"}" data-search-text="${escapeHtml(searchBlob)}">
-        <th scope="row" class="ep-cell"><a href="${escapeHtml(sampleUrl)}"><code>GET ${escapeHtml(entry.path)}</code></a><span class="pack-chip">${escapeHtml(packLabel)}</span></th>
+        <th scope="row" class="ep-cell"><a href="${escapeHtml(sampleUrl)}"><code>GET ${escapeHtml(entry.path)}</code></a><span class="pack-chip" data-pack="${escapeHtml(entry.pack)}"><span class="pack-dot" aria-hidden="true"></span>${escapeHtml(packLabel)}</span></th>
         <td class="price">${escapeHtml(entry.priceFormatted)}</td>
         <td>${escapeHtml(oneLiner)}</td>
         <td class="action-cell"><button type="button" class="preview-btn" data-preview-tool="${escapeHtml(entry.id)}" data-preview-path="GET ${escapeHtml(entry.path)}" data-preview-price="${escapeHtml(entry.priceFormatted)} USDC" data-preview-summary="${escapeHtml(oneLiner)}" data-sample-url="${escapeHtml(sampleUrl)}" data-preview-pack="${escapeHtml(entry.pack)}">Preview</button><template id="tpl-json-${escapeHtml(entry.id)}">${escapedJson}</template></td>
@@ -148,6 +163,7 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
     codeHtml: escapeHtml(buildVibePrompt(baseUrl, "all")),
     receiptLeft: "Reads /llms.txt · $0.05 spend cap",
     receiptRight: "400 / 404 / 502 = $0.00",
+    wrap: true,
   });
 
   // Hero Tab 3: MCP Config
@@ -163,21 +179,38 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
   // Section 3: 5 Focused Tool Packs
   const packMatrixHtml = activePacks
     .map((pack) => {
-      const count = getPackEndpoints([pack.id]).length;
+      const entries = getPackEndpoints([pack.id]);
+      const count = entries.length;
       const meta = HUMAN_PACK_META[pack.id];
+      const priceRange = formatPackPriceRange(entries);
+      const tagsHtml = meta.highlights
+        .map((tag) => `<li class="pack-tag">${escapeHtml(tag)}</li>`)
+        .join("");
 
-      return `<article class="spec-cell surface">
-        <div class="eyebrow-row" style="justify-content: space-between;">
-          <span class="coord">${escapeHtml(meta.label)}</span>
-          <span class="sig-badge ok">${count} tools</span>
+      return `<article class="pack-card" data-pack="${escapeHtml(pack.id)}">
+        <header class="pack-card-head">
+          <div class="pack-title-cluster">
+            <span class="pack-icon-box" aria-hidden="true">${renderPackIcon(pack.id)}</span>
+            <div class="pack-id-block">
+              <span class="pack-kicker">${escapeHtml(meta.label)} Pack</span>
+              <h3>${escapeHtml(meta.plainTitle)}</h3>
+            </div>
+          </div>
+          <div class="pack-meta-stack">
+            <span class="pack-count-pill">${count} tools</span>
+            <span class="pack-price-range">${escapeHtml(priceRange)}</span>
+          </div>
+        </header>
+        <p class="pack-summary">${escapeHtml(meta.plainSummary)}</p>
+        <ul class="pack-tags" role="list" aria-label="${escapeHtml(meta.label)} capabilities">${tagsHtml}</ul>
+        <div class="pack-example-q">
+          <span class="pack-example-text">&ldquo;${escapeHtml(meta.exampleQuestion)}&rdquo;</span>
+          <span class="pack-example-price">→ ${escapeHtml(meta.examplePrice)}</span>
         </div>
-        <h3>${escapeHtml(meta.plainTitle)}</h3>
-        <p>${escapeHtml(meta.plainSummary)}</p>
-        <div class="pack-example-q">&ldquo;${escapeHtml(meta.exampleQuestion)}&rdquo; → <strong>${escapeHtml(meta.examplePrice)}</strong></div>
-        <div class="pack-card-foot">
-          <code>${escapeHtml(pack.mcpPath)}</code>
-          <a href="#endpoints" data-jump-pack="${escapeHtml(pack.id)}">Browse ${escapeHtml(meta.label)} →</a>
-        </div>
+        <footer class="pack-card-foot">
+          <code class="pack-mcp-route">${escapeHtml(pack.mcpPath)}</code>
+          <a class="pack-browse-link" href="#endpoints" data-jump-pack="${escapeHtml(pack.id)}">Browse ${escapeHtml(meta.label)} →</a>
+        </footer>
       </article>`;
     })
     .join("\n");
@@ -253,13 +286,13 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
       <div class="hero-narrative">
         <div class="eyebrow-row">
           <span class="coord">Live, deterministic x402 APIs for AI agents</span>
-          <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>Pay only on success</span>
+          <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>HTTP 200 settlement</span>
         </div>
 
         <h1 class="display-title">Live facts and exact math, distilled to ~2 KB.</h1>
 
         <p class="lead">
-          Raw financial, security, and government APIs dump hundreds of kilobytes of noise into your context window. <strong>${escapeHtml(SERVICE_NAME)}</strong> queries the primary source, runs the math in code, and returns a clean ~2 KB answer — for $0.005–$0.02 per successful call on ${escapeHtml(humanNet)} USDC. No accounts, no API keys, and $0 on errors.
+          Raw financial, security, and government APIs dump hundreds of kilobytes of noise into your context window. <strong>${escapeHtml(SERVICE_NAME)}</strong> queries primary official sources, computes the math in code, and returns a clean ~2 KB answer on ${escapeHtml(humanNet)} USDC — no accounts, no API keys, and zero charge on errors.
         </p>
 
         <div class="btn-row">
@@ -278,8 +311,8 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
             <div class="kpi-lbl">Smaller payloads</div>
           </div>
           <div class="kpi-cell">
-            <div class="kpi-val">$0.005–.02</div>
-            <div class="kpi-lbl">Per real answer</div>
+            <div class="kpi-val">$0.005–$0.02</div>
+            <div class="kpi-lbl">Per 200 OK call</div>
           </div>
           <div class="kpi-cell">
             <div class="kpi-val">$0.00</div>
@@ -334,14 +367,17 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
 
     <section class="swiss-section grid-3" aria-label="Why ExactJSON">
       <div class="spec-cell">
+        <span class="coord">01 · Primary sources</span>
         <h2>Direct from the source</h2>
         <p>Every answer comes straight from live registries and exchanges — EU VIES, FAA, NOAA, OSV, Crossref, BIS, Hyperliquid — with exact math computed in code. If a primary source goes offline, we fail closed and charge $0.00.</p>
       </div>
       <div class="spec-cell">
+        <span class="coord">02 · Token economics</span>
         <h2>Cheaper than raw tokens</h2>
         <p>Feeding 200 KB of raw upstream JSON into an LLM costs $0.02–$0.15 in input tokens and invites math errors. Compressing it to ~2 KB usually pays for the API call itself.</p>
       </div>
       <div class="spec-cell">
+        <span class="coord">03 · Zero-key billing</span>
         <h2>Pay as your agent runs</h2>
         <p>Payment is authentication. Calls settle in Base USDC with zero ETH gas and client-side spend caps ($0.05 default). Invalid queries, missing targets, and outages never charge.</p>
       </div>
@@ -350,7 +386,7 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
     <section class="swiss-section" aria-labelledby="packs-heading">
       <div class="section-bar">
         <h2 id="packs-heading" class="section-title">Five focused packs</h2>
-        <span class="coord ok">&lt;= 15 tools per pack for sharp tool selection</span>
+        <span class="coord ok">≤ 15 tools per pack for sharp tool selection</span>
       </div>
       <div class="pack-matrix">
         ${packMatrixHtml}
@@ -420,8 +456,8 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
       <div class="grid-3">
         <div class="spec-cell">
           <span class="coord ok">Accept: text/html</span>
-          <h3>Human docs (you are here)</h3>
-          <p>Interactive endpoint explorer, sample payloads, and copy-paste configs.</p>
+          <h3>Interactive web docs</h3>
+          <p>Endpoint explorer, sample payloads, and copy-paste MCP and SDK configs.</p>
         </div>
         <div class="spec-cell">
           <span class="coord">Accept: text/markdown</span>

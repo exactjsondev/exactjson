@@ -125,12 +125,14 @@ export interface CodeWellOptions {
   receiptRight?: string;
   codeDataAttr?: string;
   labelDataAttr?: string;
+  wrap?: boolean;
 }
 
 export function renderCodeWell(opts: CodeWellOptions): string {
   const safeId = escapeHtml(opts.id);
   const codeAttr = opts.codeDataAttr ? ` ${opts.codeDataAttr}` : "";
   const labelAttr = opts.labelDataAttr ? ` ${opts.labelDataAttr}` : "";
+  const wellClass = opts.wrap ? "code-well is-prose" : "code-well";
   const receiptHtml = opts.receiptLeft
     ? `<div class="code-receipt">
         <span class="receipt-ok"><span class="sig-dot ok" aria-hidden="true"></span>${escapeHtml(opts.receiptLeft)}</span>
@@ -138,7 +140,7 @@ export function renderCodeWell(opts: CodeWellOptions): string {
       </div>`
     : "";
 
-  return `<div class="code-well">
+  return `<div class="${wellClass}">
     <div class="code-well-bar">
       <span class="code-well-label"${labelAttr}>${escapeHtml(opts.label)}</span>
       <span class="copy-wrap">

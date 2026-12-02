@@ -134,7 +134,7 @@ export function renderSetupHtml(baseUrl: string, network: string): string {
     <section class="spec-cell swiss-section" style="padding: 2.5rem 2rem;">
       <div class="eyebrow-row">
         <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>Quickstart · ${escapeHtml(humanNet)}</span>
-        <span class="sig-badge">Pay only on success · $0 ETH gas</span>
+        <span class="sig-badge">HTTP 200 settlement · $0 ETH gas</span>
       </div>
       <h1 class="page-title">Connect your agent in minutes.</h1>
       <p class="lead">

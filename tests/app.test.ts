@@ -474,6 +474,13 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain('class="faq-item"');
     expect(html).toContain('class="compare-visual"');
     expect(html).toContain("$0.005–$0.02");
+    expect(html).not.toContain("$0.005–.02");
+    expect(html).toContain("HTTP 200 settlement");
+    expect(html).toContain("Per 200 OK call");
+    expect(html).toContain('class="pack-card"');
+    expect(html).toContain('aria-labelledby="footer-nav-product"');
+    expect(html).toContain('aria-labelledby="footer-nav-developers"');
+    expect(html).toContain('aria-labelledby="footer-nav-trust"');
     expect(html).toContain("Live facts and exact math, distilled to ~2 KB.");
     expect(html).toContain("AgentCash");
     expect(html).toContain("scroll-padding-top:");

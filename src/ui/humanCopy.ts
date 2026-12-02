@@ -35,6 +35,7 @@ export interface HumanPackMeta {
   label: string;
   plainTitle: string;
   plainSummary: string;
+  highlights: readonly string[];
   exampleQuestion: string;
   exampleAnswer: string;
   examplePrice: string;
@@ -43,12 +44,28 @@ export interface HumanPackMeta {
   stdioArgs: readonly string[];
 }
 
+export function renderPackIcon(pack: PackId): string {
+  switch (pack) {
+    case "markets":
+      return `<svg class="pack-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-5 4 3 6-7 3 2"/><path d="M18 8h3v3"/><path d="M3 21h18"/></svg>`;
+    case "security":
+      return `<svg class="pack-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.8-3 8.6-7 10-4-1.4-7-5.2-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.7-3.8"/></svg>`;
+    case "world":
+      return `<svg class="pack-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>`;
+    case "commerce":
+      return `<svg class="pack-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z"/><path d="M9.5 8h5M9.5 12h5M9.5 16h3"/></svg>`;
+    case "research":
+      return `<svg class="pack-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v5.2L5.5 16.5A3 3 0 0 0 8.1 21h7.8a3 3 0 0 0 2.6-4.5L14 8.2V3"/><path d="M8 15h8"/></svg>`;
+  }
+}
+
 export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> = {
   all: {
     id: "all",
     label: "All packs",
     plainTitle: `All ${CATALOG.length} live tools`,
     plainSummary: "Every market, security, travel, business, and research check in one setup.",
+    highlights: ["5 Packs", "Base USDC", "MCP + HTTP"],
     exampleQuestion: "Check a token, an npm package, an EU VAT ID, or a paper DOI in one call.",
     exampleAnswer: "Clean ~2 KB JSON from official live sources.",
     examplePrice: "$0.005–$0.02",
@@ -62,6 +79,7 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
     plainTitle: "Crypto, Trading & Macro",
     plainSummary:
       "Audit EVM/Solana tokens and wallets, monitor stablecoin pegs, measure swap slippage, and track perps, prediction odds, and central bank rates.",
+    highlights: ["Token & Wallet Safety", "Perps & Funding", "Prediction Arb", "Macro & Rates"],
     exampleQuestion: "Is this token a honeypot or high-tax trap?",
     exampleAnswer: "Dual-engine safety score, hidden buy/sell taxes, and live liquidity.",
     examplePrice: "$0.01",
@@ -75,6 +93,7 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
     plainTitle: "Code, Web & Cloud Safety",
     plainSummary:
       "Vet npm, PyPI, and Rust packages, audit domains, live web headers/TLS, CVEs, AI models, and check cloud outages.",
+    highlights: ["OSS Packages", "CVE Triage", "Web & TLS Audit", "Cloud & AI Models"],
     exampleQuestion: "Is this npm or Python package safe to install?",
     exampleAnswer: "Known vulnerabilities, package age, typosquat flags, and OpenSSF score.",
     examplePrice: "$0.01",
@@ -88,6 +107,7 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
     plainTitle: "Transport, Energy & Hazards",
     plainSummary:
       "Live airport delays, maritime port conditions, seismic and travel briefs, drone GNSS weather, solar windows, and UK/EU grid carbon.",
+    highlights: ["Airports & Ports", "Seismic & Travel", "GNSS & Solar", "Grid Carbon"],
     exampleQuestion: "Are flights delayed at JFK right now?",
     exampleAnswer: "Decoded airport weather, flight category, and active FAA ground stops.",
     examplePrice: "$0.01",
@@ -101,6 +121,7 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
     plainTitle: "Invoices, Entities & Policy",
     plainSummary:
       "Verify EU VAT IDs, IBANs, and corporate registries, score sovereign country risk, track Federal Register rules, and screen recalls.",
+    highlights: ["EU VAT & IBAN", "Entity KYB", "Country Risk", "Rules & Recalls"],
     exampleQuestion: "Is this EU VAT number valid before we pay?",
     exampleAnswer: "Live EU VIES registration check plus IBAN and country-mismatch flags.",
     examplePrice: "$0.01",
@@ -114,6 +135,7 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
     plainTitle: "Papers, Archives & Trials",
     plainSummary:
       "Verify DOIs and catch retractions, prove Wayback URL archive history, pull PubChem GHS hazards, and track Phase 2/3 clinical trials.",
+    highlights: ["DOI & Retractions", "Wayback Proof", "Chemical GHS", "Clinical Trials"],
     exampleQuestion: "Was this paper retracted or mis-cited?",
     exampleAnswer: "Live Crossref/DataCite verification plus Retraction Watch flags.",
     examplePrice: "$0.005",
@@ -322,7 +344,7 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
         <span class="gen-pack-label">Pack:</span>
         ${packButtons}
       </div>
-      <span class="gen-status" data-gen-status role="status" aria-live="polite">Selected: ${escapeHtml(packMeta.plainTitle)} · Single packs (&lt;=15 tools) give sharpest MCP tool selection</span>
+      <span class="gen-status" data-gen-status role="status" aria-live="polite">Selected: ${escapeHtml(packMeta.plainTitle)} · Single packs (≤ 15 tools) give sharpest MCP tool selection</span>
     </div>
 
     <div class="gen-tabs" role="radiogroup" aria-label="Choose integration method">
@@ -345,6 +367,7 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
         receiptRight: "400 / 404 / 502 = $0.00",
         codeDataAttr: 'data-gen-code="prompt"',
         labelDataAttr: 'data-gen-label="prompt"',
+        wrap: true,
       })}
     </div>
 
