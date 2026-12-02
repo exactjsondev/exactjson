@@ -15,13 +15,19 @@ import { getServiceControlState } from "../middleware/serviceControl";
 import type { AppBindings } from "../types";
 import { buildSetupMarkdown } from "../ui/setupPage";
 import {
+  buildAttributionsMarkdown,
+  buildPrivacyMarkdown,
+  buildTermsMarkdown,
   renderAboutHtml,
+  renderAttributionsHtml,
   renderContactHtml,
   renderDocsHtml,
   renderLandingHtml,
   renderPricingHtml,
   renderPrivacyHtml,
   renderSetupHtml,
+  renderTermsHtml,
+  resolveOperatorImprint,
 } from "./landingHtml";
 
 // IMPORTANT: Never import @x402/hono or @coinbase/x402 in this file to keep discovery cold starts < 10ms.
@@ -61,7 +67,7 @@ export async function indexHandler(c: Context<AppBindings>) {
 
   if (format === "html") {
     applyHtmlSecurityHeaders(c);
-    return c.html(renderLandingHtml(baseUrl, network));
+    return c.html(renderLandingHtml(baseUrl, network, resolveOperatorImprint(c.env)));
   }
 
   if (format === "markdown") {
@@ -74,7 +80,7 @@ export async function indexHandler(c: Context<AppBindings>) {
     service: SERVICE_NAME,
     version: SERVICE_VERSION,
     headline: BRAND_HEADLINE,
-    description: `${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call endpoints across 5 vertical MCP packs (markets, security, world, commerce, research), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.02 Base USDC. Pay only on HTTP 200; errors settle $0.00.`,
+    description: `${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call endpoints across 5 vertical MCP packs (markets, security, world, commerce, research), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.015 Base USDC. Pay only on HTTP 200; errors settle $0.00.`,
     disclaimer: DISCLAIMER,
     contact: CONTACT_EMAIL,
     security_contact: SECURITY_EMAIL,
@@ -104,7 +110,9 @@ export async function indexHandler(c: Context<AppBindings>) {
       pricing: `${baseUrl}/pricing`,
       about: `${baseUrl}/about`,
       contact: `${baseUrl}/contact`,
+      terms: `${baseUrl}/terms`,
       privacy: `${baseUrl}/privacy`,
+      attributions: `${baseUrl}/attributions`,
       x402: `${baseUrl}/.well-known/x402`,
       x402_json: `${baseUrl}/.well-known/x402.json`,
       api_catalog: `${baseUrl}/.well-known/api-catalog`,
@@ -236,7 +244,7 @@ export function openApiHandler(c: Context<AppBindings>) {
           },
           "404": {
             description:
-              "Requested resource (token, stablecoin, market, package, domain, CVE, airport, port, grid region, country, entity, DOI, chemical, or trial) not found (payment NOT settled).",
+              "Requested resource (market, package, domain, CVE, airport, port, grid region, country, entity, DOI, chemical, or trial) not found (payment NOT settled).",
             content: {
               "application/json": {
                 schema: { $ref: "#/components/schemas/ErrorResponse" },
@@ -277,8 +285,9 @@ export function openApiHandler(c: Context<AppBindings>) {
     info: {
       title: `${BRAND_HEADLINE}`,
       version: SERVICE_VERSION,
-      description: `${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call endpoints across 5 vertical MCP packs (markets, security, world, commerce, research), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.02 Base USDC. Pay only on HTTP 200; errors settle $0.00. ${DISCLAIMER}`,
-      "x-guidance": `Pay per request via x402 V2 (exact EVM USDC in PAYMENT-SIGNATURE header), Remote Streamable HTTP MCP (${baseUrl}/mcp for markets, ${baseUrl}/mcp/security for security, ${baseUrl}/mcp/world for world, ${baseUrl}/mcp/commerce for commerce, ${baseUrl}/mcp/research for research, ${baseUrl}/mcp/all for all packs), or stdio MCP (\`npx -y ${MCP_PACKAGE}\` / \`--pack security\` / \`--pack world\` / \`--pack commerce\` / \`--pack research\`). Unpaid probes return HTTP 402 with PAYMENT-REQUIRED terms. Only HTTP 200 settles; 400/404/502/503 never settle. Recommended chains: call /v1/evm/safety (${p("evm_safety")}) + /v1/evm/address-risk (${p("evm_address_risk")}) + /v1/execution/quote-check?mode=evm (${p("execution_quote_check")}) before swapping unfamiliar EVM tokens or funding counterparties; pair /v1/defi/stablecoins-health (${p("defi_stablecoins_health")}) for peg/redemption monitoring; verify settlement rules when /v1/predictions/arb (${p("predictions_arb")}) returns resolution_risk_warning=true; call /v1/oss/package-audit (${p("oss_package_audit")}) + /v1/oss/runtime-eol (${p("oss_runtime_eol")}) before installing packages; call /v1/net/domain-trust (${p("net_domain_trust")}) + /v1/net/web-security (${p("net_web_security")}) before trusting vendor hosts; call /v1/entity/company-verify (${p("entity_company_verify")}) + /v1/commerce/vat-verify (${p("commerce_vat_verify")}) + /v1/macro/country-risk (${p("macro_country_risk")}) + /v1/commerce/settlement-window (${p("commerce_settlement_window")}) before paying B2B invoices or entering jurisdictions; track rulemaking via /v1/gov/regulatory-pulse (${p("gov_regulatory_pulse")}) and product recalls via /v1/consumer/safety-recall (${p("consumer_safety_recall")}); verify citations & URLs via /v1/science/citation-verify (${p("science_citation_verify")}) + /v1/web/archive-proof (${p("web_archive_proof")}); pair /v1/bio/drug-trial-brief (${p("bio_drug_trial_brief")}) + /v1/chem/hazard-profile (${p("chem_hazard_profile")}) for clinical catalysts & chemical GHS safety; call /v1/ops/cloud-status (${p("ops_cloud_status")}) before deploying; call /v1/space/weather-gnss (${p("space_weather_gnss")}) + /v1/solar/site-window (${p("solar_site_window")}) + /v1/energy/grid-carbon (${p("energy_grid_carbon")}) before drone/ag dispatch or green batch compute; pair /v1/travel/destination-brief (${p("travel_destination_brief")}) + /v1/aviation/airport-delays (${p("aviation_airport_delays")}) + /v1/maritime/port-conditions (${p("maritime_port_conditions")}) + /v1/geo/hazard-brief (${p("geo_hazard_brief")}) for air/ocean routing & site underwriting. Scanners & Arb: /v1/perps/screener (${p("perps_screener")}), /v1/perps/funding-arb (${p("perps_funding_arb")}, HL/dYdX/Kraken), /v1/predictions/scanner (${p("predictions_scanner")}, Polymarket+Kalshi), /v1/predictions/arb (${p("predictions_arb")}, Polymarket vs Kalshi net arb), /v1/solana/trending (${p("solana_trending")}, RugCheck-scored). Deep Dives: /v1/options/surface?currency=BTC (${p("options_surface")}), /v1/macro/liquidity (${p("macro_liquidity")}), /v1/macro/global-rates (${p("macro_global_rates")}), /v1/perps/snapshot?coin=BTC (${p("perps_snapshot")}), /v1/solana/safety?mint=<MINT> (${p("solana_safety")}), /v1/sec/cve-triage?cve=CVE-2024-3094 (${p("sec_cve_triage")}), /v1/ai/model-audit?model=Qwen/Qwen2.5-7B-Instruct (${p("ai_model_audit")}), /v1/net/censorship-check?domain=telegram.org&country=IR (${p("net_censorship_check")}). ${DISCLAIMER}`,
+      termsOfService: `${baseUrl}/terms`,
+      description: `${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call endpoints across 5 vertical MCP packs (markets, security, world, commerce, research), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.015 Base USDC. Pay only on HTTP 200; errors settle $0.00. ${DISCLAIMER}`,
+      "x-guidance": `Pay per request via x402 V2 (exact EVM USDC in PAYMENT-SIGNATURE header), Remote Streamable HTTP MCP (${baseUrl}/mcp for markets, ${baseUrl}/mcp/security for security, ${baseUrl}/mcp/world for world, ${baseUrl}/mcp/commerce for commerce, ${baseUrl}/mcp/research for research, ${baseUrl}/mcp/all for all packs), or stdio MCP (\`npx -y ${MCP_PACKAGE}\` / \`--pack security\` / \`--pack world\` / \`--pack commerce\` / \`--pack research\`). Unpaid probes return HTTP 402 with PAYMENT-REQUIRED terms and a terms-of-service link (${baseUrl}/terms). Only HTTP 200 settles; 400/404/502/503 never settle. Recommended chains: call /v1/perps/snapshot (${p("perps_snapshot")}) + /v1/execution/quote-check (${p("execution_quote_check")}) for Hyperliquid funding and multi-tier L2 slippage, /v1/perps/screener (${p("perps_screener")}) to rank perp carry/OI, and /v1/macro/liquidity (${p("macro_liquidity")}) for U.S. Treasury TGA and NY Fed SOFR/RRP liquidity; call /v1/oss/package-audit (${p("oss_package_audit")}) + /v1/oss/runtime-eol (${p("oss_runtime_eol")}) before installing dependencies; call /v1/net/domain-trust (${p("net_domain_trust")}) for malware sinkhole, SPF/DMARC, RFC 8659 CAA, HTTP/3 ECH, DANE TLSA, and RDAP age; call /v1/sec/cve-triage (${p("sec_cve_triage")}) for CISA KEV + EPSS triage and /v1/ai/model-audit (${p("ai_model_audit")}) for Hugging Face weight/license checks; call /v1/entity/company-verify (${p("entity_company_verify")}) + /v1/commerce/vat-verify (${p("commerce_vat_verify")}) + /v1/macro/country-risk (${p("macro_country_risk")}) for B2B entity/VAT/sovereign data; track U.S. rulemaking via /v1/gov/regulatory-pulse (${p("gov_regulatory_pulse")}) and U.S. CPSC/openFDA recalls via /v1/consumer/safety-recall (${p("consumer_safety_recall")}); check citations via /v1/science/citation-verify (${p("science_citation_verify")}), clinical trials via /v1/bio/drug-trial-brief (${p("bio_drug_trial_brief")}), and PubChem GHS metadata via /v1/chem/hazard-profile (${p("chem_hazard_profile")}); monitor physical telemetry via /v1/aviation/airport-delays (${p("aviation_airport_delays")}), /v1/maritime/port-conditions (${p("maritime_port_conditions")}), /v1/travel/destination-brief (${p("travel_destination_brief")}), /v1/space/weather-gnss (${p("space_weather_gnss")}), /v1/solar/site-window (${p("solar_site_window")}), /v1/energy/grid-carbon (${p("energy_grid_carbon")}), and /v1/geo/hazard-brief (${p("geo_hazard_brief")}). Data attributions: ${baseUrl}/attributions. ${DISCLAIMER}`,
       contact: {
         name: `${SERVICE_NAME} Support`,
         url: `${baseUrl}/contact`,
@@ -327,6 +336,7 @@ export function openApiHandler(c: Context<AppBindings>) {
             how_to_pay: { type: "string" },
             docs: { type: "string" },
             openapi: { type: "string" },
+            terms_of_service: { type: "string" },
           },
         },
       },
@@ -340,39 +350,34 @@ export function buildLlmsTxt(baseUrl: string, network: string): string {
   const lines = [
     `# ${BRAND_HEADLINE} (v${SERVICE_VERSION})`,
     "",
-    `> ${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call x402 V2 endpoints across 5 vertical MCP packs (\`markets\`, \`security\`, \`world\`, \`commerce\`, \`research\`), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.02 Base USDC. Pay only on HTTP 200; errors settle $0.00. ${DISCLAIMER}`,
+    `> ${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call x402 V2 endpoints across 5 vertical MCP packs (\`markets\`, \`security\`, \`world\`, \`commerce\`, \`research\`), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.015 Base USDC. Pay only on HTTP 200; errors settle $0.00. ${DISCLAIMER}`,
     "",
     "## When to Use ExactJSON",
-    "- **Use ExactJSON when** an AI agent needs pre-computed, deterministic, ~2 KB JSON answers for token & counterparty wallet safety, stablecoin peg health, multi-tier DEX/perps execution slippage, cross-venue arbitrage, options volatility/max pain, US & global central bank macro rates, pre-install OSS package audits, domain phishing/RDAP checks, website HTTP/TLS security posture, CVE exploitation urgency, cloud outage gates, runtime EOL lifecycles, Hugging Face model weight/license safety, country-level censorship checks, airport flight delays, maritime port wave/berthing gates, drone GNSS/compass storms, physical site hazards, destination travel safety, PV solar/wind operating windows, UK/EU grid carbon scheduling, cross-border banking settlement dates, EU VAT/IBAN/BIC verification, GLEIF/SEC corporate KYB, World Bank sovereign country risk, US Federal Register rulemaking dockets, US CPSC/openFDA product recalls, academic DOI/arXiv/Retraction Watch citation checks, Wayback Machine archive proof, PubChem GHS chemical toxicity, or Phase 2/3 clinical trial catalysts — without managing API keys or burning context tokens on raw 200 KB dumps.",
-    "- **Do NOT use ExactJSON for** executing trades directly (ExactJSON is read-only intelligence), private wallet portfolio balances, historical multi-year OHLCV backtests, or custodial order routing.",
+    "- **Use ExactJSON when** an AI agent needs pre-computed, deterministic, ~2 KB JSON answers for Hyperliquid perpetuals funding/orderbooks/slippage, U.S. Treasury + NY Fed USD liquidity, pre-install OSS package audits, domain phishing/SPF/DMARC/CAA/HTTP3-ECH/TLSA/RDAP trust checks, CVE exploitation urgency (CISA KEV + EPSS), runtime EOL lifecycles, Hugging Face model weight/license checks, airport METAR/FAA delays, maritime port wave/wind telemetry, NOAA space weather & GNSS disturbance levels, physical site hazards (GDACS/USGS/EPA TRI), GOV.UK FCDO destination advisories, NASA POWER + MET Norway solar/wind windows, 27-country EU Fraunhofer grid renewables, EU VIES VAT/IBAN/BIC checks, GLEIF/SEC corporate lookup, World Bank sovereign indicators, U.S. Federal Register rulemaking dockets, U.S. CPSC/openFDA product recalls, academic DOI/Retraction Watch citation checks, PubChem/ECHA GHS chemical metadata, or ClinicalTrials.gov Phase 2/3 trial catalysts — without managing API keys or burning context tokens on raw 200 KB dumps.",
+    "- **Do NOT use ExactJSON for** executing trades directly (ExactJSON is read-only informational data), life-safety or aviation/maritime dispatch clearance, clinical or legal certification, high-risk EU AI Act systems, private wallet portfolio balances, or historical multi-year OHLCV backtests.",
     "",
     "## Quickstart for AI Agents",
     `- Remote Streamable HTTP MCP (x402 V2 native clients): \`${baseUrl}/mcp\` (\`markets\` pack, <=15 tools), \`${baseUrl}/mcp/security\` (\`security\` pack, <=15 tools), \`${baseUrl}/mcp/world\` (\`world\` pack, <=15 tools), \`${baseUrl}/mcp/commerce\` (\`commerce\` pack, <=15 tools), \`${baseUrl}/mcp/research\` (\`research\` pack, <=15 tools), or \`${baseUrl}/mcp/all\``,
     `- Local Stdio MCP (Claude Desktop / Cursor / OpenClaw): \`npx -y ${MCP_PACKAGE}\` (default \`markets\`; pass \`--pack security\`, \`--pack world\`, \`--pack commerce\`, \`--pack research\`, or \`--pack all\`; set \`BUYER_PRIVATE_KEY\` and \`MAX_PAYMENT_USD=$0.05\`)`,
     `- Free Health Check: \`GET ${baseUrl}/health\``,
     `- Paid HTTP Protocol: x402 V2 (\`exact\` EVM scheme, USDC on \`${network}\`). Send payment via \`PAYMENT-SIGNATURE\`; inspect \`PAYMENT-REQUIRED\` on \`402\` and \`PAYMENT-RESPONSE\` on \`200\`.`,
-    "- Pay-Only-On-Success: `400`, `404`, `502`, and `503` responses are never settled.",
+    `- Pay-Only-On-Success: \`400\`, \`404\`, \`502\`, and \`503\` responses are never settled. Submitting a signed authorization constitutes acceptance of ${baseUrl}/terms.`,
     "",
     "## Recommended Agent Workflows (Cost-Optimized)",
-    `- **Pre-Swap & Counterparty EVM Guard ($0.02-$0.03):** Call \`/v1/evm/safety?address=<0x>&chain=base\` (${p("evm_safety")}), \`/v1/evm/address-risk?address=<0x>&chain=base\` (${p("evm_address_risk")}), and \`/v1/execution/quote-check?mode=evm&chain=base&token_out=<0x>\` (${p("execution_quote_check")}) before swapping unfamiliar tokens or funding wallets.`,
-    `- **Stablecoin Treasury & Depeg Watch (${p("defi_stablecoins_health")}):** Call \`/v1/defi/stablecoins-health?symbol=USDC\` (${p("defi_stablecoins_health")}) for peg drift (bps), 7d redemption velocity, and multi-chain HHI concentration.`,
-    `- **Pre-Swap Solana Guard (${p("solana_safety")}):** Call \`/v1/solana/safety?mint=<MINT>\` (${p("solana_safety")}), or scan pre-screened trending pools via \`/v1/solana/trending\` (${p("solana_trending")}).`,
-    `- **Pre-Trade Perps Check (${p("perps_snapshot")}-${p("execution_quote_check")}):** Use \`/v1/perps/snapshot?coin=BTC\` (${p("perps_snapshot")}) for a fast check or \`/v1/execution/quote-check?mode=perps&coin=BTC\` (${p("execution_quote_check")}) for multi-tier L2 slippage.`,
-    `- **Cross-Venue Arbitrage (${p("perps_funding_arb")}-${p("predictions_arb")}):** Use \`/v1/perps/funding-arb\` (${p("perps_funding_arb")}) for HL/dYdX/Kraken spreads or \`/v1/predictions/arb\` (${p("predictions_arb")}) for Polymarket vs Kalshi (always verify settlement rules when \`resolution_risk_warning: true\`).`,
-    `- **Prediction Markets Scan (${p("predictions_scanner")}):** Call \`/v1/predictions/scanner?venue=all&query=fed\` (${p("predictions_scanner")}) for implied probabilities, spreads, and carry.`,
-    `- **Global Macro + Volatility Brief ($0.02-$0.035):** Pair \`/v1/macro/liquidity\` (${p("macro_liquidity")}) + \`/v1/macro/global-rates\` (${p("macro_global_rates")}) with \`/v1/options/surface?currency=BTC\` (${p("options_surface")}).`,
-    `- **Pre-Install Supply-Chain & EOL Gate ($0.015):** Call \`/v1/oss/package-audit?package=lodash&ecosystem=npm\` (${p("oss_package_audit")}) + \`/v1/oss/runtime-eol?product=nodejs&cycle=20\` (${p("oss_runtime_eol")}) before adding dependencies or upgrading stacks.`,
-    `- **Web, Domain, CVE, Cloud & Model Gate ($0.005-$0.02):** Pair \`/v1/net/domain-trust?domain=stripe.com\` (${p("net_domain_trust")}) + \`/v1/net/web-security?domain=stripe.com\` (${p("net_web_security")}) for domain & HTTP/TLS/CAA posture, \`/v1/sec/cve-triage?cve=CVE-2024-3094\` (${p("sec_cve_triage")}) for KEV+EPSS urgency, \`/v1/net/censorship-check?domain=telegram.org&country=IR\` (${p("net_censorship_check")}), \`/v1/ops/cloud-status\` (${p("ops_cloud_status")}) before deploys, and \`/v1/ai/model-audit?model=Qwen/Qwen2.5-7B-Instruct\` (${p("ai_model_audit")}) before loading Hugging Face weights.`,
-    `- **Air, Maritime, Energy & Hazard Gate ($0.005-$0.015):** Pair \`/v1/aviation/airport-delays?airport=JFK\` (${p("aviation_airport_delays")}) + \`/v1/maritime/port-conditions?port=NLRTM\` (${p("maritime_port_conditions")}) + \`/v1/travel/destination-brief?country=JP\` (${p("travel_destination_brief")}) for routing, \`/v1/space/weather-gnss?lat=37.77\` (${p("space_weather_gnss")}) + \`/v1/solar/site-window?lat=52.3676&lon=4.9041\` (${p("solar_site_window")}) + \`/v1/energy/grid-carbon?region=GB\` (${p("energy_grid_carbon")}) for drone ops & green compute scheduling, and \`/v1/geo/hazard-brief?lat=37.7749&lon=-122.4194\` (${p("geo_hazard_brief")}) for site underwriting.`,
-    `- **B2B Vendor, Sovereign Risk & Policy Gate ($0.01-$0.04):** Pair \`/v1/entity/company-verify?query=Apple%20Inc.\` (${p("entity_company_verify")}) + \`/v1/commerce/vat-verify?vat=IE6388047V\` (${p("commerce_vat_verify")}) + \`/v1/macro/country-risk?country=NL\` (${p("macro_country_risk")}) + \`/v1/commerce/settlement-window?from=US&to=JP\` (${p("commerce_settlement_window")}) before supplier onboarding or wires, \`/v1/gov/regulatory-pulse?agency=sec\` (${p("gov_regulatory_pulse")}) for US rulemaking catalysts, and \`/v1/consumer/safety-recall?query=stroller\` (${p("consumer_safety_recall")}) before marketplace listing approval.`,
-    `- **Citation, Archive, Biotech & Chemical Gate ($0.005-$0.02):** Pair \`/v1/science/citation-verify?doi=10.1038/s41586-021-03819-2\` (${p("science_citation_verify")}) + \`/v1/web/archive-proof?url=stripe.com\` (${p("web_archive_proof")}) to verify papers and historical URLs, \`/v1/bio/drug-trial-brief?drug=semaglutide\` (${p("bio_drug_trial_brief")}) for Phase 2/3 primary completion catalysts, and \`/v1/chem/hazard-profile?query=71-43-2\` (${p("chem_hazard_profile")}) for PubChem GHS toxicity & NFPA ratings.`,
+    `- **Perps Book & Slippage Check (${p("perps_snapshot")}-${p("execution_quote_check")}):** Use \`/v1/perps/snapshot?coin=BTC\` (${p("perps_snapshot")}) for funding/OI/spread, \`/v1/execution/quote-check?coin=BTC\` (${p("execution_quote_check")}) for multi-tier L2 VWAP slippage, or \`/v1/perps/screener\` (${p("perps_screener")}) to rank markets by funding APR and OI.`,
+    `- **U.S. Macro & Sovereign Brief ($0.02):** Pair \`/v1/macro/liquidity\` (${p("macro_liquidity")}) for Treasury TGA/SOFR/RRP liquidity with \`/v1/macro/country-risk?country=NL\` (${p("macro_country_risk")}) for World Bank macro and governance metrics.`,
+    `- **Pre-Install Supply-Chain & EOL Check ($0.015):** Call \`/v1/oss/package-audit?package=lodash&ecosystem=npm\` (${p("oss_package_audit")}) + \`/v1/oss/runtime-eol?product=nodejs&cycle=20\` (${p("oss_runtime_eol")}) before adding dependencies or upgrading stacks.`,
+    `- **Domain, TLS, CVE & Model Checks ($0.005-$0.01):** Call \`/v1/net/domain-trust?domain=stripe.com\` (${p("net_domain_trust")}) for malware sinkhole, SPF/DMARC, CAA/HTTP3-ECH/TLSA & RDAP age, \`/v1/sec/cve-triage?cve=CVE-2024-3094\` (${p("sec_cve_triage")}) for KEV+EPSS urgency, and \`/v1/ai/model-audit?model=Qwen/Qwen2.5-7B-Instruct\` (${p("ai_model_audit")}) before loading Hugging Face weights.`,
+    `- **Physical Telemetry, Energy & Hazard Briefs ($0.005-$0.015):** Pair \`/v1/aviation/airport-delays?airport=JFK\` (${p("aviation_airport_delays")}) + \`/v1/maritime/port-conditions?port=NLRTM\` (${p("maritime_port_conditions")}) + \`/v1/travel/destination-brief?country=JP\` (${p("travel_destination_brief")}) for transport & advisory context, \`/v1/space/weather-gnss?lat=37.77\` (${p("space_weather_gnss")}) + \`/v1/solar/site-window?lat=52.3676&lon=4.9041\` (${p("solar_site_window")}) + \`/v1/energy/grid-carbon?region=DE\` (${p("energy_grid_carbon")}) for space/weather & EU grid renewables, and \`/v1/geo/hazard-brief?lat=37.7749&lon=-122.4194\` (${p("geo_hazard_brief")}) for site hazards.`,
+    `- **B2B Registry, Policy & Recall Checks ($0.01-$0.02):** Pair \`/v1/entity/company-verify?query=Apple%20Inc.\` (${p("entity_company_verify")}) + \`/v1/commerce/vat-verify?vat=IE6388047V\` (${p("commerce_vat_verify")}) for GLEIF/SEC/VIES registry lookups, \`/v1/gov/regulatory-pulse?agency=sec\` (${p("gov_regulatory_pulse")}) for U.S. Federal Register rulemaking, and \`/v1/consumer/safety-recall?query=stroller\` (${p("consumer_safety_recall")}) for U.S. CPSC/openFDA recall matching.`,
+    `- **Citation, Biotech & Chemical Checks ($0.005-$0.015):** Pair \`/v1/science/citation-verify?doi=10.1038/s41586-021-03819-2\` (${p("science_citation_verify")}) to detect retracted DOIs, \`/v1/bio/drug-trial-brief?drug=semaglutide\` (${p("bio_drug_trial_brief")}) for Phase 2/3 ClinicalTrials.gov catalysts, and \`/v1/chem/hazard-profile?query=71-43-2\` (${p("chem_hazard_profile")}) for PubChem/ECHA GHS chemical metadata.`,
     "",
     "## Retry & Spend Discipline",
     '- Set a client spend cap (e.g. `maxAmountPerPayment: "$0.05"`).',
     "- Do not retry `400` or `404` without fixing query parameters; back off on `502`/`503`. None of `400`/`404`/`502`/`503` settle payment.",
     "",
     "## Versioning & Deprecation Policy",
-    "- Paid endpoints are path-versioned (`/v1/*`). Additive fields within `v1` are non-breaking; breaking changes ship under `/v2/*` with at least 90 days notice via HTTP `Deprecation` and `Sunset` headers.",
+    "- Paid endpoints are path-versioned (`/v1/*`). Additive fields within `v1` are non-breaking; planned breaking changes ship under `/v2/*` with 90 days notice via HTTP `Deprecation` and `Sunset` headers where practicable, excluding urgent changes or removals required by upstream outages, third-party terms/licensing changes, security advisories, or legal obligations.",
     "",
     "## Paid Endpoints",
     ...CATALOG.map(
@@ -386,7 +391,9 @@ export function buildLlmsTxt(baseUrl: string, network: string): string {
     `- Pricing Table: ${baseUrl}/pricing`,
     `- About ExactJSON: ${baseUrl}/about`,
     `- Contact & Support: ${baseUrl}/contact`,
-    `- Privacy Policy: ${baseUrl}/privacy`,
+    `- Terms of Service (HTML & Accept: text/markdown): ${baseUrl}/terms`,
+    `- Privacy Policy (GDPR Art. 13): ${baseUrl}/privacy`,
+    `- Data Sources & Attributions: ${baseUrl}/attributions`,
     `- Remote Streamable HTTP MCP: ${baseUrl}/mcp`,
     `- x402 Manifest: ${baseUrl}/.well-known/x402`,
     `- x402 Manifest (JSON alias): ${baseUrl}/.well-known/x402.json`,
@@ -431,7 +438,7 @@ export function agentCardHandler(c: Context<AppBindings>) {
 
   return c.json({
     name: SERVICE_NAME,
-    description: `${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call x402 V2 endpoints across 5 vertical MCP packs (markets, security, world, commerce, research), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.02 Base USDC. Pay only on HTTP 200; errors settle $0.00. ${DISCLAIMER}`,
+    description: `${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call x402 V2 endpoints across 5 vertical MCP packs (markets, security, world, commerce, research), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.015 Base USDC. Pay only on HTTP 200; errors settle $0.00. ${DISCLAIMER}`,
     url: baseUrl,
     version: SERVICE_VERSION,
     documentationUrl: `${baseUrl}/llms.txt`,
@@ -460,6 +467,9 @@ export function agentCardHandler(c: Context<AppBindings>) {
       ],
     })),
     links: {
+      terms: `${baseUrl}/terms`,
+      privacy: `${baseUrl}/privacy`,
+      attributions: `${baseUrl}/attributions`,
       x402: `${baseUrl}/.well-known/x402`,
       x402_json: `${baseUrl}/.well-known/x402.json`,
       api_catalog: `${baseUrl}/.well-known/api-catalog`,
@@ -539,7 +549,7 @@ export function mcpServerCardHandler(c: Context<AppBindings>) {
       title: BRAND_HEADLINE,
       version: SERVICE_VERSION,
     },
-    description: `${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call x402 V2 endpoints across 5 vertical MCP packs (markets, security, world, commerce, research), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.02 Base USDC. ${DISCLAIMER}`,
+    description: `${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call x402 V2 endpoints across 5 vertical MCP packs (markets, security, world, commerce, research), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.015 Base USDC. ${DISCLAIMER}`,
     websiteUrl: baseUrl,
     documentationUrl: `${baseUrl}/llms.txt`,
     repository: {
@@ -587,6 +597,9 @@ export function mcpServerCardHandler(c: Context<AppBindings>) {
     links: {
       docs: `${baseUrl}/docs`,
       pricing: `${baseUrl}/pricing`,
+      terms: `${baseUrl}/terms`,
+      privacy: `${baseUrl}/privacy`,
+      attributions: `${baseUrl}/attributions`,
       mcp: `${baseUrl}/mcp`,
       x402: `${baseUrl}/.well-known/x402`,
       x402_json: `${baseUrl}/.well-known/x402.json`,
@@ -627,7 +640,7 @@ export function setupPageHandler(c: Context<AppBindings>) {
   const network = c.env.X402_NETWORK || "eip155:8453";
   return respondHtmlOrMarkdown(
     c,
-    renderSetupHtml(baseUrl, network),
+    renderSetupHtml(baseUrl, network, resolveOperatorImprint(c.env)),
     buildSetupMarkdown(baseUrl, network),
   );
 }
@@ -635,7 +648,11 @@ export function setupPageHandler(c: Context<AppBindings>) {
 export function docsPageHandler(c: Context<AppBindings>) {
   const baseUrl = resolveBaseUrl(c);
   const network = c.env.X402_NETWORK || "eip155:8453";
-  return respondHtmlOrMarkdown(c, renderDocsHtml(baseUrl, network), buildLlmsTxt(baseUrl, network));
+  return respondHtmlOrMarkdown(
+    c,
+    renderDocsHtml(baseUrl, network, resolveOperatorImprint(c.env)),
+    buildLlmsTxt(baseUrl, network),
+  );
 }
 
 export function pricingPageHandler(c: Context<AppBindings>) {
@@ -644,16 +661,20 @@ export function pricingPageHandler(c: Context<AppBindings>) {
   const markdown = [
     `# ExactJSON Pricing — Pay-Per-Call Base USDC (${network})`,
     "",
-    "Zero subscriptions, zero API keys. Only HTTP 200 responses settle payment.",
+    "Zero subscriptions, zero API keys. Prices are exclusive of VAT (excl. btw, where applicable). Only HTTP 200 responses settle payment.",
     "",
     "| Endpoint | Price (USDC) | Summary |",
     "| --- | --- | --- |",
     ...CATALOG.map((e) => `| \`${e.method} ${e.path}\` | ${e.priceFormatted} | ${e.summary} |`),
     "",
-    `Full documentation: ${baseUrl}/docs · OpenAPI: ${baseUrl}/openapi.json`,
+    `Full documentation: ${baseUrl}/docs · OpenAPI: ${baseUrl}/openapi.json · Terms: ${baseUrl}/terms`,
     "",
   ].join("\n");
-  return respondHtmlOrMarkdown(c, renderPricingHtml(baseUrl, network), markdown);
+  return respondHtmlOrMarkdown(
+    c,
+    renderPricingHtml(baseUrl, network, resolveOperatorImprint(c.env)),
+    markdown,
+  );
 }
 
 export function aboutPageHandler(c: Context<AppBindings>) {
@@ -664,7 +685,10 @@ export function aboutPageHandler(c: Context<AppBindings>) {
     "",
     `ExactJSON provides ${CATALOG.length} live, deterministic, compact JSON APIs and MCP tools for AI agents on Base USDC (${network}) via Cloudflare Workers + D1.`,
     "",
-    `- Fail-closed token safety: GoPlus + Honeypot.is (EVM) and RugCheck (Solana) return HTTP 502 if primary engines fail.`,
+    `- Fail-closed primary sources: endpoints query live public registries and open feeds (OSV, CISA KEV, EU Commission VIES, FAA, NOAA, GLEIF, Crossref, ClinicalTrials.gov) and fail closed with HTTP 502 ($0.00 charged) whenever a primary upstream is unavailable.`,
+    `- Data Sources & Attributions: ${baseUrl}/attributions`,
+    `- Terms of Service: ${baseUrl}/terms`,
+    `- Privacy Policy: ${baseUrl}/privacy`,
     `- Open source (MIT): ${REPO_URL}`,
     `- X: ${X_URL}`,
     `- npm MCP Package: https://www.npmjs.com/package/${MCP_PACKAGE} (${MCP_REGISTRY_NAME})`,
@@ -676,16 +700,25 @@ export function aboutPageHandler(c: Context<AppBindings>) {
     DISCLAIMER,
     "",
   ].join("\n");
-  return respondHtmlOrMarkdown(c, renderAboutHtml(baseUrl, network), markdown);
+  return respondHtmlOrMarkdown(
+    c,
+    renderAboutHtml(baseUrl, network, resolveOperatorImprint(c.env)),
+    markdown,
+  );
 }
 
 export function contactPageHandler(c: Context<AppBindings>) {
   const baseUrl = resolveBaseUrl(c);
+  const imprint = resolveOperatorImprint(c.env);
   const markdown = [
     "# Contact ExactJSON",
     "",
-    `- Support Email: ${CONTACT_EMAIL}`,
+    `- Support & Privacy Email: ${CONTACT_EMAIL}`,
     `- Security Disclosures: ${SECURITY_EMAIL} (${baseUrl}/.well-known/security.txt)`,
+    `- Operator Legal Notice: ${imprint.legalName}${imprint.kvkNumber ? ` (KvK ${imprint.kvkNumber})` : ""}`,
+    `- Terms of Service: ${baseUrl}/terms`,
+    `- Privacy Policy: ${baseUrl}/privacy`,
+    `- Data Attributions: ${baseUrl}/attributions`,
     `- X: ${X_URL}`,
     `- GitHub Issues: ${REPO_URL}/issues`,
     `- npm MCP Package: https://www.npmjs.com/package/${MCP_PACKAGE} (${MCP_REGISTRY_NAME})`,
@@ -696,21 +729,51 @@ export function contactPageHandler(c: Context<AppBindings>) {
     "Never send private keys or seed phrases; EIP-3009 signing happens strictly client-side.",
     "",
   ].join("\n");
-  return respondHtmlOrMarkdown(c, renderContactHtml(baseUrl), markdown);
+  return respondHtmlOrMarkdown(c, renderContactHtml(baseUrl, imprint), markdown);
+}
+
+export function termsPageHandler(c: Context<AppBindings>) {
+  const baseUrl = resolveBaseUrl(c);
+  const imprint = resolveOperatorImprint(c.env);
+  return respondHtmlOrMarkdown(
+    c,
+    renderTermsHtml(baseUrl, imprint),
+    buildTermsMarkdown(baseUrl, imprint),
+  );
+}
+
+export function termsMarkdownFileHandler(c: Context<AppBindings>) {
+  const baseUrl = resolveBaseUrl(c);
+  const imprint = resolveOperatorImprint(c.env);
+  c.header("Cache-Control", "public, max-age=300");
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header(
+    "Content-Disposition",
+    `attachment; filename="exactjson-terms-v${SERVICE_VERSION}.md"`,
+  );
+  return c.text(buildTermsMarkdown(baseUrl, imprint), 200, {
+    "Content-Type": "text/markdown; charset=utf-8",
+  });
 }
 
 export function privacyPageHandler(c: Context<AppBindings>) {
   const baseUrl = resolveBaseUrl(c);
-  const markdown = [
-    "# Privacy Policy — ExactJSON",
-    "",
-    "- **No accounts, no cookies, no tracking scripts:** ExactJSON requires zero signups or API keys.",
-    "- **Operational telemetry:** Paid `/v1/*` and bridged MCP calls log endpoint path, status, outcome, transport (`http`/`mcp`), latency, and public on-chain payer wallet + settlement tx hash for settled calls in Cloudflare D1.",
-    "- **Retention:** Unpaid `402` challenges are pruned after 7 days and verification failures after 14 days.",
-    `- **Questions:** ${CONTACT_EMAIL} · Docs: ${baseUrl}/docs`,
-    "",
-  ].join("\n");
-  return respondHtmlOrMarkdown(c, renderPrivacyHtml(baseUrl), markdown);
+  const imprint = resolveOperatorImprint(c.env);
+  return respondHtmlOrMarkdown(
+    c,
+    renderPrivacyHtml(baseUrl, imprint),
+    buildPrivacyMarkdown(baseUrl, imprint),
+  );
+}
+
+export function attributionsPageHandler(c: Context<AppBindings>) {
+  const baseUrl = resolveBaseUrl(c);
+  const imprint = resolveOperatorImprint(c.env);
+  return respondHtmlOrMarkdown(
+    c,
+    renderAttributionsHtml(baseUrl, imprint),
+    buildAttributionsMarkdown(baseUrl),
+  );
 }
 
 export function sitemapXmlHandler(c: Context<AppBindings>) {
@@ -724,7 +787,9 @@ export function sitemapXmlHandler(c: Context<AppBindings>) {
     `  <url><loc>${safeBaseUrl}/pricing</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
     `  <url><loc>${safeBaseUrl}/about</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
     `  <url><loc>${safeBaseUrl}/contact</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
+    `  <url><loc>${safeBaseUrl}/terms</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
     `  <url><loc>${safeBaseUrl}/privacy</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`,
+    `  <url><loc>${safeBaseUrl}/attributions</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`,
     `  <url><loc>${safeBaseUrl}/llms.txt</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
     `  <url><loc>${safeBaseUrl}/openapi.json</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
     "</urlset>",

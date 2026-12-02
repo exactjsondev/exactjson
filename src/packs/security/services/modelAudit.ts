@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { SECURITY_DISCLAIMER } from "../../../config/catalog/security";
 import type { HfModelRawInfo } from "../providers/huggingface";
 
@@ -260,6 +261,7 @@ export function computeModelAudit(info: HfModelRawInfo, nowMs: number) {
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources: ["huggingface_hub"],
+      attributions: getAttributionsForSources(["huggingface_hub"]),
       disclaimer: SECURITY_DISCLAIMER,
     },
   };

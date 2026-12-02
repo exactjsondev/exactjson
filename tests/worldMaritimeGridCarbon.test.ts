@@ -130,15 +130,14 @@ describe("world pack — /v1/maritime/port-conditions & /v1/energy/grid-carbon",
     const nyRes = await app.request("http://localhost/v1/maritime/port-conditions?port=USNYC");
     expect(nyRes.status).toBe(200);
     const nyBody = (await nyRes.json()) as {
-      berthing_status: string;
-      crane_operations_clear: boolean;
-      pilot_boarding_clear: boolean;
+      sea_and_wind_condition: string;
       sea_state: { significant_wave_height_m: number; douglas_scale_label: string };
       us_noaa_harbor_telemetry: { coops_tide: { water_level_mllw_m: number } };
     };
-    expect(nyBody.berthing_status).toBe("OPEN");
-    expect(nyBody.crane_operations_clear).toBe(true);
-    expect(nyBody.pilot_boarding_clear).toBe(true);
+    expect(nyBody.sea_and_wind_condition).toBe("CALM_TO_MODERATE");
+    expect("berthing_status" in nyBody).toBe(false);
+    expect("crane_operations_clear" in nyBody).toBe(false);
+    expect("pilot_boarding_clear" in nyBody).toBe(false);
     expect(nyBody.sea_state.significant_wave_height_m).toBe(1.4);
     expect(nyBody.sea_state.douglas_scale_label).toBe("MODERATE");
     expect(nyBody.us_noaa_harbor_telemetry.coops_tide.water_level_mllw_m).toBe(1.12);
@@ -245,16 +244,14 @@ describe("world pack — /v1/maritime/port-conditions & /v1/energy/grid-carbon",
     );
     expect(stormRes.status).toBe(200);
     const stormBody = (await stormRes.json()) as {
-      berthing_status: string;
-      crane_operations_clear: boolean;
-      pilot_boarding_clear: boolean;
+      sea_and_wind_condition: string;
       flags: string[];
       sea_state: { significant_wave_height_m: number };
       us_noaa_harbor_telemetry: unknown;
     };
-    expect(stormBody.berthing_status).toBe("RESTRICTED_HIGH_SEAS_OR_GALE");
-    expect(stormBody.crane_operations_clear).toBe(false);
-    expect(stormBody.pilot_boarding_clear).toBe(false);
+    expect(stormBody.sea_and_wind_condition).toBe("HIGH_SEAS_OR_GALE");
+    expect("crane_operations_clear" in stormBody).toBe(false);
+    expect("pilot_boarding_clear" in stormBody).toBe(false);
     expect(stormBody.sea_state.significant_wave_height_m).toBe(4.6);
     expect(stormBody.us_noaa_harbor_telemetry).toBeNull();
     expect(stormBody.flags).toEqual(
@@ -476,12 +473,15 @@ describe("world pack — /v1/maritime/port-conditions & /v1/energy/grid-carbon",
     );
     expect(galeCalmSeaRes.status).toBe(200);
     const galeCalmSeaBody = (await galeCalmSeaRes.json()) as {
-      pilot_boarding_clear: boolean;
-      crane_operations_clear: boolean;
+      sea_and_wind_condition: string;
+      risk_tier: string;
       flags: string[];
     };
-    expect(galeCalmSeaBody.crane_operations_clear).toBe(false);
-    expect(galeCalmSeaBody.pilot_boarding_clear).toBe(false);
+    expect(galeCalmSeaBody.sea_and_wind_condition).toBe("ELEVATED_SWELL_OR_WIND");
+    expect(galeCalmSeaBody.risk_tier).toBe("HIGH");
+    expect("crane_operations_clear" in galeCalmSeaBody).toBe(false);
+    expect("pilot_boarding_clear" in galeCalmSeaBody).toBe(false);
+    expect(galeCalmSeaBody.flags).toContain("STRONG_GUSTS_CRANE_CAUTION");
     expect(galeCalmSeaBody.flags).toContain("MARINE_FOG_REDUCED_VISIBILITY");
 
     const balboaRes = await completeAndInlandApp.request(
@@ -495,7 +495,7 @@ describe("world pack — /v1/maritime/port-conditions & /v1/energy/grid-carbon",
     expect(balboaBody.port.approach_latitude).toBe(8.85);
   });
 
-  it("computes optimal green batch-compute windows for UK NESO and European Fraunhofer Energy-Charts grids (200/400/404/502)", async () => {
+  it("computes optimal renewable windows across 27 European Fraunhofer Energy-Charts grids and returns 404 on UK/GB/non-EU (200/400/404/502)", async () => {
     const app = new Hono<AppBindings>();
     app.get(
       "/v1/energy/grid-carbon",
@@ -504,49 +504,6 @@ describe("world pack — /v1/maritime/port-conditions & /v1/energy/grid-carbon",
         nowMs: () => NOW_MS,
         fetchImpl: async (input) => {
           const url = String(input);
-          if (url.includes("carbonintensity.org.uk/intensity/")) {
-            return new Response(
-              JSON.stringify({
-                data: [
-                  {
-                    from: "2026-12-01T21:00Z",
-                    to: "2026-12-01T21:30Z",
-                    intensity: { forecast: 210, actual: 215, index: "high" },
-                  },
-                  {
-                    from: "2026-12-01T21:30Z",
-                    to: "2026-12-01T22:00Z",
-                    intensity: { forecast: 205, actual: null, index: "moderate" },
-                  },
-                  {
-                    from: "2026-12-02T02:00Z",
-                    to: "2026-12-02T02:30Z",
-                    intensity: { forecast: 80, actual: null, index: "very low" },
-                  },
-                  {
-                    from: "2026-12-02T02:30Z",
-                    to: "2026-12-02T03:00Z",
-                    intensity: { forecast: 84, actual: null, index: "very low" },
-                  },
-                ],
-              }),
-              { status: 200 },
-            );
-          }
-          if (url.includes("carbonintensity.org.uk/generation")) {
-            return new Response(
-              JSON.stringify({
-                data: {
-                  generationmix: [
-                    { fuel: "gas", perc: 52.0 },
-                    { fuel: "wind", perc: 30.0 },
-                    { fuel: "nuclear", perc: 18.0 },
-                  ],
-                },
-              }),
-              { status: 200 },
-            );
-          }
           if (url.includes("api.energy-charts.info/signal?country=nl")) {
             const baseSec = Math.floor(NOW_MS / 1000);
             return new Response(
@@ -572,31 +529,21 @@ describe("world pack — /v1/maritime/port-conditions & /v1/energy/grid-carbon",
       }),
     );
 
-    // 1. UK NESO 1h job -> recommends delaying to 02:00Z (82 gCO2/kWh vs 215 gCO2/kWh now)
-    const gbRes = await app.request(
-      "http://localhost/v1/energy/grid-carbon?region=UK&duration_hours=1",
-    );
-    expect(gbRes.status).toBe(200);
-    const gbBody = (await gbRes.json()) as {
-      carbon_tier: string;
-      dispatch_recommendation: string;
-      optimal_window: { expected_avg_gco2_kwh: number; wait_minutes: number };
-    };
-    expect(gbBody.carbon_tier).toBe("HIGH_CARBON");
-    expect(gbBody.dispatch_recommendation).toBe("DELAY_TO_OPTIMAL_WINDOW");
-    expect(gbBody.optimal_window.expected_avg_gco2_kwh).toBe(82);
-    expect(gbBody.optimal_window.wait_minutes).toBe(300);
+    // 1. UK / GB returns 404 (UK NESO CC BY-NC feed excluded)
+    expect((await app.request("http://localhost/v1/energy/grid-carbon?region=UK&duration_hours=1")).status).toBe(404);
+    expect((await app.request("http://localhost/v1/energy/grid-carbon?region=GB&duration_hours=1")).status).toBe(404);
 
-    // 2. Netherlands Energy-Charts 1h job -> recommends delaying to 75.8% renewable window
+    // 2. Netherlands Energy-Charts 1h job -> identifies upcoming 75.8% renewable window
     const nlRes = await app.request(
       "http://localhost/v1/energy/grid-carbon?region=NL&duration_hours=1",
     );
     expect(nlRes.status).toBe(200);
     const nlBody = (await nlRes.json()) as {
-      dispatch_recommendation: string;
+      window_comparison: string;
       optimal_window: { expected_avg_renewable_share_pct: number };
     };
-    expect(nlBody.dispatch_recommendation).toBe("DELAY_TO_OPTIMAL_WINDOW");
+    expect(nlBody.window_comparison).toBe("HIGHER_RENEWABLE_WINDOW_UPCOMING");
+    expect("dispatch_recommendation" in nlBody).toBe(false);
     expect(nlBody.optimal_window.expected_avg_renewable_share_pct).toBe(75.8);
 
     // 3. 404 unsupported non-European grid (JP) & 400 invalid params
@@ -614,58 +561,46 @@ describe("world pack — /v1/maritime/port-conditions & /v1/energy/grid-carbon",
     );
     expect((await errApp.request("http://localhost/v1/energy/grid-carbon?region=DE")).status).toBe(502);
 
-    // 5. Equal-duration window baseline: never negative when optimal window starts immediately,
-    // and catches multi-slot fossil spikes after a clean initial 30m slot
-    const spikeApp = new Hono<AppBindings>();
-    spikeApp.get(
+    // 5. Equal-duration window baseline: never negative when optimal window starts immediately
+    const immediateApp = new Hono<AppBindings>();
+    immediateApp.get(
       "/v1/energy/grid-carbon",
       createGridCarbonHandler({
         cache: new BoundedTtlCache(16),
         nowMs: () => NOW_MS,
-        fetchImpl: async (input) => {
-          const url = String(input);
-          if (url.includes("carbonintensity.org.uk/generation")) {
-            return new Response(JSON.stringify({ data: { generationmix: [] } }), { status: 200 });
-          }
+        fetchImpl: async () => {
+          const baseSec = Math.floor(NOW_MS / 1000);
           return new Response(
             JSON.stringify({
-              data: [
-                {
-                  from: "2026-12-01T21:00Z",
-                  to: "2026-12-01T21:30Z",
-                  intensity: { forecast: 100, actual: 100, index: "low" },
-                },
-                {
-                  from: "2026-12-01T21:30Z",
-                  to: "2026-12-01T22:00Z",
-                  intensity: { forecast: 260, actual: null, index: "high" },
-                },
-                {
-                  from: "2026-12-01T22:00Z",
-                  to: "2026-12-01T22:30Z",
-                  intensity: { forecast: 270, actual: null, index: "high" },
-                },
-                {
-                  from: "2026-12-01T22:30Z",
-                  to: "2026-12-01T23:00Z",
-                  intensity: { forecast: 270, actual: null, index: "high" },
-                },
+              unix_seconds: [
+                baseSec,
+                baseSec + 900,
+                baseSec + 1800,
+                baseSec + 2700,
+                baseSec + 3600,
+                baseSec + 4500,
+                baseSec + 5400,
+                baseSec + 6300,
               ],
+              share: [82.0, 80.0, 78.0, 76.0, 35.0, 30.0, 28.0, 25.0],
+              signal: [2, 2, 2, 2, 0, 0, 0, 0],
             }),
             { status: 200 },
           );
         },
       }),
     );
-    const immediateOptRes = await spikeApp.request(
-      "http://localhost/v1/energy/grid-carbon?region=GB&duration_hours=1",
+    const immediateOptRes = await immediateApp.request(
+      "http://localhost/v1/energy/grid-carbon?region=DE&duration_hours=1",
     );
+    expect(immediateOptRes.status).toBe(200);
     const immediateOptBody = (await immediateOptRes.json()) as {
-      dispatch_recommendation: string;
-      optimal_window: { wait_minutes: number; improvement_vs_now_pct: number };
+      window_comparison: string;
+      optimal_window: { wait_minutes: number; improvement_vs_now_pct_points: number };
     };
+    expect(immediateOptBody.window_comparison).toBe("CURRENT_WINDOW_OPTIMAL");
     expect(immediateOptBody.optimal_window.wait_minutes).toBe(0);
-    expect(immediateOptBody.optimal_window.improvement_vs_now_pct).toBe(0);
+    expect(immediateOptBody.optimal_window.improvement_vs_now_pct_points).toBe(0);
 
     // 6. Late-day horizon shorter than requested duration_hours never falls back to past slots
     const lateDayApp = new Hono<AppBindings>();
@@ -749,10 +684,10 @@ describe("world pack — /v1/maritime/port-conditions & /v1/energy/grid-carbon",
     expect(firstSlotRes.status).toBe(200);
     const firstSlotBody = (await firstSlotRes.json()) as {
       carbon_tier: string;
-      current: { low_carbon_or_renewable_share_pct: number; official_index: string };
+      current: { renewable_share_pct: number; official_index: string };
     };
     expect(firstSlotBody.carbon_tier).toBe("HIGH_CARBON");
-    expect(firstSlotBody.current.low_carbon_or_renewable_share_pct).toBe(24);
+    expect(firstSlotBody.current.renewable_share_pct).toBe(24);
     expect(firstSlotBody.current.official_index).toBe("high");
 
     // Advance 20 minutes into the second 15m slot while cached entry remains hot in BoundedTtlCache
@@ -764,10 +699,10 @@ describe("world pack — /v1/maritime/port-conditions & /v1/energy/grid-carbon",
     expect(fetchCalls).toBe(1);
     const secondSlotBody = (await secondSlotRes.json()) as {
       carbon_tier: string;
-      current: { low_carbon_or_renewable_share_pct: number; official_index: string };
+      current: { renewable_share_pct: number; official_index: string };
     };
     expect(secondSlotBody.carbon_tier).toBe("LOW_CARBON_GREEN");
-    expect(secondSlotBody.current.low_carbon_or_renewable_share_pct).toBe(68);
+    expect(secondSlotBody.current.renewable_share_pct).toBe(68);
     expect(secondSlotBody.current.official_index).toBe("low");
 
     // 9. Hourly (3600s) Energy-Charts countries (e.g., GR, CH, BE) infer resolution_minutes=60,
@@ -822,24 +757,24 @@ describe("world pack — /v1/maritime/port-conditions & /v1/energy/grid-carbon",
     expect(grRes.status).toBe(200);
     const grBody = (await grRes.json()) as {
       grid: { resolution_minutes: number };
-      current: { low_carbon_or_renewable_share_pct: number };
+      current: { renewable_share_pct: number };
       optimal_window: {
         start_at: string;
         end_at: string;
         evaluated_duration_hours: number;
         expected_avg_renewable_share_pct: number;
-        improvement_unit: string;
+        improvement_vs_now_pct_points: number;
       };
     };
     expect(grBody.grid.resolution_minutes).toBe(60);
-    expect(grBody.current.low_carbon_or_renewable_share_pct).toBe(32);
+    expect(grBody.current.renewable_share_pct).toBe(32);
     expect(grBody.optimal_window.evaluated_duration_hours).toBe(2);
     expect(
       (Date.parse(grBody.optimal_window.end_at) - Date.parse(grBody.optimal_window.start_at)) /
         3_600_000,
     ).toBe(2);
     expect(grBody.optimal_window.expected_avg_renewable_share_pct).toBe(74);
-    expect(grBody.optimal_window.improvement_unit).toBe("renewable_share_percentage_points");
+    expect(grBody.optimal_window.improvement_vs_now_pct_points).toBe(40.5);
 
     const frRes = await hourlyApp.request(
       "http://localhost/v1/energy/grid-carbon?region=FR&duration_hours=1",

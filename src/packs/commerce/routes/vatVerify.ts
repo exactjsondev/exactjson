@@ -39,8 +39,15 @@ export function createVatVerifyHandler(deps: VatVerifyDeps = {}) {
     }
 
     const input = parsed.value;
-    const targetLabel =
-      input.vat?.raw ?? input.ibanRaw?.slice(0, 8) ?? input.bicRaw ?? input.leiRaw ?? "check";
+    const targetLabel = input.vat
+      ? `vat:${input.vat.isoCountry}`
+      : input.ibanRaw
+        ? `iban:${input.ibanRaw.replace(/[\s-]+/g, "").slice(0, 2).toUpperCase() || "XX"}`
+        : input.bicRaw
+          ? input.bicRaw.trim().toUpperCase().slice(0, 11)
+          : input.leiRaw
+            ? "lei:checked"
+            : "check";
     c.set("query_target", targetLabel);
 
     const waitUntil = createWaitUntil(c);

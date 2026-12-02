@@ -1944,6 +1944,80 @@ export const SWISS_CSS = `
       color: var(--ink-muted);
       max-width: 78ch;
     }
+    .footer-imprint {
+      margin-top: 0.35rem;
+      font-size: 0.8rem;
+      color: var(--ink-muted);
+    }
+    .page-hero {
+      padding: 2.5rem 2rem;
+    }
+    .no-bottom-border {
+      border-bottom: none;
+    }
+    .legal-dl {
+      display: grid;
+      grid-template-columns: minmax(160px, 240px) minmax(0, 1fr);
+      gap: 0.55rem 1.25rem;
+      margin: 0.75rem 0 0;
+    }
+    .legal-dl dt {
+      font-weight: 600;
+      color: var(--ink-primary);
+      font-size: 0.9rem;
+    }
+    .legal-dl dd {
+      margin: 0;
+      color: var(--ink-secondary);
+      font-size: 0.92rem;
+    }
+    .legal-cite {
+      font-style: normal;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+    .legal-prose {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    .legal-prose p {
+      color: var(--ink-secondary);
+      max-width: 78ch;
+    }
+    .protocol-hero {
+      padding: 2.25rem 2rem;
+    }
+    .not-found-hero {
+      padding: 3rem 2rem;
+      border-bottom: none;
+    }
+    .spec-cell-flush {
+      border-bottom: none;
+    }
+    .btn-row-xs {
+      margin-top: 0.35rem;
+    }
+    .btn-row-sm {
+      margin-top: 0.75rem;
+    }
+    .faq-answer-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    .docs-rail-label {
+      margin-bottom: 0.25rem;
+    }
+    @media (max-width: 640px) {
+      .legal-dl {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.25rem;
+      }
+      .legal-dl dd {
+        margin-bottom: 0.65rem;
+      }
+    }
     @media (pointer: coarse) {
       .footer-links a,
       .footer-link-btn {

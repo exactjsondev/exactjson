@@ -90,7 +90,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       service: "ExactJSON",
       env: "testnet",
       network: "eip155:84532",
-      version: "1.7.0",
+      version: "2.0.0",
       paused: false,
     });
 
@@ -102,36 +102,22 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(wkBody).toEqual({
       version: 1,
       resources: [
-        "GET http://localhost:8787/v1/evm/safety",
-        "GET http://localhost:8787/v1/evm/address-risk",
-        "GET http://localhost:8787/v1/defi/stablecoins-health",
-        "GET http://localhost:8787/v1/execution/quote-check",
-        "GET http://localhost:8787/v1/solana/safety",
-        "GET http://localhost:8787/v1/solana/trending",
         "GET http://localhost:8787/v1/perps/snapshot",
         "GET http://localhost:8787/v1/perps/screener",
-        "GET http://localhost:8787/v1/perps/funding-arb",
-        "GET http://localhost:8787/v1/predictions/arb",
-        "GET http://localhost:8787/v1/predictions/scanner",
-        "GET http://localhost:8787/v1/options/surface",
+        "GET http://localhost:8787/v1/execution/quote-check",
         "GET http://localhost:8787/v1/macro/liquidity",
-        "GET http://localhost:8787/v1/macro/global-rates",
         "GET http://localhost:8787/v1/oss/package-audit",
         "GET http://localhost:8787/v1/net/domain-trust",
         "GET http://localhost:8787/v1/sec/cve-triage",
-        "GET http://localhost:8787/v1/ops/cloud-status",
         "GET http://localhost:8787/v1/oss/runtime-eol",
         "GET http://localhost:8787/v1/ai/model-audit",
-        "GET http://localhost:8787/v1/net/censorship-check",
-        "GET http://localhost:8787/v1/net/web-security",
         "GET http://localhost:8787/v1/aviation/airport-delays",
+        "GET http://localhost:8787/v1/maritime/port-conditions",
         "GET http://localhost:8787/v1/space/weather-gnss",
         "GET http://localhost:8787/v1/geo/hazard-brief",
         "GET http://localhost:8787/v1/travel/destination-brief",
         "GET http://localhost:8787/v1/solar/site-window",
-        "GET http://localhost:8787/v1/maritime/port-conditions",
         "GET http://localhost:8787/v1/energy/grid-carbon",
-        "GET http://localhost:8787/v1/commerce/settlement-window",
         "GET http://localhost:8787/v1/commerce/vat-verify",
         "GET http://localhost:8787/v1/entity/company-verify",
         "GET http://localhost:8787/v1/consumer/safety-recall",
@@ -140,7 +126,6 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
         "GET http://localhost:8787/v1/science/citation-verify",
         "GET http://localhost:8787/v1/chem/hazard-profile",
         "GET http://localhost:8787/v1/bio/drug-trial-brief",
-        "GET http://localhost:8787/v1/web/archive-proof",
       ],
     });
 
@@ -170,16 +155,16 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     };
     expect(oa.openapi).toBe("3.1.0");
     expect(oa.info.title).toContain("ExactJSON");
-    expect(oa.info.version).toBe("1.7.0");
+    expect(oa.info.version).toBe("2.0.0");
     expect(oa.info.contact.email).toBe("hello@exactjson.com");
     expect(oa.info.description).toContain(DISCLAIMER);
     expect(oa.info["x-guidance"]).toContain("x402 V2");
     expect(oa.info["x-guidance"]).toContain("npx -y exactjson-mcp");
-    expect(oa.info["x-guidance"]).toContain("/v1/predictions/scanner ($0.01");
-    expect(oa.info["x-guidance"]).not.toContain("/v1/predictions/scanner ($0.015");
+    expect(oa.info["x-guidance"]).toContain("/v1/oss/package-audit ($0.01");
+    expect(oa.info["x-guidance"]).not.toContain("/v1/evm/safety");
     expect(oa.security).toEqual([]);
     const oaFull = oa as unknown as {
-      info?: { license?: { name: string; identifier: string } };
+      info?: { license?: { name: string; identifier: string }; termsOfService?: string };
       externalDocs?: { url: string };
       components?: { schemas?: { ErrorResponse?: unknown; PaymentRequiredResponse?: unknown } };
       paths: Record<
@@ -201,24 +186,24 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(limitParam?.schema.mcpType).toBeUndefined();
     expect(oaFull.info?.license?.identifier).toBe("MIT");
     expect(oaFull.info?.license?.name).toBe("MIT");
+    expect(oaFull.info?.termsOfService).toBe("http://localhost:8787/terms");
     expect(oaFull.externalDocs?.url).toBe("http://localhost:8787/docs");
     expect(oaFull.components?.schemas?.ErrorResponse).toBeDefined();
     expect(oaFull.components?.schemas?.PaymentRequiredResponse).toBeDefined();
     for (const code of ["400", "404", "405", "502", "503"]) {
       expect(
-        oaFull.paths["/v1/solana/safety"]?.get.responses[code]?.content?.["application/json"]
+        oaFull.paths["/v1/oss/package-audit"]?.get.responses[code]?.content?.["application/json"]
           ?.schema?.$ref,
       ).toBe("#/components/schemas/ErrorResponse");
     }
-    expect(oa.paths["/v1/solana/safety"]?.get["x-payment-info"].protocols).toEqual([{ x402: {} }]);
-    expect(oa.paths["/v1/solana/safety"]?.get["x-payment-info"].price.amount).toBe("0.01");
+    expect(oa.paths["/v1/oss/package-audit"]?.get["x-payment-info"].protocols).toEqual([{ x402: {} }]);
+    expect(oa.paths["/v1/oss/package-audit"]?.get["x-payment-info"].price.amount).toBe("0.01");
     expect(oa.paths["/v1/perps/snapshot"]?.get["x-payment-info"].price.amount).toBe("0.005");
-    expect(oa.paths["/v1/predictions/scanner"]?.get["x-payment-info"].price.amount).toBe("0.01");
-    expect(oa.paths["/v1/options/surface"]?.get["x-payment-info"].price.amount).toBe("0.015");
+    expect(oa.paths["/v1/perps/screener"]?.get["x-payment-info"].price.amount).toBe("0.01");
     expect(oa.paths["/v1/macro/liquidity"]?.get["x-payment-info"].price.amount).toBe("0.01");
-    expect(oa.paths["/v1/evm/safety"]?.get["x-payment-info"].price.amount).toBe("0.01");
-    expect(oa.paths["/v1/predictions/arb"]?.get["x-payment-info"].price.amount).toBe("0.02");
     expect(oa.paths["/v1/execution/quote-check"]?.get["x-payment-info"].price.amount).toBe("0.01");
+    expect(oa.paths["/v1/geo/hazard-brief"]?.get["x-payment-info"].price.amount).toBe("0.015");
+    expect(oa.paths["/v1/bio/drug-trial-brief"]?.get["x-payment-info"].price.amount).toBe("0.015");
 
     const llmsRes = await app.request("http://localhost:8787/llms.txt", {}, env);
     expect(llmsRes.status).toBe(200);
@@ -251,13 +236,12 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       authentication: { schemes: string[] };
     };
     expect(card.name).toBe("ExactJSON");
-    expect(card.version).toBe("1.7.0");
-    expect(card.description).toContain("$0.005–$0.02");
+    expect(card.version).toBe("2.0.0");
+    expect(card.description).toContain("$0.005–$0.015");
     expect(card.description.length).toBeLessThan(450);
-    const scannerSkill = card.skills.find((s) => s.id === "predictions_scanner");
-    expect(scannerSkill?.description).toContain("$0.01 USD");
-    expect(scannerSkill?.description).not.toContain("$0.015 USD");
-    expect(card.skills.length).toBe(39);
+    const pkgSkill = card.skills.find((s) => s.id === "oss_package_audit");
+    expect(pkgSkill?.description).toContain("$0.01 USD");
+    expect(card.skills.length).toBe(24);
     expect(card.authentication.schemes).toContain("x402");
 
     // Legacy A2A alias /.well-known/agent.json
@@ -294,7 +278,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       }>;
     };
     expect(mcpCard.serverInfo.name).toBe("io.github.exactjsondev/exactjson");
-    expect(mcpCard.serverInfo.version).toBe("1.7.0");
+    expect(mcpCard.serverInfo.version).toBe("2.0.0");
     expect(mcpCard.transport.type).toBe("streamable-http");
     expect(mcpCard.transport.endpoint).toBe("http://localhost:8787/mcp");
     expect(mcpCard.remotes).toEqual([
@@ -327,9 +311,9 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
         url: "http://localhost:8787/mcp/all",
       },
     ]);
-    expect(mcpCard.tools.length).toBe(15);
+    expect(mcpCard.tools.length).toBe(5);
     expect(mcpCard.tools[0]?.name).toBe("exactjson_health");
-    expect(mcpCard.tools[1]?.name).toBe("exactjson_evm_safety");
+    expect(mcpCard.tools[1]?.name).toBe("exactjson_perps_snapshot");
     // MCP server-card numeric parameter types match mcp/index.mjs Zod schemas
     const screenerTool = mcpCard.tools.find((t) => t.name === "exactjson_perps_screener");
     expect(screenerTool?.inputSchema.properties.limit?.type).toBe("integer");
@@ -376,7 +360,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(securityTxt).toMatch(/^Expires: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/m);
 
     // Path normalization matches URL-encoded and trailing-slash variants for telemetry and rejects Object.prototype keys
-    expect(getEndpointByPath("/v1/solana/%73afety")?.path).toBe("/v1/solana/safety");
+    expect(getEndpointByPath("/v1/perps/%73napshot")?.path).toBe("/v1/perps/snapshot");
     expect(getEndpointByPath("/v1/perps/snapshot/")?.path).toBe("/v1/perps/snapshot");
     expect(getEndpointByPath("toString")).toBeUndefined();
     expect(getEndpointByPath("constructor")).toBeUndefined();
@@ -399,7 +383,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       mcp: { package: string; registry_name: string; remote_url: string };
     };
     expect(jsonBody.service).toBe("ExactJSON");
-    expect(jsonBody.version).toBe("1.7.0");
+    expect(jsonBody.version).toBe("2.0.0");
     expect(jsonBody.mcp.package).toBe("exactjson-mcp");
     expect(jsonBody.mcp.registry_name).toBe("io.github.exactjsondev/exactjson");
     expect(jsonBody.mcp.remote_url).toBe("http://localhost:8787/mcp");
@@ -447,7 +431,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(htmlBrowser.headers.get("x-frame-options")).toBe("DENY");
     expect(htmlBrowser.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
     expect(htmlBrowser.headers.get("permissions-policy")).toBe(
-      "camera=(), microphone=(), geolocation=()",
+      "camera=(), microphone=(), geolocation=(), payment=()",
     );
     expect(htmlBrowser.headers.get("strict-transport-security")).toBe(
       "max-age=31536000; includeSubDomains",
@@ -457,8 +441,8 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     const html = await htmlBrowser.text();
     expect(html).toContain("ExactJSON");
     expect(html).toContain("Live, deterministic x402 APIs for AI agents");
-    expect(html).toContain("/v1/predictions/scanner");
-    expect(html).toContain("/v1/execution/quote-check?mode=perps&amp;coin=BTC");
+    expect(html).toContain("/v1/oss/package-audit");
+    expect(html).toContain("/v1/execution/quote-check?coin=BTC&amp;mode=perps");
     expect(html).toContain("$0.01");
     expect(html).toContain("npx -y exactjson-mcp");
     expect(html).toContain("hello@exactjson.com");
@@ -475,8 +459,8 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain("data-setup-generator");
     expect(html).toContain('class="faq-item"');
     expect(html).toContain('class="compare-visual"');
-    expect(html).toContain("$0.005–$0.02");
-    expect(html).not.toContain("$0.005–.02");
+    expect(html).toContain("$0.005–$0.015");
+    expect(html).not.toContain("$0.005–.015");
     expect(html).toContain("HTTP 200 settlement");
     expect(html).toContain("Per 200 OK call");
     expect(html).toContain('class="pack-card"');
@@ -1024,6 +1008,9 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
           async run() {
             expect(sql).toContain("DELETE FROM api_requests");
             if (sql.includes("outcome = 'UNSETTLED_ERROR'")) {
+              if (sql.includes("NOT IN (400, 404, 405, 503)")) {
+                return { meta: { changes: 3 } };
+              }
               expect(sql).toContain("http_status IN (400, 404, 405, 503)");
               return { meta: { changes: 5 } };
             }
@@ -1035,11 +1022,18 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     } as unknown as D1Database;
 
     const totalDeleted = await pruneOldChallengedRequests(mockDb);
-    expect(totalDeleted).toBe(54);
-    expect(boundCalls.map((c) => (c.sql.includes("outcome = 'UNSETTLED_ERROR'") ? "UNSETTLED_ERROR" : c.params[0]))).toEqual([
+    expect(totalDeleted).toBe(57);
+    expect(
+      boundCalls.map((c) => {
+        if (c.sql.includes("NOT IN (400, 404, 405, 503)")) return "UNSETTLED_ERROR_5XX";
+        if (c.sql.includes("outcome = 'UNSETTLED_ERROR'")) return "UNSETTLED_ERROR_4XX";
+        return c.params[0];
+      }),
+    ).toEqual([
       "CHALLENGED_402",
       "VERIFY_FAILED",
-      "UNSETTLED_ERROR",
+      "UNSETTLED_ERROR_4XX",
+      "UNSETTLED_ERROR_5XX",
     ]);
   });
 

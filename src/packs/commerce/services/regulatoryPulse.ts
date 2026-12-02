@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { COMMERCE_DISCLAIMER } from "../../../config/catalog/commerce";
 import type { ValidationResult } from "../../../lib/validation";
 import type {
@@ -224,6 +225,7 @@ export function computeRegulatoryPulse(
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources: ["us_federal_register"],
+      attributions: getAttributionsForSources(["us_federal_register"]),
       disclaimer: COMMERCE_DISCLAIMER,
     },
   };

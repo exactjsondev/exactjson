@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { WORLD_DISCLAIMER } from "../../../config/catalog/world";
 import { haversineKm } from "../geoMath";
 import {
@@ -352,10 +353,6 @@ export function computeAirportDelays(
     flags.push("NEARBY_ACTIVE_SIGMET");
   }
 
-  const currentDelayRiskScore = Math.max(0, Math.min(100, Math.round(score)));
-  const currentSevere =
-    (hasClosure && !isGaOnlyClosure) || hasGroundStop || currentDelayRiskScore >= 80;
-
   const forecastTaf = summarizeTafForecast(tafObj?.fcsts ?? [], flightCategory, nowMs);
   if (
     forecastTaf.trend_6h === "DETERIORATING" &&
@@ -381,14 +378,6 @@ export function computeAirportDelays(
     delayRiskTier = "NORMAL";
   }
 
-  // Future TAF risk bumps score/flags, but never auto-flips dispatch_go solely on a future forecast.
-  const dispatchGo =
-    !currentSevere &&
-    flightCategory !== "LIFR" &&
-    flightCategory !== "UNKNOWN" &&
-    !hasGroundStop &&
-    !(hasClosure && !isGaOnlyClosure);
-
   const sources = ["noaa_awc_metar", "noaa_awc_taf", "noaa_awc_isigmet"];
   if (faaStatus === "live") {
     sources.push("faa_nas");
@@ -406,7 +395,6 @@ export function computeAirportDelays(
     flight_category: flightCategory,
     delay_risk_score: delayRiskScore,
     delay_risk_tier: delayRiskTier,
-    dispatch_go: dispatchGo,
     flags,
     weather: {
       observed_at: metar?.observedAt ?? null,
@@ -446,6 +434,7 @@ export function computeAirportDelays(
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: WORLD_DISCLAIMER,
     },
   };

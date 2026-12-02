@@ -52,7 +52,7 @@ export function createPortConditionsHandler(deps: PortConditionsDeps = {}) {
 
     c.set(
       "query_target",
-      input.port ? input.port.locode : `${input.lat},${input.lon}`,
+      input.port ? input.port.locode : `coords:${input.lat.toFixed(1)},${input.lon.toFixed(1)}`,
     );
     const waitUntil = createWaitUntil(c);
     const nowMs = nowProvider();

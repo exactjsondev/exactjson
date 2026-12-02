@@ -4,7 +4,11 @@ import type { MiddlewareHandler } from "hono";
 import { CATALOG, getEndpointByPath, SERVICE_NAME, toHttpInputSchema } from "../config/catalog";
 import { hasPaymentSignatureHeader } from "../lib/headers";
 import { applyHtmlSecurityHeaders, resolveBaseUrl } from "../lib/securityHeaders";
-import { renderPaywallHtml } from "../routes/landingHtml";
+import {
+  type OperatorImprint,
+  renderPaywallHtml,
+  resolveOperatorImprint,
+} from "../routes/landingHtml";
 import type { AppBindings } from "../types";
 
 interface MemoizedX402Instance {
@@ -12,6 +16,7 @@ interface MemoizedX402Instance {
   middleware: MiddlewareHandler;
   initialized: boolean;
   initPromise: Promise<void> | null;
+  imprint: OperatorImprint;
 }
 
 const MAX_ISOLATE_INSTANCES = 4;
@@ -26,6 +31,7 @@ async function buildX402Instance(
   baseUrl: string,
   cdpApiKeyId: string | undefined,
   cdpApiKeySecret: string | undefined,
+  initialImprint: OperatorImprint,
 ): Promise<MemoizedX402Instance> {
   // Dynamic imports keep free/discovery/dashboard routes near 0ms cold-start CPU
   const [
@@ -76,6 +82,7 @@ async function buildX402Instance(
             "Inspect the base64 PAYMENT-REQUIRED header (curl -i) and retry with PAYMENT-SIGNATURE via @x402/fetch, or connect via MCP: npx -y exactjson-mcp",
           docs: `${baseUrl}/#quickstart`,
           openapi: `${baseUrl}/openapi.json`,
+          terms_of_service: `${baseUrl}/terms`,
         },
       }),
       extensions: {
@@ -91,6 +98,8 @@ async function buildX402Instance(
     };
   }
 
+  const imprintRef = { current: initialImprint };
+
   const paywallProvider: PaywallProvider = {
     generateHtml(paymentRequired: PaymentRequired): string {
       const rawRequestedUrl = paymentRequired.resource?.url || baseUrl;
@@ -105,7 +114,7 @@ async function buildX402Instance(
         canonicalRequestedUrl = baseUrl;
       }
       const matched = getEndpointByPath(pathname) ?? CATALOG[0]!;
-      return renderPaywallHtml(matched, baseUrl, network, canonicalRequestedUrl);
+      return renderPaywallHtml(matched, baseUrl, network, canonicalRequestedUrl, imprintRef.current);
     },
   };
 
@@ -117,6 +126,12 @@ async function buildX402Instance(
     middleware,
     initialized: false,
     initPromise: null,
+    get imprint() {
+      return imprintRef.current;
+    },
+    set imprint(nextImprint: OperatorImprint) {
+      imprintRef.current = nextImprint;
+    },
   };
 }
 
@@ -126,16 +141,25 @@ async function getOrCreateInstance(
   baseUrl: string,
   cdpApiKeyId: string | undefined,
   cdpApiKeySecret: string | undefined,
+  imprint: OperatorImprint,
 ): Promise<MemoizedX402Instance> {
   const cacheKey = `${network}:${payTo}:${baseUrl}`;
   const existing = isolateInstances.get(cacheKey);
   if (existing) {
+    existing.imprint = imprint;
     return existing;
   }
 
   let creating = isolateCreationPromises.get(cacheKey);
   if (!creating) {
-    creating = buildX402Instance(network, payTo, baseUrl, cdpApiKeyId, cdpApiKeySecret)
+    creating = buildX402Instance(
+      network,
+      payTo,
+      baseUrl,
+      cdpApiKeyId,
+      cdpApiKeySecret,
+      imprint,
+    )
       .then((instance) => {
         while (isolateInstances.size >= MAX_ISOLATE_INSTANCES) {
           const oldestKey = isolateInstances.keys().next().value;
@@ -304,6 +328,28 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
   const network = networkRaw as Network;
 
   const baseUrl = resolveBaseUrl(c);
+  const imprint = resolveOperatorImprint(c.env);
+
+  // Enforce Dutch Art. 3:15d BW & Handelsregisterwet gate: block paid mainnet settlement
+  // whenever statutory operator registration details are unset, while keeping unpaid 402
+  // protocol/schema discovery free ($0.00).
+  if (
+    c.env.APP_ENV === "mainnet" &&
+    !imprint.isRegistered &&
+    hasPaymentSignatureHeader(c.req.raw.headers)
+  ) {
+    c.set("cache_status", "NONE");
+    c.set("upstream_error", "COMMERCIAL_ACTIVATION_PENDING");
+    c.header("Cache-Control", "no-store");
+    return c.json(
+      {
+        error: "COMMERCIAL_ACTIVATION_PENDING",
+        message:
+          "Paid mainnet settlement is disabled pending statutory operator registration (Art. 3:15d Dutch Civil Code). Unpaid 402 schema and protocol discovery remains free ($0.00). Payment was not settled.",
+      },
+      503,
+    );
+  }
 
   let instance: MemoizedX402Instance;
   try {
@@ -313,7 +359,9 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
       baseUrl,
       c.env.CDP_API_KEY_ID,
       c.env.CDP_API_KEY_SECRET,
+      imprint,
     );
+    instance.imprint = imprint;
     await ensureInitialized(instance);
   } catch (err) {
     const detail = err instanceof Error ? err.message : "Facilitator initialization failed";
@@ -334,6 +382,7 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
   targetRes.headers.set("Cache-Control", "no-store");
   if (targetRes.status === 402) {
     targetRes.headers.set("Vary", "Accept");
+    targetRes.headers.set("Link", `<${baseUrl}/terms>; rel="terms-of-service"`);
     if (contentType.includes("text/html")) {
       applyHtmlSecurityHeaders(targetRes.headers);
     }

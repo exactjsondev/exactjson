@@ -4,7 +4,7 @@ import { UpstreamError } from "../../../lib/http";
 import { createWaitUntil } from "../../../middleware/telemetry";
 import type { AppBindings, CacheStatus } from "../../../types";
 import { fetchGdacsActiveEvents } from "../providers/gdacs";
-import { fetchFcdoTravelAdvice, fetchNagerUpcomingHolidays } from "../providers/travelFeeds";
+import { fetchFcdoTravelAdvice } from "../providers/travelFeeds";
 import { computeDestinationBrief } from "../services/destinationBrief";
 import { parseDestinationCountry } from "../validation";
 
@@ -40,17 +40,16 @@ export function createDestinationBriefHandler(deps: DestinationBriefDeps = {}) {
           error: "ADVISORY_NOT_AVAILABLE",
           message: `GOV.UK FCDO publishes foreign travel advice and does not cover domestic UK (${country.alpha2}). Payment was not settled.`,
         },
-        404
+        404,
       );
     }
 
     const waitUntil = createWaitUntil(c);
 
     try {
-      const [fcdoRes, gdacsRes, holidaysRes] = await Promise.all([
+      const [fcdoRes, gdacsRes] = await Promise.all([
         fetchFcdoTravelAdvice(country.fcdoSlug, cache, fetchImpl, waitUntil),
         fetchGdacsActiveEvents(refCache, fetchImpl, waitUntil),
-        fetchNagerUpcomingHolidays(country.alpha2, cache, fetchImpl, waitUntil),
       ]);
 
       if (fcdoRes.status === "not_found") {
@@ -61,11 +60,11 @@ export function createDestinationBriefHandler(deps: DestinationBriefDeps = {}) {
             error: "ADVISORY_NOT_AVAILABLE",
             message: `No GOV.UK FCDO foreign travel advisory page found for '${country.name}'. Payment was not settled.`,
           },
-          404
+          404,
         );
       }
 
-      const hits = [fcdoRes.cacheHit, gdacsRes.cacheHit, holidaysRes.cacheHit];
+      const hits = [fcdoRes.cacheHit, gdacsRes.cacheHit];
       const cacheStatus: CacheStatus = hits.every(Boolean)
         ? "HIT"
         : hits.some(Boolean)
@@ -73,13 +72,7 @@ export function createDestinationBriefHandler(deps: DestinationBriefDeps = {}) {
           : "MISS";
       c.set("cache_status", cacheStatus);
 
-      const body = computeDestinationBrief(
-        country,
-        fcdoRes.data,
-        gdacsRes.events,
-        holidaysRes.data,
-        nowProvider()
-      );
+      const body = computeDestinationBrief(country, fcdoRes.data, gdacsRes.events, nowProvider());
       c.set("upstream_source", body.metadata.sources.join(","));
       return c.json(body, 200);
     } catch (err) {
@@ -91,9 +84,9 @@ export function createDestinationBriefHandler(deps: DestinationBriefDeps = {}) {
           error: "UPSTREAM_UNAVAILABLE",
           upstream_error: code,
           message:
-            "Primary travel advisory or disaster feed unavailable; refusing to report destination safety status. Payment was not settled.",
+            "Primary travel advisory or disaster feed unavailable; refusing to report destination advisory status. Payment was not settled.",
         },
-        502
+        502,
       );
     }
   };

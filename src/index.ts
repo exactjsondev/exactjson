@@ -15,6 +15,7 @@ import {
   aboutPageHandler,
   agentCardHandler,
   apiCatalogHandler,
+  attributionsPageHandler,
   contactPageHandler,
   docsPageHandler,
   healthHandler,
@@ -29,9 +30,11 @@ import {
   securityTxtHandler,
   setupPageHandler,
   sitemapXmlHandler,
+  termsMarkdownFileHandler,
+  termsPageHandler,
   wellKnownX402Handler,
 } from "./routes/discovery";
-import { renderNotFoundHtml } from "./routes/landingHtml";
+import { renderNotFoundHtml, resolveOperatorImprint } from "./routes/landingHtml";
 import { createMcpHandler } from "./routes/mcp";
 import type { AppBindings, Env } from "./types";
 
@@ -56,6 +59,7 @@ const x402Cors = cors({
     "PAYMENT-RESPONSE",
     "X-PAYMENT-RESPONSE",
     "EXTENSION-RESPONSES",
+    "Link",
   ],
   maxAge: 86400,
 });
@@ -104,7 +108,10 @@ app.get("/docs", docsPageHandler);
 app.get("/pricing", pricingPageHandler);
 app.get("/about", aboutPageHandler);
 app.get("/contact", contactPageHandler);
+app.get("/terms", termsPageHandler);
+app.get("/terms.md", termsMarkdownFileHandler);
 app.get("/privacy", privacyPageHandler);
+app.get("/attributions", attributionsPageHandler);
 app.get("/health", healthHandler);
 app.get("/robots.txt", robotsTxtHandler);
 app.get("/sitemap.xml", sitemapXmlHandler);
@@ -168,7 +175,7 @@ app.notFound((c) => {
 
   if (format === "html") {
     applyHtmlSecurityHeaders(c);
-    return c.html(renderNotFoundHtml(baseUrl, path), 404);
+    return c.html(renderNotFoundHtml(baseUrl, path, resolveOperatorImprint(c.env)), 404);
   }
 
   if (format === "markdown") {
@@ -185,6 +192,9 @@ app.notFound((c) => {
       `- [Setup Guide](${baseUrl}/setup)`,
       `- [API Docs](${baseUrl}/docs)`,
       `- [Pricing](${baseUrl}/pricing)`,
+      `- [Terms of Service](${baseUrl}/terms)`,
+      `- [Privacy](${baseUrl}/privacy)`,
+      `- [Data Attributions](${baseUrl}/attributions)`,
       `- [llms.txt](${baseUrl}/llms.txt)`,
       `- [OpenAPI 3.1](${baseUrl}/openapi.json)`,
       `- [Sitemap](${baseUrl}/sitemap.xml)`,
@@ -203,6 +213,9 @@ app.notFound((c) => {
         setup: `${baseUrl}/setup`,
         docs: `${baseUrl}/docs`,
         pricing: `${baseUrl}/pricing`,
+        terms: `${baseUrl}/terms`,
+        privacy: `${baseUrl}/privacy`,
+        attributions: `${baseUrl}/attributions`,
         x402: `${baseUrl}/.well-known/x402`,
         openapi: `${baseUrl}/openapi.json`,
         llms: `${baseUrl}/llms.txt`,
@@ -229,6 +242,7 @@ app.onError((err, c) => {
 const RETENTION_DAYS_402 = 7;
 const RETENTION_DAYS_VERIFY_FAILED = 14;
 const RETENTION_DAYS_NON_REVENUE_ERROR = 30;
+const RETENTION_DAYS_SERVER_ERROR = 90;
 const PRUNE_BATCH_LIMIT = 5000;
 const MAX_PRUNE_ITERATIONS = 4;
 
@@ -240,8 +254,11 @@ export async function pruneOldChallengedRequests(db: Env["DB"]): Promise<number>
   const cutoffNonRevenueError = new Date(
     Date.now() - RETENTION_DAYS_NON_REVENUE_ERROR * 24 * 60 * 60 * 1000,
   ).toISOString();
+  const cutoffServerError = new Date(
+    Date.now() - RETENTION_DAYS_SERVER_ERROR * 24 * 60 * 60 * 1000,
+  ).toISOString();
 
-  // Covering index scan on idx_api_requests_outcome_created via rowid; SETTLED revenue and 500/502 outage rows are kept
+  // Covering index scan on idx_api_requests_outcome_created via rowid; SETTLED fiscal rows are retained per Art. 52(4) AWR
   const deleteOutcomeSql = `DELETE FROM api_requests
        WHERE rowid IN (
          SELECT rowid FROM api_requests
@@ -250,7 +267,7 @@ export async function pruneOldChallengedRequests(db: Env["DB"]): Promise<number>
          LIMIT ?
        )`;
 
-  // Uses partial covering index idx_api_requests_unsettled_prune without scanning retained 500/502 rows
+  // Uses partial covering index idx_api_requests_unsettled_prune for 4xx/503 non-revenue rows (> 30d)
   const deleteNonRevenueErrorSql = `DELETE FROM api_requests
        WHERE rowid IN (
          SELECT rowid FROM api_requests
@@ -259,21 +276,37 @@ export async function pruneOldChallengedRequests(db: Env["DB"]): Promise<number>
          LIMIT ?
        )`;
 
+  // Prunes 500/502 outage diagnostic rows after 90 days for GDPR storage limitation
+  const deleteServerErrorSql = `DELETE FROM api_requests
+       WHERE rowid IN (
+         SELECT rowid FROM api_requests
+         WHERE outcome = 'UNSETTLED_ERROR' AND http_status NOT IN (400, 404, 405, 503) AND created_at < ?
+         ORDER BY created_at ASC
+         LIMIT ?
+       )`;
+
   let totalDeleted = 0;
   for (let i = 0; i < MAX_PRUNE_ITERATIONS; i += 1) {
-    const [res402, resVerify, resNonRevErr] = await Promise.all([
+    const [res402, resVerify, resNonRevErr, resSrvErr] = await Promise.all([
       db.prepare(deleteOutcomeSql).bind("CHALLENGED_402", cutoff402, PRUNE_BATCH_LIMIT).run(),
       db.prepare(deleteOutcomeSql).bind("VERIFY_FAILED", cutoffVerifyFailed, PRUNE_BATCH_LIMIT).run(),
       db
         .prepare(deleteNonRevenueErrorSql)
         .bind(cutoffNonRevenueError, PRUNE_BATCH_LIMIT)
         .run(),
+      db.prepare(deleteServerErrorSql).bind(cutoffServerError, PRUNE_BATCH_LIMIT).run(),
     ]);
     const c402 = Number(res402.meta?.changes ?? 0);
     const cVer = Number(resVerify.meta?.changes ?? 0);
     const cErr = Number(resNonRevErr.meta?.changes ?? 0);
-    totalDeleted += c402 + cVer + cErr;
-    if (c402 < PRUNE_BATCH_LIMIT && cVer < PRUNE_BATCH_LIMIT && cErr < PRUNE_BATCH_LIMIT) {
+    const cSrv = Number(resSrvErr.meta?.changes ?? 0);
+    totalDeleted += c402 + cVer + cErr + cSrv;
+    if (
+      c402 < PRUNE_BATCH_LIMIT &&
+      cVer < PRUNE_BATCH_LIMIT &&
+      cErr < PRUNE_BATCH_LIMIT &&
+      cSrv < PRUNE_BATCH_LIMIT
+    ) {
       break;
     }
   }
@@ -296,7 +329,7 @@ export default {
         .then((deleted) => {
           if (deleted > 0) {
             console.log(
-              `Pruned ${deleted} unpaid rows (CHALLENGED_402 > ${RETENTION_DAYS_402}d, VERIFY_FAILED > ${RETENTION_DAYS_VERIFY_FAILED}d, non-revenue UNSETTLED_ERROR > ${RETENTION_DAYS_NON_REVENUE_ERROR}d)`,
+              `Pruned ${deleted} unpaid rows (CHALLENGED_402 > ${RETENTION_DAYS_402}d, VERIFY_FAILED > ${RETENTION_DAYS_VERIFY_FAILED}d, 4xx/503 > ${RETENTION_DAYS_NON_REVENUE_ERROR}d, 5xx > ${RETENTION_DAYS_SERVER_ERROR}d)`,
             );
           }
         })

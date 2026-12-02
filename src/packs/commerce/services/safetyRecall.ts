@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { COMMERCE_DISCLAIMER } from "../../../config/catalog/commerce";
 import type { NormalizedRecallItem, RecallSeverity } from "../providers/recallFeeds";
 import type { ParsedSafetyRecallInput } from "../validation";
@@ -89,9 +90,13 @@ export function computeSafetyRecall(input: ComputeSafetyRecallInput) {
     }
   }
 
-  let recallGate: "CLEAR" | "HISTORICAL_RECALLS" | "ACTIVE_RECALL_ALERT" = "CLEAR";
+  let usRecallMatchStatus:
+    | "NO_US_MATCHES_FOUND"
+    | "HISTORICAL_MATCHES"
+    | "ACTIVE_OR_RECENT_MATCHES" = "NO_US_MATCHES_FOUND";
   if (scored.length > 0) {
-    recallGate = ongoingOrRecentCount > 0 ? "ACTIVE_RECALL_ALERT" : "HISTORICAL_RECALLS";
+    usRecallMatchStatus =
+      ongoingOrRecentCount > 0 ? "ACTIVE_OR_RECENT_MATCHES" : "HISTORICAL_MATCHES";
   }
 
   const flags: string[] = [];
@@ -116,8 +121,7 @@ export function computeSafetyRecall(input: ComputeSafetyRecallInput) {
       brand: query.brand,
       category: query.category,
     },
-    recall_gate: recallGate,
-    listing_clear: recallGate === "CLEAR",
+    us_recall_match_status: usRecallMatchStatus,
     highest_severity: highestSeverity,
     flags,
     counts: {
@@ -134,6 +138,7 @@ export function computeSafetyRecall(input: ComputeSafetyRecallInput) {
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: COMMERCE_DISCLAIMER,
     },
   };

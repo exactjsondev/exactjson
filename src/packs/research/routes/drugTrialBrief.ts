@@ -1,20 +1,26 @@
 import type { Context } from "hono";
-import { type BoundedTtlCache, isolateCache } from "../../../lib/cache";
+import { type BoundedTtlCache, isolateCache, referenceCache } from "../../../lib/cache";
 import { UpstreamError } from "../../../lib/http";
 import { createWaitUntil } from "../../../middleware/telemetry";
 import type { AppBindings, CacheStatus } from "../../../types";
-import { fetchClinicalTrials, fetchRxNormDrugSummary } from "../providers/trialFeeds";
+import {
+  fetchClinicalTrials,
+  fetchClinicalTrialsVersion,
+  fetchRxNormDrugSummary,
+} from "../providers/trialFeeds";
 import { computeDrugTrialBrief } from "../services/drugTrialBrief";
 import { parseDrugTrialInput } from "../validation";
 
 export interface DrugTrialBriefDeps {
   cache?: BoundedTtlCache;
+  referenceCache?: BoundedTtlCache;
   fetchImpl?: typeof fetch;
   nowMs?: () => number;
 }
 
 export function createDrugTrialBriefHandler(deps: DrugTrialBriefDeps = {}) {
   const cache = deps.cache ?? isolateCache;
+  const refCache = deps.referenceCache ?? deps.cache ?? referenceCache;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const nowProvider = deps.nowMs ?? (() => Date.now());
 
@@ -39,11 +45,12 @@ export function createDrugTrialBriefHandler(deps: DrugTrialBriefDeps = {}) {
     const waitUntil = createWaitUntil(c);
     const currentNowMs = nowProvider();
     try {
-      const [trialsRes, initialRxRes] = await Promise.all([
+      const [trialsRes, initialRxRes, ctgovDataTimestamp] = await Promise.all([
         fetchClinicalTrials(input, cache, fetchImpl, waitUntil, currentNowMs),
         input.drug
           ? fetchRxNormDrugSummary(input.drug, cache, fetchImpl, waitUntil)
           : Promise.resolve(null),
+        fetchClinicalTrialsVersion(refCache, fetchImpl, waitUntil),
       ]);
 
       if (trialsRes.data.notFound) {
@@ -104,6 +111,7 @@ export function createDrugTrialBriefHandler(deps: DrugTrialBriefDeps = {}) {
         trials: trialsRes.data,
         rxnorm: rxRes ? rxRes.data : null,
         sources,
+        upstreamDataTimestamp: ctgovDataTimestamp,
         nowMs: currentNowMs,
       });
       c.set("upstream_source", sources.join(","));

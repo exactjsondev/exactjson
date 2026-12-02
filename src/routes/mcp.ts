@@ -19,7 +19,7 @@ import {
 } from "../lib/securityHeaders";
 import { markMcpInternalRequest } from "../lib/transport";
 import type { AppBindings, Env } from "../types";
-import { renderMcpGuideHtml } from "./landingHtml";
+import { renderMcpGuideHtml, resolveOperatorImprint } from "./landingHtml";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in this file to keep free MCP calls near 0ms cold start.
 
@@ -416,6 +416,7 @@ async function handlePaidToolCall(
       method: "GET",
       headers,
     }),
+    c.req.raw,
   );
 
   const res = await dispatchInternal(internalReq, c.env, safeExecutionCtx(c));
@@ -691,7 +692,15 @@ export function createMcpHandler(
     if (c.req.method === "GET" && prefersHtml(c.req.header("accept"))) {
       applyHtmlSecurityHeaders(c);
       const toolCount = 1 + getPackEndpoints(packCtx.packs, catalogEntries).length;
-      return c.html(renderMcpGuideHtml(resolveBaseUrl(c), packCtx.mcpPath, toolCount), 405);
+      return c.html(
+        renderMcpGuideHtml(
+          resolveBaseUrl(c),
+          packCtx.mcpPath,
+          toolCount,
+          resolveOperatorImprint(c.env),
+        ),
+        405,
+      );
     }
 
     return c.json(

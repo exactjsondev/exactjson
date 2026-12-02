@@ -6,7 +6,7 @@ import {
   extractPaymentResponse,
   hasPaymentSignatureHeader,
 } from "../lib/headers";
-import { detectRequestTransport } from "../lib/transport";
+import { detectRequestTransport, getMcpOuterRequest } from "../lib/transport";
 import type { AppBindings, RequestOutcome } from "../types";
 
 export function classifyOutcome(
@@ -64,6 +64,31 @@ function truncate(val: string | null | undefined, maxLen: number): string | null
   const trimmed = val.trim();
   if (!trimmed) return null;
   return trimmed.length <= maxLen ? trimmed : trimmed.slice(0, maxLen);
+}
+
+const ISO_COUNTRY_CODE_RE = /^[A-Z]{2}$/;
+const NON_GEO_CF_COUNTRIES = new Set(["XX", "T1"]);
+
+function parseIsoCountryCode(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const upper = raw.trim().toUpperCase();
+  if (!ISO_COUNTRY_CODE_RE.test(upper) || NON_GEO_CF_COUNTRIES.has(upper)) {
+    return null;
+  }
+  return upper;
+}
+
+/**
+ * Extracts coarse ISO-3166 alpha-2 country code from Cloudflare `request.cf.country`,
+ * falling back to the outer HTTP Request for internally dispatched MCP tool calls.
+ * Stored strictly on SETTLED rows as minimal EU VAT location evidence (no raw IPs).
+ */
+export function extractPayerCountry(req: Request): string | null {
+  const direct = parseIsoCountryCode((req as Request & { cf?: { country?: unknown } }).cf?.country);
+  if (direct) return direct;
+  const outer = getMcpOuterRequest(req);
+  if (!outer) return null;
+  return parseIsoCountryCode((outer as Request & { cf?: { country?: unknown } }).cf?.country);
 }
 
 /**
@@ -163,7 +188,6 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
   const startMs = Date.now();
   const transport = detectRequestTransport(c.req.raw);
   const hadPaymentHeader = hasPaymentSignatureHeader(c.req.raw.headers);
-  const rawTarget = truncate(c.req.query(endpoint.queryParamName), 128);
 
   await next();
 
@@ -174,12 +198,14 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
   const outcome = classifyOutcome(httpStatus, hadPaymentHeader, paymentResponse);
   const explicitError = c.get("upstream_error");
 
-  // Skip D1 writes for unauthenticated rejected probes (paused/unavailable 503, signed HEAD 405, oversized payment header 400)
+  // Skip D1 writes for unauthenticated rejected probes (paused/unavailable/pending 503, signed HEAD 405, oversized payment header 400)
   if (
     httpStatus === 405 ||
     explicitError === "PAYMENT_HEADER_TOO_LARGE" ||
     (httpStatus === 503 &&
-      (explicitError === "SERVICE_PAUSED" || explicitError === "SERVICE_CONTROL_UNAVAILABLE"))
+      (explicitError === "SERVICE_PAUSED" ||
+        explicitError === "SERVICE_CONTROL_UNAVAILABLE" ||
+        explicitError === "COMMERCIAL_ACTIVATION_PENDING"))
   ) {
     return;
   }
@@ -194,7 +220,8 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
 
   const extensionResponses = truncate(extractExtensionResponses(res.headers), 2048);
 
-  const queryTarget = truncate(c.get("query_target") ?? rawTarget, 128);
+  // Only persist route-validated, PII-scrubbed query targets (never raw unpaid 402/400 query strings)
+  const queryTarget = truncate(c.get("query_target"), 128);
   const cacheStatus = c.get("cache_status") ?? null;
   const upstreamSource = truncate(c.get("upstream_source"), 64);
   const paymentRequired =
@@ -210,6 +237,7 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
 
   const priceUsd = outcome === "SETTLED" ? endpoint.priceUsd : 0;
   const payerAddress = paymentResponse?.payer ?? null;
+  const payerCountry = outcome === "SETTLED" ? extractPayerCountry(c.req.raw) : null;
   const txHash = paymentResponse?.transaction ?? paymentResponse?.txHash ?? null;
   const network = paymentResponse?.network ?? c.env.X402_NETWORK ?? "unknown";
 
@@ -224,9 +252,9 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
         .prepare(
           `INSERT INTO api_requests (
             id, created_at, endpoint, query_target, http_status, outcome,
-            price_usd, network, payer_address, tx_hash, cache_status,
+            price_usd, network, payer_address, payer_country, tx_hash, cache_status,
             upstream_source, upstream_error, extension_responses, latency_ms, transport
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           generateRequestId(),
@@ -238,6 +266,7 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
           priceUsd,
           network,
           payerAddress,
+          payerCountry,
           txHash,
           cacheStatus,
           upstreamSource,

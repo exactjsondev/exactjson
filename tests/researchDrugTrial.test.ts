@@ -40,6 +40,16 @@ describe("bio/drug-trial-brief validation, catalyst ranking & RxNorm enrichment"
     const mockFetch: typeof fetch = async (input) => {
       const url = String(input);
 
+      if (url.includes("clinicaltrials.gov/api/v2/version")) {
+        return new Response(
+          JSON.stringify({
+            apiVersion: "2.0.5",
+            dataTimestamp: "2026-11-27T18:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
       if (url.includes("clinicaltrials.gov/api/v2/studies?filter.overallStatus=") && url.includes("semaglutide")) {
         return new Response(
           JSON.stringify({
@@ -142,24 +152,15 @@ describe("bio/drug-trial-brief validation, catalyst ranking & RxNorm enrichment"
                 {
                   minConcept: { rxcui: "1991302", name: "semaglutide", tty: "IN" },
                   rxclassMinConceptItem: {
-                    classId: "A10BJ",
-                    className: "Glucagon-like peptide-1 (GLP-1) analogues",
-                    classType: "ATC1-4",
+                    classId: "N0000181842",
+                    className: "GLP-1 Receptor Agonist",
+                    classType: "EPC",
                   },
-                },
-                {
-                  minConcept: { rxcui: "1991302", name: "semaglutide", tty: "IN" },
-                  rxclassMinConceptItem: {
-                    classId: "D013964",
-                    className: "Thyroid Neoplasms",
-                    classType: "DISEASE",
-                  },
-                  rela: "ci_with",
                 },
               ],
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -222,8 +223,7 @@ describe("bio/drug-trial-brief validation, catalyst ranking & RxNorm enrichment"
         normalized: boolean;
         rxcui: string;
         brand_names: string[];
-        atc_classes: Array<{ code: string }>;
-        contraindications: string[];
+        mechanism_or_pharmacologic_classes: string[];
       };
       pipeline_summary: {
         phase3_count: number;
@@ -232,13 +232,24 @@ describe("bio/drug-trial-brief validation, catalyst ranking & RxNorm enrichment"
       };
       upcoming_catalysts: Array<{ nct_id: string; primary_outcome: string }>;
       flags: string[];
+      metadata: {
+        upstream_data_timestamp: string | null;
+        modifications_summary: string;
+        attributions: unknown[];
+      };
     };
 
     expect(body.drug_normalization.normalized).toBe(true);
     expect(body.drug_normalization.rxcui).toBe("1991302");
     expect(body.drug_normalization.brand_names).toEqual(["Ozempic", "Wegovy"]);
-    expect(body.drug_normalization.atc_classes[0]?.code).toBe("A10BJ");
-    expect(body.drug_normalization.contraindications).toContain("Thyroid Neoplasms");
+    expect(body.drug_normalization.mechanism_or_pharmacologic_classes).toContain(
+      "GLP-1 Receptor Agonist",
+    );
+    expect("atc_classes" in body.drug_normalization).toBe(false);
+    expect("contraindications" in body.drug_normalization).toBe(false);
+    expect(body.metadata.upstream_data_timestamp).toBe("2026-11-27T18:00:00Z");
+    expect(body.metadata.modifications_summary).toContain("ClinicalTrials.gov");
+    expect(body.metadata.attributions.length).toBeGreaterThan(0);
 
     // Upcoming Phase 3 Dec 2026 catalyst ranked #1 ahead of stale 2022 record
     expect(body.upcoming_catalysts[0]?.nct_id).toBe("NCT06000002");

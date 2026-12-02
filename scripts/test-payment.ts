@@ -5,9 +5,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 const MAX_SPEND_USD = "$0.05";
 const MAX_USDC_ATOMIC = 50_000n; // $0.05 in 6-decimal USDC
 const DEFAULT_BASE_URL = "http://127.0.0.1:8787";
-const TEST_SOL_MINT = "So11111111111111111111111111111111111111112";
 const TEST_PERP_COIN = "BTC";
-const TEST_BASE_WETH = "0x4200000000000000000000000000000000000006";
 
 function getExplorerTxUrl(network: string | undefined, txHash: string | undefined): string | null {
   if (!txHash) return null;
@@ -151,16 +149,6 @@ async function main() {
 
   const targets: Array<{ key: string; label: string; url: string }> = [
     {
-      key: "safety",
-      label: "Solana Safety ($0.01)",
-      url: `${baseUrl}/v1/solana/safety?mint=${TEST_SOL_MINT}`,
-    },
-    {
-      key: "trending",
-      label: "Solana Trending Safe ($0.015)",
-      url: `${baseUrl}/v1/solana/trending?limit=3`,
-    },
-    {
       key: "perps",
       label: "Hyperliquid Perps Snapshot ($0.005)",
       url: `${baseUrl}/v1/perps/snapshot?coin=${TEST_PERP_COIN}`,
@@ -171,44 +159,14 @@ async function main() {
       url: `${baseUrl}/v1/perps/screener?limit=5`,
     },
     {
-      key: "arb",
-      label: "Cross-Venue Funding Arb ($0.015)",
-      url: `${baseUrl}/v1/perps/funding-arb?limit=5`,
-    },
-    {
-      key: "predictions",
-      label: "Predictions Scanner ($0.01)",
-      url: `${baseUrl}/v1/predictions/scanner?limit=5`,
-    },
-    {
-      key: "options",
-      label: "Deribit Options Surface ($0.015)",
-      url: `${baseUrl}/v1/options/surface?currency=BTC`,
+      key: "quote_check",
+      label: "Execution Quote-Check Perps BTC ($0.01)",
+      url: `${baseUrl}/v1/execution/quote-check?coin=${TEST_PERP_COIN}`,
     },
     {
       key: "macro",
       label: "US Macro Liquidity ($0.01)",
       url: `${baseUrl}/v1/macro/liquidity?lookback_obs=5`,
-    },
-    {
-      key: "evm_safety",
-      label: "EVM Safety Base WETH ($0.01)",
-      url: `${baseUrl}/v1/evm/safety?address=${TEST_BASE_WETH}&chain=base`,
-    },
-    {
-      key: "predictions_arb",
-      label: "Predictions Cross-Venue Arb ($0.02)",
-      url: `${baseUrl}/v1/predictions/arb?min_spread_bps=0&limit=5`,
-    },
-    {
-      key: "quote_check",
-      label: "Execution Quote-Check Perps BTC ($0.01)",
-      url: `${baseUrl}/v1/execution/quote-check?mode=perps&coin=${TEST_PERP_COIN}`,
-    },
-    {
-      key: "macro_global_rates",
-      label: "Global Central Bank Policy Rates ($0.01)",
-      url: `${baseUrl}/v1/macro/global-rates?base=USD&group=all`,
     },
     {
       key: "oss_package_audit",
@@ -226,11 +184,6 @@ async function main() {
       url: `${baseUrl}/v1/sec/cve-triage?cve=CVE-2024-3094`,
     },
     {
-      key: "ops_cloud_status",
-      label: "Cloud Status All Providers ($0.005)",
-      url: `${baseUrl}/v1/ops/cloud-status?providers=all`,
-    },
-    {
       key: "oss_runtime_eol",
       label: "Runtime EOL Node.js 20 ($0.005)",
       url: `${baseUrl}/v1/oss/runtime-eol?product=nodejs&cycle=20`,
@@ -241,14 +194,14 @@ async function main() {
       url: `${baseUrl}/v1/ai/model-audit?model=Qwen/Qwen2.5-7B-Instruct`,
     },
     {
-      key: "net_censorship_check",
-      label: "Censorship Check telegram.org IR ($0.01)",
-      url: `${baseUrl}/v1/net/censorship-check?domain=telegram.org&country=IR&days=7`,
-    },
-    {
       key: "aviation_airport_delays",
       label: "Aviation Airport Delays JFK ($0.01)",
       url: `${baseUrl}/v1/aviation/airport-delays?airport=JFK`,
+    },
+    {
+      key: "maritime_port_conditions",
+      label: "Maritime Port Conditions Rotterdam ($0.01)",
+      url: `${baseUrl}/v1/maritime/port-conditions?port=NLRTM`,
     },
     {
       key: "space_weather_gnss",
@@ -271,9 +224,9 @@ async function main() {
       url: `${baseUrl}/v1/solar/site-window?lat=52.3676&lon=4.9041`,
     },
     {
-      key: "commerce_settlement_window",
-      label: "Cross-Border Settlement Window US->JP ($0.01)",
-      url: `${baseUrl}/v1/commerce/settlement-window?from=US&to=JP`,
+      key: "energy_grid_carbon",
+      label: "EU Grid Carbon & Renewables DE ($0.005)",
+      url: `${baseUrl}/v1/energy/grid-carbon?region=DE`,
     },
     {
       key: "commerce_vat_verify",
@@ -291,6 +244,16 @@ async function main() {
       url: `${baseUrl}/v1/consumer/safety-recall?query=stroller&category=consumer`,
     },
     {
+      key: "gov_regulatory_pulse",
+      label: "Federal Register Regulatory Pulse AI ($0.01)",
+      url: `${baseUrl}/v1/gov/regulatory-pulse?query=artificial%20intelligence`,
+    },
+    {
+      key: "macro_country_risk",
+      label: "Sovereign Country Risk Netherlands ($0.01)",
+      url: `${baseUrl}/v1/macro/country-risk?country=NL`,
+    },
+    {
       key: "science_citation_verify",
       label: "Science Citation Verify AlphaFold ($0.005)",
       url: `${baseUrl}/v1/science/citation-verify?doi=10.1038%2Fs41586-021-03819-2`,
@@ -305,85 +268,26 @@ async function main() {
       label: "Bio Drug Trial Brief Semaglutide ($0.015)",
       url: `${baseUrl}/v1/bio/drug-trial-brief?drug=semaglutide`,
     },
-    {
-      key: "defi_stablecoins_health",
-      label: "DeFi Stablecoins Health USDC ($0.01)",
-      url: `${baseUrl}/v1/defi/stablecoins-health?symbol=USDC`,
-    },
-    {
-      key: "evm_address_risk",
-      label: "EVM Address Risk Base WETH ($0.01)",
-      url: `${baseUrl}/v1/evm/address-risk?address=${TEST_BASE_WETH}&chain=base`,
-    },
-    {
-      key: "net_web_security",
-      label: "Web Security Posture stripe.com ($0.01)",
-      url: `${baseUrl}/v1/net/web-security?domain=stripe.com`,
-    },
-    {
-      key: "web_archive_proof",
-      label: "Wayback Archive Proof stripe.com ($0.005)",
-      url: `${baseUrl}/v1/web/archive-proof?url=stripe.com`,
-    },
-    {
-      key: "gov_regulatory_pulse",
-      label: "Federal Register Regulatory Pulse AI ($0.01)",
-      url: `${baseUrl}/v1/gov/regulatory-pulse?query=artificial%20intelligence`,
-    },
-    {
-      key: "macro_country_risk",
-      label: "Sovereign Country Risk Netherlands ($0.01)",
-      url: `${baseUrl}/v1/macro/country-risk?country=NL`,
-    },
-    {
-      key: "maritime_port_conditions",
-      label: "Maritime Port Conditions Rotterdam ($0.01)",
-      url: `${baseUrl}/v1/maritime/port-conditions?port=NLRTM`,
-    },
-    {
-      key: "energy_grid_carbon",
-      label: "Grid Carbon Intensity UK ($0.005)",
-      url: `${baseUrl}/v1/energy/grid-carbon?region=GB`,
-    },
   ];
 
-  const marketsKeys = new Set([
-    "safety",
-    "trending",
-    "perps",
-    "screener",
-    "arb",
-    "predictions",
-    "options",
-    "macro",
-    "evm_safety",
-    "predictions_arb",
-    "quote_check",
-    "macro_global_rates",
-    "defi_stablecoins_health",
-    "evm_address_risk",
-  ]);
+  const marketsKeys = new Set(["perps", "screener", "quote_check", "macro"]);
   const securityKeys = new Set([
     "oss_package_audit",
     "net_domain_trust",
     "sec_cve_triage",
-    "ops_cloud_status",
     "oss_runtime_eol",
     "ai_model_audit",
-    "net_censorship_check",
-    "net_web_security",
   ]);
   const worldKeys = new Set([
     "aviation_airport_delays",
+    "maritime_port_conditions",
     "space_weather_gnss",
     "geo_hazard_brief",
     "travel_destination_brief",
     "solar_site_window",
-    "maritime_port_conditions",
     "energy_grid_carbon",
   ]);
   const commerceKeys = new Set([
-    "commerce_settlement_window",
     "commerce_vat_verify",
     "entity_company_verify",
     "consumer_safety_recall",
@@ -394,7 +298,6 @@ async function main() {
     "science_citation_verify",
     "chem_hazard_profile",
     "bio_drug_trial_brief",
-    "web_archive_proof",
   ]);
   const selected =
     onlyTarget === "all"
@@ -411,7 +314,7 @@ async function main() {
                 ? targets.filter((t) => researchKeys.has(t.key))
                 : onlyTarget
                   ? targets.filter((t) => t.key === onlyTarget)
-                  : targets.filter((t) => t.key === "safety" || t.key === "perps");
+                  : targets.filter((t) => t.key === "oss_package_audit" || t.key === "perps");
 
   if (selected.length === 0) {
     throw new Error(

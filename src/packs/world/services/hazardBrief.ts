@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { WORLD_DISCLAIMER } from "../../../config/catalog/world";
 import { haversineKm } from "../geoMath";
 import type { SlimGdacsEvent } from "../providers/gdacs";
@@ -204,6 +205,7 @@ export function computeHazardBrief(
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: WORLD_DISCLAIMER,
     },
   };

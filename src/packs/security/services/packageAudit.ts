@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { SECURITY_DISCLAIMER } from "../../../config/catalog/security";
 import type { PackageRawBundle } from "../providers/ossSupplyChain";
 import type { PackageEcosystem } from "../validation";
@@ -132,6 +133,7 @@ export function computePackageAudit(
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources: bundle.sources,
+      attributions: getAttributionsForSources(bundle.sources),
       disclaimer: SECURITY_DISCLAIMER,
     },
   };

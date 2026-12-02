@@ -14,18 +14,6 @@ export interface SlimFcdoAdvisory {
   };
 }
 
-export interface PublicHolidayItem {
-  date: string;
-  name: string;
-  localName: string | null;
-  global: boolean;
-}
-
-export interface HolidayBrief {
-  supported: boolean;
-  upcoming: PublicHolidayItem[];
-}
-
 export function stripHtmlSnippet(html: unknown, maxLen: number = 220): string | null {
   if (typeof html !== "string" || html.trim().length === 0) return null;
   // Linear tag stripper (avoids catastrophic regex backtracking on 95 KB GOV.UK HTML bodies)
@@ -66,7 +54,7 @@ export async function fetchFcdoTravelAdvice(
   slug: string,
   cache: BoundedTtlCache = isolateCache,
   fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
+  waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<
   | { status: "not_found"; cacheHit: boolean }
   | { status: "ok"; data: SlimFcdoAdvisory; cacheHit: boolean }
@@ -88,16 +76,21 @@ export async function fetchFcdoTravelAdvice(
           timeoutMs: 5000,
           allow404: true,
           fetchImpl,
-        }
+        },
       );
 
       if (res.status === "not_found") {
         return { status: "not_found" };
       }
 
-      if (!res.data?.details && res.data?.schema_name === "redirect" && Array.isArray(res.data.redirects)) {
+      if (
+        !res.data?.details &&
+        res.data?.schema_name === "redirect" &&
+        Array.isArray(res.data.redirects)
+      ) {
         const dest = (res.data.redirects[0] as { destination?: unknown } | undefined)?.destination;
-        const m = typeof dest === "string" ? /^\/foreign-travel-advice\/([a-z0-9-]+)\/?$/.exec(dest) : null;
+        const m =
+          typeof dest === "string" ? /^\/foreign-travel-advice\/([a-z0-9-]+)\/?$/.exec(dest) : null;
         if (m?.[1] && m[1] !== resolvedSlug) {
           resolvedSlug = m[1];
           res = await fetchJsonWithTimeout<Record<string, unknown>>(
@@ -107,7 +100,7 @@ export async function fetchFcdoTravelAdvice(
               timeoutMs: 5000,
               allow404: true,
               fetchImpl,
-            }
+            },
           );
           if (res.status === "not_found") {
             return { status: "not_found" };
@@ -120,7 +113,11 @@ export async function fetchFcdoTravelAdvice(
           ? (res.data.details as Record<string, unknown>)
           : null;
       if (!details) {
-        throw new UpstreamError("GOVUK_FCDO", "FCDO_BAD_SCHEMA", "Invalid GOV.UK FCDO Content API payload");
+        throw new UpstreamError(
+          "GOVUK_FCDO",
+          "FCDO_BAD_SCHEMA",
+          "Invalid GOV.UK FCDO Content API payload",
+        );
       }
 
       const alertStatus = Array.isArray(details.alert_status)
@@ -172,56 +169,4 @@ export async function fetchFcdoTravelAdvice(
     return { status: "not_found", cacheHit };
   }
   return { status: "ok", data: value.data, cacheHit };
-}
-
-export async function fetchNagerUpcomingHolidays(
-  alpha2: string,
-  cache: BoundedTtlCache = isolateCache,
-  fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
-): Promise<{ data: HolidayBrief; cacheHit: boolean }> {
-  const { value, cacheHit } = await withTwoTierCache<HolidayBrief>({
-    key: `world:nager:next:${alpha2}`,
-    ttlMs: TTL_MS.TRAVEL_HOLIDAYS,
-    cache,
-    waitUntil,
-    fetcher: async () => {
-      const res = await fetchJsonWithTimeout<unknown[] | null>(
-        `https://date.nager.at/api/v3/NextPublicHolidays/${encodeURIComponent(alpha2)}`,
-        {
-          provider: "NAGER_DATE",
-          timeoutMs: 4500,
-          allow404: true,
-          empty204Value: null,
-          fetchImpl,
-        }
-      );
-
-      // Nager.Date returns 204 No Content (or 404) for countries outside its ~115-country catalog (e.g., IN, TH, AE)
-      if (res.status === "not_found" || res.data === null) {
-        return { supported: false, upcoming: [] };
-      }
-      if (!Array.isArray(res.data)) {
-        throw new UpstreamError("NAGER_DATE", "NAGER_BAD_SCHEMA", "Invalid Nager.Date holiday payload");
-      }
-
-      const upcoming: PublicHolidayItem[] = [];
-      for (const raw of res.data) {
-        if (!raw || typeof raw !== "object") continue;
-        const row = raw as Record<string, unknown>;
-        if (typeof row.date !== "string" || typeof row.name !== "string") continue;
-        upcoming.push({
-          date: row.date,
-          name: row.name,
-          localName: typeof row.localName === "string" ? row.localName : null,
-          global: Boolean(row.global),
-        });
-        if (upcoming.length >= 5) break;
-      }
-
-      return { supported: true, upcoming };
-    },
-  });
-
-  return { data: value, cacheHit };
 }

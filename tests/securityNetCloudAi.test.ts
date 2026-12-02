@@ -1,14 +1,13 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { BoundedTtlCache } from "../src/lib/cache";
-import { createCensorshipCheckHandler } from "../src/packs/security/routes/censorshipCheck";
-import { createCloudStatusHandler } from "../src/packs/security/routes/cloudStatus";
+import { parseCaaAnswers, parseHttpsSvcbAnswers } from "../src/packs/security/providers/dnsRdap";
 import { createDomainTrustHandler } from "../src/packs/security/routes/domainTrust";
 import { createModelAuditHandler } from "../src/packs/security/routes/modelAudit";
 import { parseDomainInput } from "../src/packs/security/validation";
 import type { AppBindings } from "../src/types";
 
-describe("security pack — domain-trust, cloud-status, model-audit, and censorship-check", () => {
+describe("security pack — domain-trust and model-audit", () => {
   it("audits domain trust (1.1.1.1 DoH, 1.1.1.2 malware sinkhole, IANA RDAP age, .ai missing RDAP, 404 NXDOMAIN, and fail-closed 502)", async () => {
     const dohRdapFetch: typeof fetch = async (input) => {
       const url = new URL(String(input));
@@ -137,6 +136,35 @@ describe("security pack — domain-trust, cloud-status, model-audit, and censors
               { status: 200 }
             );
           }
+          if (qtype === "257") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [
+                  { name: "stripe.com", type: 257, TTL: 300, data: '0 issue "digicert.com"' },
+                  { name: "stripe.com", type: 257, TTL: 300, data: '0 issue "letsencrypt.org"' },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (qtype === "65") {
+            return new Response(
+              JSON.stringify({
+                Status: 0,
+                AD: true,
+                Answer: [
+                  { name: "stripe.com", type: 65, TTL: 300, data: '1 . alpn="h3,h2" ech="AEX+"' },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+        }
+
+        if (qtype === "257" || qtype === "65" || qtype === "52") {
+          return new Response(JSON.stringify({ Status: 0, AD: true, Answer: [] }), { status: 200 });
         }
 
         if (name === "_dmarc.stripe.com" && qtype === "TXT") {
@@ -522,7 +550,7 @@ describe("security pack — domain-trust, cloud-status, model-audit, and censors
             { status: 200 }
           );
         }
-        if (qtype === "AAAA" || qtype === "MX") {
+        if (qtype === "AAAA" || qtype === "MX" || qtype === "257" || qtype === "65" || qtype === "52") {
           return new Response(JSON.stringify({ Status: 0, AD: true, Answer: [] }), { status: 200 });
         }
 
@@ -843,7 +871,7 @@ describe("security pack — domain-trust, cloud-status, model-audit, and censors
             { status: 200 }
           );
         }
-        if (qtype === "AAAA" || qtype === "MX") {
+        if (qtype === "AAAA" || qtype === "MX" || qtype === "257" || qtype === "65" || qtype === "52") {
           return new Response(JSON.stringify({ Status: 0, AD: true, Answer: [] }), { status: 200 });
         }
         if (qtype === "TXT") {
@@ -1021,123 +1049,173 @@ describe("security pack — domain-trust, cloud-status, model-audit, and censors
     expect(badPctJson.flags).toContain("DMARC_INVALID_OR_DUPLICATE");
   });
 
-  it("checks live cloud status across 6 Statuspage providers (including Cloudflare split endpoints and OpenAI omitted incidents) with quorum 502 guard", async () => {
-    const statusFetch: typeof fetch = async (input) => {
-      const url = String(input);
-      if (url.includes("cloudflarestatus.com/api/v2/status.json")) {
+  it("parses RFC 8659 CAA, RFC 9460 HTTPS SVCB (h3/ECH), and DANE TLSA in /v1/net/domain-trust", async () => {
+    const caa = parseCaaAnswers(
+      [
+        { type: 257, data: '128 issue "letsencrypt.org; validationmethods=dns-01"' },
+        { type: 257, data: '0 issuewild ";"' },
+        { type: 257, data: '0 iodef "mailto:security@example.com"' },
+      ],
+      true,
+    );
+    expect(caa.present).toBe(true);
+    expect(caa.inheritedFromRegistrableDomain).toBe(true);
+    expect(caa.criticalFlagPresent).toBe(true);
+    expect(caa.restrictsIssuance).toBe(true);
+    expect(caa.blocksAllIssuance).toBe(false);
+    expect(caa.wildcardIssuanceBlocked).toBe(true);
+    expect(caa.authorizedCas).toEqual(["letsencrypt.org"]);
+    expect(caa.wildcardCas).toEqual([]);
+    expect(caa.hasIodefReporting).toBe(true);
+
+    const blockAll = parseCaaAnswers([{ type: 257, data: '0 issue ";"' }], false);
+    expect(blockAll.blocksAllIssuance).toBe(true);
+    expect(blockAll.wildcardIssuanceBlocked).toBe(true);
+
+    const svcb = parseHttpsSvcbAnswers([
+      { type: 65, data: '1 . alpn="h3,h2" ipv4hint=104.18.10.12 ech="AEX+DQBB"' },
+    ]);
+    expect(svcb).toEqual({
+      present: true,
+      http3Supported: true,
+      http2Supported: true,
+      echAdvertised: true,
+    });
+
+    const tlsFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "data.iana.org") {
         return new Response(
-          JSON.stringify({
-            page: { updated_at: "2026-11-26T22:00:00Z" },
-            status: { indicator: "minor", description: "Minor Service Outage" },
-          }),
-          { status: 200 }
+          JSON.stringify({ services: [[["com"], ["https://rdap.verisign.com/com/v1/"]]] }),
+          { status: 200 },
         );
       }
-      if (url.includes("cloudflarestatus.com/api/v2/incidents/unresolved.json")) {
+      if (url.hostname === "rdap.verisign.com") {
         return new Response(
           JSON.stringify({
-            incidents: [
-              {
-                id: "inc-cf-1",
-                name: "Elevated Workers KV Latency",
-                status: "investigating",
-                impact: "minor",
-                updated_at: "2026-11-26T22:05:00Z",
-                components: [{ name: "Workers KV", status: "degraded_performance" }],
-              },
-            ],
+            ldhName: "EXAMPLE.COM",
+            status: ["client transfer prohibited"],
+            events: [{ eventAction: "registration", eventDate: "2010-01-01T00:00:00Z" }],
           }),
-          { status: 200 }
+          { status: 200 },
         );
       }
-      if (url.includes("status.openai.com/api/v2/summary.json")) {
-        // OpenAI omits `incidents` key when empty
+      if (url.hostname === "security.cloudflare-dns.com") {
         return new Response(
           JSON.stringify({
-            page: { updated_at: "2026-11-26T22:00:00Z" },
-            status: { indicator: "none", description: "All Systems Operational" },
-            components: [{ name: "API", status: "operational" }],
+            Status: 0,
+            AD: false,
+            Answer: [{ name: url.searchParams.get("name"), type: 1, TTL: 300, data: "93.184.216.34" }],
           }),
-          { status: 200 }
+          { status: 200 },
         );
       }
-      if (
-        url.includes("githubstatus.com") ||
-        url.includes("status.anthropic.com") ||
-        url.includes("vercel-status.com") ||
-        url.includes("status.npmjs.org")
-      ) {
-        return new Response(
-          JSON.stringify({
-            page: { updated_at: "2026-11-26T22:00:00Z" },
-            status: { indicator: "none", description: "All Systems Operational" },
-            components: [{ name: "Core API", status: "operational" }],
-            incidents: [],
-          }),
-          { status: 200 }
-        );
+      if (url.hostname === "cloudflare-dns.com") {
+        const name = url.searchParams.get("name") ?? "";
+        const qtype = url.searchParams.get("type") ?? "A";
+        if (qtype === "A") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: false,
+              Answer: [{ name, type: 1, TTL: 300, data: "93.184.216.34" }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (qtype === "AAAA" || qtype === "MX") {
+          return new Response(JSON.stringify({ Status: 0, AD: false, Answer: [] }), { status: 200 });
+        }
+        if (qtype === "TXT" && name === "app.example.com") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: false,
+              Answer: [{ name, type: 16, TTL: 300, data: '"v=spf1 -all"' }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (qtype === "TXT" && name.startsWith("_dmarc.")) {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: false,
+              Answer: [{ name, type: 16, TTL: 300, data: '"v=DMARC1; p=reject"' }],
+            }),
+            { status: 200 },
+          );
+        }
+        // Direct subdomain has no CAA; parent example.com has iodef-only CAA (does not restrict issuance)
+        if (qtype === "257" && name === "app.example.com") {
+          return new Response(JSON.stringify({ Status: 0, AD: false, Answer: [] }), { status: 200 });
+        }
+        if (qtype === "257" && name === "example.com") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: false,
+              Answer: [{ name, type: 257, TTL: 300, data: '0 iodef "mailto:sec@example.com"' }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (qtype === "65") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: false,
+              Answer: [{ name, type: 65, TTL: 300, data: '1 . alpn="h3,h2" ech="AEX+"' }],
+            }),
+            { status: 200 },
+          );
+        }
+        // Unsigned DANE TLSA (AD=false) -> triggers DANE_TLSA_WITHOUT_DNSSEC
+        if (qtype === "52" && name === "_443._tcp.app.example.com") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: false,
+              Answer: [{ name, type: 52, TTL: 300, data: "3 1 1 deadbeef" }],
+            }),
+            { status: 200 },
+          );
+        }
       }
-      return new Response("err", { status: 503 });
+      return new Response(JSON.stringify({ Status: 0, AD: false, Answer: [] }), { status: 200 });
     };
 
-    const app = new Hono<AppBindings>();
-    app.get(
-      "/v1/ops/cloud-status",
-      createCloudStatusHandler({ cache: new BoundedTtlCache(20), fetchImpl: statusFetch })
+    const tlsApp = new Hono<AppBindings>();
+    const tlsCache = new BoundedTtlCache(20);
+    tlsApp.get(
+      "/v1/net/domain-trust",
+      createDomainTrustHandler({
+        cache: tlsCache,
+        rdapBootstrapCache: tlsCache,
+        fetchImpl: tlsFetch,
+        nowMs: () => Date.parse("2026-12-03T00:00:00Z"),
+      }),
     );
 
-    expect(
-      (await app.request("http://localhost/v1/ops/cloud-status?providers=aws")).status
-    ).toBe(400);
-
-    // Subset filter (github,openai -> all operational -> deploy_safe: true)
-    const okSubset = await app.request(
-      "http://localhost/v1/ops/cloud-status?providers=github,openai"
-    );
-    expect(okSubset.status).toBe(200);
-    const okJson = (await okSubset.json()) as {
-      overall_regime: string;
-      deploy_safe: boolean;
-      queried_count: number;
+    const res = await tlsApp.request("http://localhost/v1/net/domain-trust?domain=app.example.com");
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      flags: string[];
+      transport_tls: {
+        caa: { present: boolean; inherited_from_registrable_domain: boolean; restricts_issuance: boolean };
+        https_svcb: { present: boolean; http3_h3_advertised: boolean; ech_advertised: boolean };
+        dane_tlsa: { present: boolean; dnssec_backed: boolean; effective: boolean };
+      };
     };
-    expect(okJson.overall_regime).toBe("OPERATIONAL");
-    expect(okJson.deploy_safe).toBe(true);
-    expect(okJson.queried_count).toBe(2);
-
-    // 3-provider filter (github,openai,anthropic -> must NOT fail quorum!)
-    const threeSubset = await app.request(
-      "http://localhost/v1/ops/cloud-status?providers=github,openai,anthropic"
-    );
-    expect(threeSubset.status).toBe(200);
-    expect(((await threeSubset.json()) as { queried_count: number }).queried_count).toBe(3);
-
-    // Full 6-provider check catches Cloudflare minor incident -> DEGRADED & deploy_safe: false
-    const allRes = await app.request("http://localhost/v1/ops/cloud-status");
-    expect(allRes.status).toBe(200);
-    const allJson = (await allRes.json()) as {
-      overall_regime: string;
-      deploy_safe: boolean;
-      degraded_count: number;
-      active_incidents_count: number;
-    };
-    expect(allJson.overall_regime).toBe("DEGRADED");
-    expect(allJson.deploy_safe).toBe(false);
-    expect(allJson.degraded_count).toBe(1);
-    expect(allJson.active_incidents_count).toBe(1);
-
-    // Single provider failure -> fail-closed 502
-    const brokenApp = new Hono<AppBindings>();
-    brokenApp.get(
-      "/v1/ops/cloud-status",
-      createCloudStatusHandler({
-        cache: new BoundedTtlCache(10),
-        fetchImpl: async () => new Response("down", { status: 503 }),
-      })
-    );
-    expect(
-      (await brokenApp.request("http://localhost/v1/ops/cloud-status?providers=github")).status
-    ).toBe(502);
-    expect((await brokenApp.request("http://localhost/v1/ops/cloud-status")).status).toBe(502);
+    expect(json.transport_tls.caa.present).toBe(true);
+    expect(json.transport_tls.caa.inherited_from_registrable_domain).toBe(true);
+    expect(json.transport_tls.caa.restricts_issuance).toBe(false);
+    expect(json.transport_tls.https_svcb.http3_h3_advertised).toBe(true);
+    expect(json.transport_tls.https_svcb.ech_advertised).toBe(true);
+    expect(json.transport_tls.dane_tlsa.present).toBe(true);
+    expect(json.transport_tls.dane_tlsa.effective).toBe(false);
+    expect(json.flags).toContain("CAA_DOES_NOT_RESTRICT_ISSUANCE");
+    expect(json.flags).toContain("DANE_TLSA_WITHOUT_DNSSEC");
   });
 
   it("audits Hugging Face models for commercial licensing, safetensors vs pickle code-exec risk, VRAM sizing, 404/401, and 502", async () => {
@@ -1515,207 +1593,5 @@ describe("security pack — domain-trust, cloud-status, model-audit, and censors
     expect(qwenResearchJson.licensing.license).toBe("qwen-research");
     expect(qwenResearchJson.licensing.commercial_status).toBe("NON_COMMERCIAL");
     expect(qwenResearchJson.licensing.license_terms_summary).toBeNull();
-  });
-
-  it("checks country-level censorship via OONI web_connectivity + global Cloudflare DoH with country alias normalization and fail-closed 502", async () => {
-    const ooniFetch: typeof fetch = async (input) => {
-      const url = new URL(String(input));
-      if (url.hostname === "cloudflare-dns.com") {
-        const domain = url.searchParams.get("name");
-        const qtype = url.searchParams.get("type");
-        if (domain === "dead-nxdomain.org") {
-          return new Response(JSON.stringify({ Status: 3, Answer: [] }), { status: 200 });
-        }
-        if (qtype === "A") {
-          return new Response(
-            JSON.stringify({
-              Status: 0,
-              Answer: [
-                { name: domain, type: 1, data: "149.154.167.99" },
-                { name: domain, type: 1, data: "149.154.167.100" },
-              ],
-            }),
-            { status: 200 }
-          );
-        }
-        return new Response(JSON.stringify({ Status: 0, Answer: [] }), { status: 200 });
-      }
-      if (url.hostname === "api.ooni.io") {
-        const cc = url.searchParams.get("probe_cc");
-        const domain = url.searchParams.get("domain");
-        if (domain === "dead-nxdomain.org") {
-          return new Response(
-            JSON.stringify({
-              result: {
-                measurement_count: 0,
-                confirmed_count: 0,
-                anomaly_count: 0,
-                ok_count: 0,
-                failure_count: 0,
-              },
-            }),
-            { status: 200 }
-          );
-        }
-        if (cc === "IR" && domain === "telegram.org") {
-          return new Response(
-            JSON.stringify({
-              result: {
-                measurement_count: 80,
-                confirmed_count: 40,
-                anomaly_count: 20,
-                ok_count: 18,
-                failure_count: 2,
-              },
-            }),
-            { status: 200 }
-          );
-        }
-        if (cc === "DE" && domain === "telegram.org") {
-          return new Response(
-            JSON.stringify({
-              result: {
-                measurement_count: 50,
-                confirmed_count: 0,
-                anomaly_count: 1,
-                ok_count: 49,
-                failure_count: 0,
-              },
-            }),
-            { status: 200 }
-          );
-        }
-        if (cc === "IS" && domain === "telegram.org") {
-          return new Response(
-            JSON.stringify({
-              result: {
-                measurement_count: 2,
-                confirmed_count: 0,
-                anomaly_count: 0,
-                ok_count: 2,
-                failure_count: 0,
-              },
-            }),
-            { status: 200 }
-          );
-        }
-      }
-      return new Response("err", { status: 503 });
-    };
-
-    const app = new Hono<AppBindings>();
-    app.get(
-      "/v1/net/censorship-check",
-      createCensorshipCheckHandler({
-        cache: new BoundedTtlCache(20),
-        fetchImpl: ooniFetch,
-        nowMs: () => Date.parse("2026-11-26T12:00:00Z"),
-      })
-    );
-
-    // 400 validation
-    expect(
-      (await app.request("http://localhost/v1/net/censorship-check?domain=telegram.org")).status
-    ).toBe(400);
-    expect(
-      (
-        await app.request(
-          "http://localhost/v1/net/censorship-check?domain=telegram.org&country=IR&days=30"
-        )
-      ).status
-    ).toBe(400);
-    expect(
-      (
-        await app.request(
-          "http://localhost/v1/net/censorship-check?domain=telegram.org&country=XX"
-        )
-      ).status
-    ).toBe(400);
-
-    // 200 CONFIRMED_BLOCKED with country name alias 'iran' -> 'IR'
-    const irRes = await app.request(
-      "http://localhost/v1/net/censorship-check?domain=telegram.org&country=iran&days=7"
-    );
-    expect(irRes.status).toBe(200);
-    const irJson = (await irRes.json()) as {
-      country_code: string;
-      blocking_status: string;
-      resolves_globally: boolean;
-      ooni: { confirmed_rate: number; impaired_rate: number };
-      flags: string[];
-    };
-    expect(irJson.country_code).toBe("IR");
-    expect(irJson.blocking_status).toBe("CONFIRMED_BLOCKED");
-    expect(irJson.resolves_globally).toBe(true);
-    expect(irJson.ooni.confirmed_rate).toBe(0.5);
-    expect(irJson.ooni.impaired_rate).toBe(0.75);
-    expect(irJson.flags).toContain("OONI_CONFIRMED_CENSORSHIP");
-
-    // 200 REACHABLE in DE
-    const deRes = await app.request(
-      "http://localhost/v1/net/censorship-check?domain=telegram.org&country=DE"
-    );
-    expect(deRes.status).toBe(200);
-    expect(((await deRes.json()) as { blocking_status: string }).blocking_status).toBe("REACHABLE");
-
-    // 200 INSUFFICIENT_DATA when < 5 OONI measurements
-    const isRes = await app.request(
-      "http://localhost/v1/net/censorship-check?domain=telegram.org&country=IS"
-    );
-    expect(isRes.status).toBe(200);
-    expect(((await isRes.json()) as { blocking_status: string }).blocking_status).toBe(
-      "INSUFFICIENT_DATA"
-    );
-
-    // 200 GLOBALLY_UNRESOLVABLE when NXDOMAIN globally
-    const deadRes = await app.request(
-      "http://localhost/v1/net/censorship-check?domain=dead-nxdomain.org&country=DE"
-    );
-    expect(deadRes.status).toBe(200);
-    expect(((await deadRes.json()) as { blocking_status: string }).blocking_status).toBe(
-      "GLOBALLY_UNRESOLVABLE"
-    );
-
-    // 502 fail-closed if OONI fails
-    const ooniDownApp = new Hono<AppBindings>();
-    ooniDownApp.get(
-      "/v1/net/censorship-check",
-      createCensorshipCheckHandler({
-        cache: new BoundedTtlCache(10),
-        fetchImpl: async (input) => {
-          if (String(input).includes("api.ooni.io")) return new Response("down", { status: 503 });
-          return ooniFetch(input);
-        },
-      })
-    );
-    expect(
-      (
-        await ooniDownApp.request(
-          "http://localhost/v1/net/censorship-check?domain=telegram.org&country=IR"
-        )
-      ).status
-    ).toBe(502);
-
-    // 502 fail-closed if global Cloudflare DoH returns HTTP 200 with Status: 2 (SERVFAIL)
-    const dohServfailApp = new Hono<AppBindings>();
-    dohServfailApp.get(
-      "/v1/net/censorship-check",
-      createCensorshipCheckHandler({
-        cache: new BoundedTtlCache(10),
-        fetchImpl: async (input) => {
-          if (String(input).includes("cloudflare-dns.com")) {
-            return new Response(JSON.stringify({ Status: 2 }), { status: 200 });
-          }
-          return ooniFetch(input);
-        },
-      })
-    );
-    expect(
-      (
-        await dohServfailApp.request(
-          "http://localhost/v1/net/censorship-check?domain=telegram.org&country=DE"
-        )
-      ).status
-    ).toBe(502);
   });
 });

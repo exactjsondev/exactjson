@@ -6,23 +6,21 @@ const JSON_TOKEN_RE =
 const PACK_SPECS = {
   all: {
     label: "All packs",
-    plainTitle: "All 39 live tools",
-    samplePathWithQuery:
-      "/v1/evm/safety?address=0x4200000000000000000000000000000000000006&chain=base",
+    plainTitle: "All 24 live tools",
+    samplePathWithQuery: "/v1/oss/package-audit?package=lodash&ecosystem=npm",
     mcpRemotePath: "/mcp/all",
     stdioArgs: ["-y", "exactjson-mcp", "--pack", "all"],
   },
   markets: {
     label: "Markets",
-    plainTitle: "Crypto, Trading & Macro",
-    samplePathWithQuery:
-      "/v1/evm/safety?address=0x4200000000000000000000000000000000000006&chain=base",
+    plainTitle: "Perpetuals & U.S. Macro",
+    samplePathWithQuery: "/v1/perps/snapshot?coin=BTC",
     mcpRemotePath: "/mcp",
     stdioArgs: ["-y", "exactjson-mcp"],
   },
   security: {
     label: "Security",
-    plainTitle: "Code, Web & Cloud Safety",
+    plainTitle: "Code, Domain & MLOps Safety",
     samplePathWithQuery: "/v1/oss/package-audit?package=lodash&ecosystem=npm",
     mcpRemotePath: "/mcp/security",
     stdioArgs: ["-y", "exactjson-mcp", "--pack", "security"],
@@ -36,14 +34,14 @@ const PACK_SPECS = {
   },
   commerce: {
     label: "Commerce",
-    plainTitle: "Invoices, Entities & Policy",
+    plainTitle: "Entities, VAT & Regulation",
     samplePathWithQuery: "/v1/commerce/vat-verify?vat=IE6388047V",
     mcpRemotePath: "/mcp/commerce",
     stdioArgs: ["-y", "exactjson-mcp", "--pack", "commerce"],
   },
   research: {
     label: "Research",
-    plainTitle: "Papers, Archives & Trials",
+    plainTitle: "Papers, Chemistry & Trials",
     samplePathWithQuery: "/v1/science/citation-verify?doi=10.1038/s41586-021-03819-2",
     mcpRemotePath: "/mcp/research",
     stdioArgs: ["-y", "exactjson-mcp", "--pack", "research"],

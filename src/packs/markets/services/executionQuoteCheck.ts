@@ -1,15 +1,11 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { DISCLAIMER } from "../../../config/catalog";
 import { roundTo } from "../../../lib/numbers";
 import type {
-  DexScreenerAggregated,
-  EvmChainConfig,
-  EvmQuoteTierResult,
-  ExecutionQuoteCheckEvmResponse,
   ExecutionQuoteCheckPerpsResponse,
   HyperliquidAssetEntry,
   HyperliquidBookLevel,
   HyperliquidL2Book,
-  KyberSwapRouteQuote,
   LiquidityGrade,
   PerpQuoteSideSummary,
   PerpQuoteTierResult,
@@ -18,7 +14,6 @@ import type {
 
 const MAX_SLIPPAGE_THRESHOLD_BPS = 100;
 const WIDE_SPREAD_THRESHOLD_BPS = 25;
-const HIGH_GAS_OVERHEAD_BPS = 50;
 
 function roundPriceUsd(value: number, standardDecimals: number = 8): number {
   if (!Number.isFinite(value) || value === 0) return 0;
@@ -30,7 +25,7 @@ function roundPriceUsd(value: number, standardDecimals: number = 8): number {
 
 export function classifyLiquidityGrade(
   maxSizeUnder100BpsUsd: number,
-  anyExecutable: boolean
+  anyExecutable: boolean,
 ): LiquidityGrade {
   if (!anyExecutable || !Number.isFinite(maxSizeUnder100BpsUsd) || maxSizeUnder100BpsUsd < 1_000) {
     return "ILLIQUID";
@@ -39,8 +34,6 @@ export function classifyLiquidityGrade(
   if (maxSizeUnder100BpsUsd < 50_000) return "ADEQUATE";
   return "DEEP";
 }
-
-// --- Perps L2 Orderbook Execution Simulation ---
 
 function sumBookDepthUsd(levels: readonly HyperliquidBookLevel[]): number {
   let total = 0;
@@ -57,7 +50,7 @@ export function simulateL2TierFill(
   levels: readonly HyperliquidBookLevel[],
   midPrice: number | null,
   sizeUsd: number,
-  side: "buy" | "sell"
+  side: "buy" | "sell",
 ): PerpQuoteTierResult {
   if (
     midPrice === null ||
@@ -135,15 +128,11 @@ export function simulateL2TierFill(
   };
 }
 
-/**
- * Exact closed-form maximum USD notional fillable on the visible L2 book
- * while keeping VWAP slippage <= maxSlippageBps (default 100 bps = 1%).
- */
 export function computeMaxSizeUnderSlippageL2(
   levels: readonly HyperliquidBookLevel[],
   midPrice: number | null,
   side: "buy" | "sell",
-  maxSlippageBps: number = MAX_SLIPPAGE_THRESHOLD_BPS
+  maxSlippageBps: number = MAX_SLIPPAGE_THRESHOLD_BPS,
 ): { maxSizeUsd: number; cappedByVisibleBook: boolean } {
   if (
     midPrice === null ||
@@ -186,7 +175,6 @@ export function computeMaxSizeUnderSlippageL2(
       continue;
     }
 
-    // Solve exact partial fill at this level where VWAP equals targetPx
     const denom = side === "buy" ? px - targetPx : targetPx - px;
     if (denom > 0) {
       const numerator =
@@ -214,14 +202,14 @@ function buildPerpSideSummary(
   levels: readonly HyperliquidBookLevel[],
   midPrice: number | null,
   sizesUsd: readonly number[],
-  side: "buy" | "sell"
+  side: "buy" | "sell",
 ): PerpQuoteSideSummary {
   const tiers = sizesUsd.map((sizeUsd) => simulateL2TierFill(levels, midPrice, sizeUsd, side));
   const { maxSizeUsd, cappedByVisibleBook } = computeMaxSizeUnderSlippageL2(
     levels,
     midPrice,
     side,
-    MAX_SLIPPAGE_THRESHOLD_BPS
+    MAX_SLIPPAGE_THRESHOLD_BPS,
   );
 
   return {
@@ -241,7 +229,7 @@ export function computePerpsQuoteCheck(
     side: QuoteCheckPerpSide;
     sizesUsd: readonly number[];
     fetchedAtIso?: string;
-  }
+  },
 ): ExecutionQuoteCheckPerpsResponse {
   const fetchedAt = options.fetchedAtIso ?? new Date().toISOString();
   const { ctx } = entry;
@@ -275,7 +263,7 @@ export function computePerpsQuoteCheck(
       : null;
 
   const activeSides = [buySummary, sellSummary].filter(
-    (s): s is PerpQuoteSideSummary => s !== null
+    (s): s is PerpQuoteSideSummary => s !== null,
   );
   const allTiers = activeSides.flatMap((s) => s.tiers);
   const anyExecutable = allTiers.some((t) => t.executable);
@@ -286,7 +274,7 @@ export function computePerpsQuoteCheck(
       ? roundTo(Math.min(...activeSides.map((s) => s.max_size_under_100bps_usd)), 2)
       : 0;
   const bottleneckSides = activeSides.filter(
-    (s) => Math.abs(s.max_size_under_100bps_usd - maxSizeUnder100BpsUsd) <= 0.01
+    (s) => Math.abs(s.max_size_under_100bps_usd - maxSizeUnder100BpsUsd) <= 0.01,
   );
   const cappedByVisibleBook =
     bottleneckSides.length > 0 && bottleneckSides.some((s) => s.capped_by_visible_book);
@@ -311,7 +299,7 @@ export function computePerpsQuoteCheck(
         t.executable &&
         t.size_usd <= 10_000 &&
         t.vwap_slippage_bps !== null &&
-        t.vwap_slippage_bps > MAX_SLIPPAGE_THRESHOLD_BPS
+        t.vwap_slippage_bps > MAX_SLIPPAGE_THRESHOLD_BPS,
     )
   ) {
     flags.push("HIGH_SLIPPAGE_10K");
@@ -319,6 +307,8 @@ export function computePerpsQuoteCheck(
   if (cappedByVisibleBook) {
     flags.push("VISIBLE_BOOK_DEPTH_CAP");
   }
+
+  const sources = ["hyperliquid"];
 
   return {
     mode: "perps",
@@ -350,280 +340,8 @@ export function computePerpsQuoteCheck(
     sell: sellSummary,
     metadata: {
       fetched_at: fetchedAt,
-      sources: ["hyperliquid"],
-      disclaimer: DISCLAIMER,
-    },
-  };
-}
-
-// --- EVM DEX Aggregator Execution Quote Check ---
-
-export interface EvmTierInput {
-  sizeUsd: number;
-  amountInRaw: string | null;
-  quote: KyberSwapRouteQuote | null;
-  failureReason: string | null;
-}
-
-export interface EvmQuoteCheckContext {
-  chain: EvmChainConfig;
-  tokenIn: {
-    address: string;
-    symbol: string | null;
-    decimals: number;
-    priceUsd: number;
-  };
-  tokenOutAddress: string;
-  dexOut: DexScreenerAggregated | null;
-  sources: string[];
-  fetchedAtIso?: string;
-}
-
-function estimateMaxSizeUnder100BpsEvm(
-  tiers: readonly EvmQuoteTierResult[],
-  dexLiquidityUsd: number | null
-): { maxSizeUsd: number; isExtrapolated: boolean } {
-  const withImpact = tiers.filter(
-    (t) => t.executable && t.price_impact_bps !== null
-  );
-  if (withImpact.length === 0) {
-    return { maxSizeUsd: 0, isExtrapolated: false };
-  }
-
-  const first = withImpact[0]!;
-  if (first.price_impact_bps! > MAX_SLIPPAGE_THRESHOLD_BPS) {
-    const scaled = first.size_usd * (MAX_SLIPPAGE_THRESHOLD_BPS / first.price_impact_bps!);
-    return { maxSizeUsd: roundTo(Math.max(0, scaled), 2), isExtrapolated: true };
-  }
-
-  // Walk all tiers in ascending order to detect either a 100 bps crossing or an unexecutable wall
-  let lastPassing: EvmQuoteTierResult = first;
-  for (let i = 0; i < tiers.length; i += 1) {
-    const tier = tiers[i]!;
-    if (tier.size_usd <= lastPassing.size_usd) continue;
-
-    if (!tier.executable || tier.price_impact_bps === null) {
-      // Do not extrapolate across an unexecutable tier
-      return { maxSizeUsd: roundTo(lastPassing.size_usd, 2), isExtrapolated: false };
-    }
-
-    if (tier.price_impact_bps > MAX_SLIPPAGE_THRESHOLD_BPS) {
-      const impactLow = lastPassing.price_impact_bps!;
-      const impactHigh = tier.price_impact_bps;
-      const denom = impactHigh - impactLow;
-      const interpolated =
-        denom > 0
-          ? lastPassing.size_usd +
-            (tier.size_usd - lastPassing.size_usd) *
-              ((MAX_SLIPPAGE_THRESHOLD_BPS - impactLow) / denom)
-          : lastPassing.size_usd;
-      return { maxSizeUsd: roundTo(Math.max(0, interpolated), 2), isExtrapolated: false };
-    }
-
-    lastPassing = tier;
-  }
-
-  // Even the largest requested tier is <= 100 bps: bound conservative upward extrapolation
-  const topSize = lastPassing.size_usd;
-  const topImpact = lastPassing.price_impact_bps!;
-  const linearEstimate =
-    topImpact > 0 ? topSize * (MAX_SLIPPAGE_THRESHOLD_BPS / Math.max(topImpact, 5)) : topSize * 5;
-
-  const liqCap =
-    dexLiquidityUsd !== null && dexLiquidityUsd > 0 ? dexLiquidityUsd * 0.15 : topSize * 5;
-  const bounded = Math.max(topSize, Math.min(linearEstimate, topSize * 10, Math.max(topSize, liqCap)));
-
-  return {
-    maxSizeUsd: roundTo(bounded, 2),
-    isExtrapolated: bounded > topSize,
-  };
-}
-
-export function computeEvmQuoteCheck(
-  tierInputs: readonly EvmTierInput[],
-  ctx: EvmQuoteCheckContext
-): ExecutionQuoteCheckEvmResponse {
-  const fetchedAt = ctx.fetchedAtIso ?? new Date().toISOString();
-  const sortedInputs = [...tierInputs].sort((a, b) => a.sizeUsd - b.sizeUsd);
-
-  const spotPriceUsd = ctx.dexOut?.priceUsd ?? null;
-  const dexLiquidityUsd = ctx.dexOut ? ctx.dexOut.totalLiquidityUsd : null;
-
-  // Baseline output-per-input ratio from the smallest executable quote
-  let baselineRate: number | null = null;
-  let baselineImpactBps: number | null = null;
-
-  const tiers: EvmQuoteTierResult[] = sortedInputs.map((item) => {
-    if (!item.quote) {
-      return {
-        size_usd: item.sizeUsd,
-        executable: false,
-        amount_in_raw: item.amountInRaw,
-        amount_out_raw: null,
-        amount_in_usd: null,
-        amount_out_usd: null,
-        effective_price_usd: null,
-        price_impact_bps: null,
-        estimated_gas_usd: null,
-        all_in_cost_bps: null,
-        dexes_used: [],
-        route_hops: 0,
-        failure_reason: item.failureReason ?? "NO_ROUTE",
-      };
-    }
-
-    const q = item.quote;
-    const inNum = Number(q.amountInRaw);
-    const outNum = Number(q.amountOutRaw);
-    const tierRate =
-      Number.isFinite(inNum) && Number.isFinite(outNum) && inNum > 0 && outNum > 0
-        ? outNum / inNum
-        : null;
-
-    const rawUsdImpactBps =
-      q.amountInUsd !== null &&
-      q.amountOutUsd !== null &&
-      q.amountInUsd > 0 &&
-      q.amountOutUsd > 0
-        ? ((q.amountInUsd - q.amountOutUsd) / q.amountInUsd) * 10_000
-        : null;
-
-    let priceImpactBps: number;
-    if (baselineRate === null) {
-      if (rawUsdImpactBps !== null) {
-        priceImpactBps = Math.max(0, rawUsdImpactBps);
-      } else if (dexLiquidityUsd !== null && dexLiquidityUsd > 0) {
-        // Fallback AMM constant-product impact estimate when KyberSwap omits USD valuation
-        priceImpactBps = Math.min(5_000, (item.sizeUsd / (2 * dexLiquidityUsd)) * 10_000);
-      } else {
-        priceImpactBps = 0;
-      }
-      baselineRate = tierRate;
-      baselineImpactBps = priceImpactBps;
-    } else {
-      const relativeDegradationBps =
-        tierRate !== null && baselineRate > 0
-          ? Math.max(0, ((baselineRate - tierRate) / baselineRate) * 10_000)
-          : 0;
-      const monotonicFloor = (baselineImpactBps ?? 0) + relativeDegradationBps;
-      priceImpactBps =
-        rawUsdImpactBps !== null
-          ? Math.max(0, rawUsdImpactBps, monotonicFloor)
-          : monotonicFloor;
-    }
-
-    priceImpactBps = roundTo(priceImpactBps, 2);
-
-    const effectivePriceUsd =
-      spotPriceUsd !== null && spotPriceUsd > 0
-        ? roundPriceUsd(spotPriceUsd * (1 + priceImpactBps / 10_000), 8)
-        : null;
-
-    const gasUsd = q.gasUsd !== null ? roundTo(q.gasUsd, 4) : null;
-    const gasBps = gasUsd !== null && item.sizeUsd > 0 ? (gasUsd / item.sizeUsd) * 10_000 : 0;
-    const allInCostBps = roundTo(priceImpactBps + gasBps, 2);
-
-    return {
-      size_usd: item.sizeUsd,
-      executable: true,
-      amount_in_raw: q.amountInRaw,
-      amount_out_raw: q.amountOutRaw,
-      amount_in_usd: q.amountInUsd !== null ? roundTo(q.amountInUsd, 2) : null,
-      amount_out_usd: q.amountOutUsd !== null ? roundTo(q.amountOutUsd, 2) : null,
-      effective_price_usd: effectivePriceUsd,
-      price_impact_bps: priceImpactBps,
-      estimated_gas_usd: gasUsd,
-      all_in_cost_bps: allInCostBps,
-      dexes_used: q.dexesUsed,
-      route_hops: q.routeHops,
-      failure_reason: null,
-    };
-  });
-
-  const executableTiers = tiers.filter((t) => t.executable);
-  const anyExecutable = executableTiers.length > 0;
-  const allExecutable = tiers.length > 0 && executableTiers.length === tiers.length;
-
-  const { maxSizeUsd, isExtrapolated } = estimateMaxSizeUnder100BpsEvm(tiers, dexLiquidityUsd);
-  const liquidityGrade = classifyLiquidityGrade(maxSizeUsd, anyExecutable);
-
-  const worstExecutableImpactBps =
-    executableTiers.length > 0
-      ? Math.max(
-          ...executableTiers
-            .map((t) => t.price_impact_bps)
-            .filter((v): v is number => v !== null)
-        )
-      : null;
-
-  const flags: string[] = [];
-  if (!anyExecutable) {
-    flags.push("NO_EXECUTABLE_ROUTE");
-  } else if (!allExecutable) {
-    flags.push("PARTIAL_TIERS_UNEXECUTABLE");
-  }
-  if (liquidityGrade === "ILLIQUID") flags.push("ILLIQUID_MARKET");
-  else if (liquidityGrade === "THIN") flags.push("THIN_LIQUIDITY");
-
-  if (
-    executableTiers.some(
-      (t) =>
-        t.size_usd <= 10_000 &&
-        t.price_impact_bps !== null &&
-        t.price_impact_bps > MAX_SLIPPAGE_THRESHOLD_BPS
-    )
-  ) {
-    flags.push("HIGH_SLIPPAGE_10K");
-  }
-
-  const smallestExec = executableTiers[0];
-  if (
-    smallestExec &&
-    smallestExec.estimated_gas_usd !== null &&
-    smallestExec.size_usd > 0 &&
-    (smallestExec.estimated_gas_usd / smallestExec.size_usd) * 10_000 > HIGH_GAS_OVERHEAD_BPS
-  ) {
-    flags.push("HIGH_GAS_OVERHEAD");
-  }
-
-  if (spotPriceUsd === null) {
-    flags.push("SPOT_PRICE_UNAVAILABLE");
-  }
-
-  return {
-    mode: "evm",
-    chain: ctx.chain.key,
-    chain_id: ctx.chain.chainId,
-    token_in: {
-      address: ctx.tokenIn.address,
-      symbol: ctx.tokenIn.symbol,
-      decimals: ctx.tokenIn.decimals,
-      price_usd: roundPriceUsd(ctx.tokenIn.priceUsd, 6),
-    },
-    token_out: {
-      address: ctx.tokenOutAddress.toLowerCase(),
-      symbol: ctx.dexOut?.symbol ?? null,
-      name: ctx.dexOut?.name ?? null,
-      spot_price_usd: spotPriceUsd,
-      dex_liquidity_usd: dexLiquidityUsd,
-      dex_volume_24h_usd: ctx.dexOut ? ctx.dexOut.volume24hUsd : null,
-      primary_dex: ctx.dexOut?.primaryDex ?? null,
-    },
-    summary: {
-      executable: anyExecutable,
-      liquidity_grade: liquidityGrade,
-      max_size_under_100bps_usd: maxSizeUsd,
-      max_size_is_extrapolated: isExtrapolated,
-      worst_executable_impact_bps:
-        worstExecutableImpactBps !== null && Number.isFinite(worstExecutableImpactBps)
-          ? roundTo(worstExecutableImpactBps, 2)
-          : null,
-      flags,
-    },
-    tiers,
-    metadata: {
-      fetched_at: fetchedAt,
-      sources: ctx.sources,
+      sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: DISCLAIMER,
     },
   };

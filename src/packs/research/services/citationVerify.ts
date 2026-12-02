@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { RESEARCH_DISCLAIMER } from "../../../config/catalog/research";
 import { UpstreamError } from "../../../lib/http";
 import { roundTo } from "../../../lib/numbers";
@@ -222,6 +223,7 @@ export function computeCitationVerify(params: {
       metadata: {
         fetched_at: new Date(nowMs).toISOString(),
         sources: bundle.sources,
+        attributions: getAttributionsForSources(bundle.sources),
         disclaimer: RESEARCH_DISCLAIMER,
       },
     };
@@ -350,6 +352,7 @@ export function computeCitationVerify(params: {
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources: bundle.sources,
+      attributions: getAttributionsForSources(bundle.sources),
       disclaimer: RESEARCH_DISCLAIMER,
     },
   };

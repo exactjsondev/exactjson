@@ -369,8 +369,7 @@ describe("world pack — geo/hazard-brief, travel/destination-brief, and solar/s
     expect(uaBody.fcdo_advisory.highlights.safety_and_security).toContain("Air raid sirens & curfews");
     expect(uaBody.fcdo_advisory.highlights.safety_and_security).not.toContain("<p>");
     expect(uaBody.active_gdacs_disasters.length).toBe(1);
-    expect(uaBody.public_holidays.supported).toBe(true);
-    expect(uaBody.public_holidays.upcoming.length).toBe(1);
+    expect(uaBody.metadata.attributions.length).toBeGreaterThan(0);
 
     // GOV.UK redirect schema_name -> follows /foreign-travel-advice/the-bahamas cleanly
     const bsRes = await app.request("http://localhost/v1/travel/destination-brief?country=BS");
@@ -382,7 +381,7 @@ describe("world pack — geo/hazard-brief, travel/destination-brief, and solar/s
     expect(inRes.status).toBe(200);
     const inBody = (await inRes.json()) as DestinationBriefResponse;
     expect(inBody.advisory_level).toBe("STANDARD_PRECAUTIONS");
-    expect(inBody.public_holidays).toEqual({ supported: false, upcoming: [] });
+    expect("public_holidays" in inBody).toBe(false);
 
     expect((await app.request("http://localhost/v1/travel/destination-brief?country=GB")).status).toBe(404);
     expect((await app.request("http://localhost/v1/travel/destination-brief?country=Atlantis")).status).toBe(400);
@@ -486,12 +485,12 @@ describe("world pack — geo/hazard-brief, travel/destination-brief, and solar/s
       month: "JAN",
       ghi_kwh_m2_day: 0.69,
     });
-    expect(amsBody.operating_window_7d.dispatchable_hours_next_7d).toBe(9.75);
+    expect(amsBody.operating_window_7d.favorable_weather_hours_next_7d).toBe(9.75);
     expect(amsBody.operating_window_7d.daylight_only_filter).toBe(false);
     expect(amsBody.operating_window_7d.min_temp_c_filter).toBeNull();
     // Nov 30 12:00..18:00 (6h step) sub-sliced to 1h -> 12:00..16:00 (4h) are civil daylight in Amsterdam November
-    expect(amsBody.operating_window_7d.daylight_dispatchable_hours_next_7d).toBe(4);
-    expect(amsBody.operating_window_7d.daylight_dispatchable_hours_next_72h).toBe(4);
+    expect(amsBody.operating_window_7d.daylight_favorable_weather_hours_next_7d).toBe(4);
+    expect(amsBody.operating_window_7d.daylight_favorable_weather_hours_next_72h).toBe(4);
     // 7d PV forecast must use nowMs's UTC month (NOV = 1.7 clear-sky GHI), NOT site.date's JUN (7.4),
     // and nighttime 90% clouds at 20:00Z must have zero weight.
     expect(amsBody.solar_pv_forecast_7d).toEqual({
@@ -663,8 +662,8 @@ describe("world pack — geo/hazard-brief, travel/destination-brief, and solar/s
     );
     expect(baseRes.status).toBe(200);
     const base = (await baseRes.json()) as SiteWindowResponse;
-    expect(base.operating_window_7d.dispatchable_hours_next_7d).toBe(8);
-    expect(base.operating_window_7d.daylight_dispatchable_hours_next_7d).toBe(3);
+    expect(base.operating_window_7d.favorable_weather_hours_next_7d).toBe(8);
+    expect(base.operating_window_7d.daylight_favorable_weather_hours_next_7d).toBe(3);
     expect(base.operating_window_7d.best_windows[0]).toEqual({
       start_utc: "2026-06-21T18:00:00Z",
       end_utc: "2026-06-22T00:00:00Z",
@@ -714,8 +713,8 @@ describe("world pack — geo/hazard-brief, travel/destination-brief, and solar/s
     const dl = (await dlRes.json()) as SiteWindowResponse;
     expect(dl.operating_window_7d.daylight_only_filter).toBe(true);
     expect(dl.operating_window_7d.min_temp_c_filter).toBe(5);
-    expect(dl.operating_window_7d.dispatchable_hours_next_72h).toBe(3);
-    expect(dl.operating_window_7d.dispatchable_hours_next_7d).toBe(3);
+    expect(dl.operating_window_7d.favorable_weather_hours_next_72h).toBe(3);
+    expect(dl.operating_window_7d.favorable_weather_hours_next_7d).toBe(3);
     expect(dl.operating_window_7d.best_windows).toEqual(dl.operating_window_7d.best_daylight_windows);
 
     // 4. min_temp_c=5 alone (daylight_only=false) excludes both 1.0C freezing hour AND null-temp hour (fail-closed)
@@ -724,7 +723,7 @@ describe("world pack — geo/hazard-brief, travel/destination-brief, and solar/s
     );
     expect(tempOnlyRes.status).toBe(200);
     const tempOnly = (await tempOnlyRes.json()) as SiteWindowResponse;
-    expect(tempOnly.operating_window_7d.dispatchable_hours_next_7d).toBe(6);
+    expect(tempOnly.operating_window_7d.favorable_weather_hours_next_7d).toBe(6);
 
     // 5. 100% daytime overcast -> Kasten-Czeplak 0.25 transmittance (8.0 * 0.25 * 0.80 = 1.60)
     metFixtureMode = "overcast_day";

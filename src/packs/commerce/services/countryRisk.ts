@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { COMMERCE_DISCLAIMER } from "../../../config/catalog/commerce";
 import { lookupStaticCountry, type StaticCountry } from "../../../lib/countries";
 import { roundTo } from "../../../lib/numbers";
@@ -217,6 +218,7 @@ export function computeCountryRisk(
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources: ["worldbank_wdi", "worldbank_wgi"],
+      attributions: getAttributionsForSources(["worldbank_wdi", "worldbank_wgi"]),
       disclaimer: COMMERCE_DISCLAIMER,
     },
   };

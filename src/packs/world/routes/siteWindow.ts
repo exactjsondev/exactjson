@@ -53,7 +53,10 @@ export function createSiteWindowHandler(deps: SiteWindowDeps = {}) {
     }
 
     const site = parsed.value;
-    c.set("query_target", site.iata ?? `${site.lat},${site.lon}`);
+    c.set(
+      "query_target",
+      site.iata ? `iata:${site.iata}` : `coords:${site.lat.toFixed(1)},${site.lon.toFixed(1)}`,
+    );
     const waitUntil = createWaitUntil(c);
 
     try {

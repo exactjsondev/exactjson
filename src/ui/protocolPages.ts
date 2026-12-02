@@ -13,6 +13,7 @@ import {
   renderCodeWell,
 } from "./escape";
 import { buildVibePrompt, HUMAN_ENDPOINT_ONE_LINER, HUMAN_PACK_META } from "./humanCopy";
+import type { OperatorImprint } from "./legalPages";
 import { renderSwissShell } from "./shell";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in src/ui/* to keep GET / cold starts < 10ms.
@@ -50,6 +51,7 @@ export function renderPaywallHtml(
   baseUrl: string,
   network: string,
   requestedUrl: string,
+  imprint?: OperatorImprint,
 ): string {
   const safeBase = escapeHtml(baseUrl);
   const networkLabel = formatNetworkLabel(network);
@@ -105,7 +107,7 @@ curl -s ${baseUrl}/openapi.json`;
   const vibePromptRaw = buildVibePrompt(baseUrl, entry.pack);
 
   const mainHtml = `
-    <section class="spec-cell swiss-section" style="padding: 2.25rem 2rem;">
+    <section class="spec-cell swiss-section protocol-hero">
       <div class="eyebrow-row">
         <span class="sig-badge warn"><span class="sig-dot warn" aria-hidden="true"></span>HTTP 402 · Payment Required</span>
         <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>${escapeHtml(entry.priceFormatted)} USDC · ${escapeHtml(networkLabel)}</span>
@@ -114,9 +116,9 @@ curl -s ${baseUrl}/openapi.json`;
       <h1 class="page-title"><code>GET ${escapeHtml(entry.path)}</code></h1>
       <p class="lead">${escapeHtml(HUMAN_ENDPOINT_ONE_LINER[entry.id])}</p>
       <div class="callout-box ok">
-        <strong>$0.00 charged.</strong> This route settles <strong>${escapeHtml(entry.priceFormatted)} Base USDC</strong> when called with an x402 <code>PAYMENT-SIGNATURE</code> header. Inspect the parameters and sample output below, or connect via MCP or <code>@x402/fetch</code>.
+        <strong>$0.00 charged.</strong> This route settles <strong>${escapeHtml(entry.priceFormatted)} Base USDC</strong> (excl. VAT, where applicable) when called with an x402 <code>PAYMENT-SIGNATURE</code> header. Submitting a signed authorization constitutes acceptance of our <a href="${safeBase}/terms">Terms of Service</a>.
       </div>
-      <div class="btn-row" style="margin-top: 0.35rem;">
+      <div class="btn-row btn-row-xs">
         <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
         <a class="swiss-btn" href="${safeBase}/">← All ${CATALOG.length} Tools</a>
       </div>
@@ -190,7 +192,7 @@ curl -s ${baseUrl}/openapi.json`;
       </div>
     </section>
 
-    <section class="spec-cell" style="border-bottom: none;">
+    <section class="spec-cell spec-cell-flush">
       <details class="sample-details" open>
         <summary>Sample HTTP 200 JSON response (${escapeHtml(entry.path)})</summary>
         <div class="sample-json-wrap">
@@ -208,11 +210,13 @@ curl -s ${baseUrl}/openapi.json`;
           <pre class="sample-json" tabindex="0"><code id="pw-sample-json">${highlightJson(sampleJson)}</code></pre>
         </div>
       </details>
-      <div class="btn-row" style="margin-top: 0.75rem;">
+      <div class="btn-row btn-row-sm">
         <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
         <a class="swiss-btn" href="${safeBase}/">← All ${CATALOG.length} Tools</a>
         <a class="swiss-btn" href="${safeBase}/docs">API Docs</a>
         <a class="swiss-btn" href="${safeBase}/pricing">Pricing</a>
+        <a class="swiss-btn" href="${safeBase}/terms">Terms of Service</a>
+        <a class="swiss-btn" href="${safeBase}/attributions">Attributions</a>
       </div>
     </section>`;
 
@@ -222,6 +226,7 @@ curl -s ${baseUrl}/openapi.json`;
     description: `${entry.summary} (${entry.priceFormatted} USDC via x402 V2 on ${networkLabel}).`,
     noindex: true,
     footerDisclaimer: packDisclaimer,
+    imprint,
     mainHtml,
   });
 }
@@ -230,6 +235,7 @@ export function renderMcpGuideHtml(
   baseUrl: string,
   mcpPath = "/mcp",
   toolCount = 1 + getPackEndpoints(["markets"]).length,
+  imprint?: OperatorImprint,
 ): string {
   const safeBase = escapeHtml(baseUrl);
   const packSuffix = mcpPath.startsWith("/mcp/")
@@ -265,7 +271,7 @@ export function renderMcpGuideHtml(
   );
 
   const mainHtml = `
-    <section class="spec-cell swiss-section" style="padding: 2.25rem 2rem;">
+    <section class="spec-cell swiss-section protocol-hero">
       <div class="eyebrow-row">
         <span class="sig-badge warn"><span class="sig-dot warn" aria-hidden="true"></span>HTTP 405 · POST Required</span>
         <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>MCP Streamable HTTP</span>
@@ -304,7 +310,7 @@ export function renderMcpGuideHtml(
       </div>
     </section>
 
-    <section class="spec-cell" style="border-bottom: none;">
+    <section class="spec-cell spec-cell-flush">
       <div class="btn-row">
         <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
         <a class="swiss-btn" href="${safeBase}/docs">API Docs</a>
@@ -318,14 +324,19 @@ export function renderMcpGuideHtml(
     title: `Remote MCP Endpoint (POST ${mcpPath}) | ${SERVICE_NAME}`,
     description: `Connect to ExactJSON's Streamable HTTP MCP endpoint via POST ${baseUrl}${mcpPath} (${toolCount} tools).`,
     noindex: true,
+    imprint,
     mainHtml,
   });
 }
 
-export function renderNotFoundHtml(baseUrl: string, requestedPath: string): string {
+export function renderNotFoundHtml(
+  baseUrl: string,
+  requestedPath: string,
+  imprint?: OperatorImprint,
+): string {
   const safeBase = escapeHtml(baseUrl);
   const mainHtml = `
-    <section class="spec-cell" style="padding: 3rem 2rem; border-bottom: none;">
+    <section class="spec-cell not-found-hero">
       <div class="eyebrow-row">
         <span class="sig-badge warn"><span class="sig-dot warn" aria-hidden="true"></span>HTTP 404 · Not Found</span>
       </div>
@@ -333,7 +344,7 @@ export function renderNotFoundHtml(baseUrl: string, requestedPath: string): stri
       <p class="lead">
         No ${escapeHtml(SERVICE_NAME)} page or endpoint exists at <code>${escapeHtml(requestedPath)}</code>. Paid routes live under <code>/v1/*</code>.
       </p>
-      <div class="btn-row" style="margin-top: 0.75rem;">
+      <div class="btn-row btn-row-sm">
         <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
         <a class="swiss-btn" href="${safeBase}/#endpoints">Browse All ${CATALOG.length} Tools</a>
         <a class="swiss-btn" href="${safeBase}/docs">Go to ExactJSON Docs</a>
@@ -346,6 +357,7 @@ export function renderNotFoundHtml(baseUrl: string, requestedPath: string): stri
     title: `404 Not Found | ${SERVICE_NAME}`,
     description: `No ExactJSON route matches ${requestedPath}.`,
     noindex: true,
+    imprint,
     mainHtml,
   });
 }

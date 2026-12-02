@@ -9,11 +9,16 @@ import {
   renderPackSetupWidget,
   WALLET_LINKS,
 } from "./humanCopy";
+import type { OperatorImprint } from "./legalPages";
 import { renderBrandJsonLd, renderSwissShell } from "./shell";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in src/ui/* to keep GET / cold starts < 10ms.
 
-export function renderSetupHtml(baseUrl: string, network: string): string {
+export function renderSetupHtml(
+  baseUrl: string,
+  network: string,
+  imprint?: OperatorImprint,
+): string {
   const networkLabel = formatNetworkLabel(network);
   const humanNet = formatHumanNetwork(network);
 
@@ -100,7 +105,7 @@ export function renderSetupHtml(baseUrl: string, network: string): string {
       </div>
       <details class="faq-item">
         <summary>Prefer raw file paths?</summary>
-        <div class="faq-answer" style="display: flex; flex-direction: column; gap: 0.75rem;">
+        <div class="faq-answer faq-answer-stack">
           ${renderCodeWell({
             id: "setup-path-claude-mac",
             label: "Claude Desktop (macOS)",
@@ -131,7 +136,7 @@ export function renderSetupHtml(baseUrl: string, network: string): string {
   });
 
   const mainHtml = `
-    <section class="spec-cell swiss-section" style="padding: 2.5rem 2rem;">
+    <section class="spec-cell swiss-section page-hero">
       <div class="eyebrow-row">
         <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>Quickstart · ${escapeHtml(humanNet)}</span>
         <span class="sig-badge">HTTP 200 settlement · $0 ETH gas</span>
@@ -201,7 +206,7 @@ export function renderSetupHtml(baseUrl: string, network: string): string {
       </div>
     </section>
 
-    <section id="step-3" class="swiss-section" style="border-bottom: none;" aria-labelledby="step-3-heading">
+    <section id="step-3" class="swiss-section no-bottom-border" aria-labelledby="step-3-heading">
       <div class="section-bar">
         <h2 id="step-3-heading" class="section-title">Step 3 — Verify live</h2>
         <span class="coord ok">Pay only on HTTP 200</span>
@@ -239,7 +244,7 @@ export function renderSetupHtml(baseUrl: string, network: string): string {
         <details class="faq-item">
           <summary>Spend cap exceeded? Check MAX_PAYMENT_USD</summary>
           <div class="faq-answer">
-            Keep <code>MAX_PAYMENT_USD="$0.05"</code> in MCP (or <code>maxAmountPerPayment: "$0.05"</code> in the SDK). All ${CATALOG.length} ExactJSON endpoints are $0.005–$0.02.
+            Keep <code>MAX_PAYMENT_USD="$0.05"</code> in MCP (or <code>maxAmountPerPayment: "$0.05"</code> in the SDK). All ${CATALOG.length} ExactJSON endpoints are $0.005–$0.015.
           </div>
         </details>
       </div>
@@ -256,6 +261,7 @@ export function renderSetupHtml(baseUrl: string, network: string): string {
     description: `Connect your AI agent to ${SERVICE_NAME}'s ${CATALOG.length} live x402 APIs via MCP, @x402/fetch, or AgentCash on Base USDC ($0 ETH gas, $0 on errors).`,
     canonicalPath: "/setup",
     activeNav: "/setup",
+    imprint,
     jsonLd: renderBrandJsonLd(baseUrl, false),
     mainHtml,
   });
@@ -320,8 +326,9 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     "## Step 3 — Verify Live",
     '- Run `exactjson_health` ($0.00) in MCP or probe any `/v1/*` route with `curl -i` to inspect `PAYMENT-REQUIRED`.',
     '- Keep `MAX_PAYMENT_USD="$0.05"` (or `maxAmountPerPayment: "$0.05"`) enforced client-side.',
-    "- **Pay-only-on-success:** HTTP `200` with `PAYMENT-RESPONSE` settles $0.005–$0.02; `400`, `404`, `502`, and `503` always cost **$0.00**.",
+    "- **Pay-only-on-success:** HTTP `200` with `PAYMENT-RESPONSE` settles $0.005–$0.015; `400`, `404`, `502`, and `503` always cost **$0.00**.",
     `- **Troubleshooting:** Verify native Base USDC (\`${WALLET_LINKS.baseUsdcContract}\`), verify \`BUYER_PRIVATE_KEY\` starts with \`0x\`, and confirm your spend cap is \`$0.05\`.`,
+    `- **Legal & Attributions:** Terms of Service (${baseUrl}/terms) · Privacy Policy (${baseUrl}/privacy) · Data Attributions (${baseUrl}/attributions).`,
     "",
   ];
 

@@ -326,7 +326,7 @@ describe("science/citation-verify and chem/hazard-profile validation & route han
     expect(errRes.status).toBe(502);
   });
 
-  it("compresses NIH PubChem properties, GHS hazards, NFPA 704, non-hazardous compounds, 404s, and 502 fail-closed errors", async () => {
+  it("compresses NIH PubChem properties, GHS hazards, non-hazardous compounds, 404s, and 502 fail-closed errors without NFPA 704", async () => {
     const mockFetch: typeof fetch = async (input) => {
       const url = String(input);
 
@@ -528,8 +528,8 @@ describe("science/citation-verify and chem/hazard-profile validation & route han
       compound: { cid: number; cas_rn: string; ec_number: string; smiles: string };
       hazard_tier: string;
       ghs: { classified: boolean; signal_word: string; hazard_statements: Array<{ code: string }> };
-      nfpa_704: { health: number; flammability: number; instability: number };
       regulatory_flags: { cmr_carcinogen_mutagen_reprotoxic: boolean; flammable: boolean };
+      metadata: { attributions: unknown[] };
     };
     expect(benzBody.compound.cid).toBe(241);
     expect(benzBody.compound.cas_rn).toBe("71-43-2");
@@ -542,14 +542,10 @@ describe("science/citation-verify and chem/hazard-profile validation & route han
       "H300+H310",
       "H350",
     ]);
-    expect(benzBody.nfpa_704).toEqual({
-      health: 2,
-      flammability: 3,
-      instability: 0,
-      special: null,
-    });
+    expect("nfpa_704" in benzBody).toBe(false);
     expect(benzBody.regulatory_flags.cmr_carcinogen_mutagen_reprotoxic).toBe(true);
     expect(benzBody.regulatory_flags.flammable).toBe(true);
+    expect(benzBody.metadata.attributions.length).toBeGreaterThan(0);
 
     const waterRes = await testApp.request("http://localhost/v1/chem/hazard-profile?query=water");
     expect(waterRes.status).toBe(200);

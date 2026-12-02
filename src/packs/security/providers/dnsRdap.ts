@@ -25,6 +25,32 @@ interface DohResponse {
   Answer?: DohAnswer[];
 }
 
+export interface ParsedCaaPosture {
+  present: boolean;
+  inheritedFromRegistrableDomain: boolean;
+  criticalFlagPresent: boolean;
+  restrictsIssuance: boolean;
+  blocksAllIssuance: boolean;
+  wildcardIssuanceBlocked: boolean;
+  authorizedCas: readonly string[];
+  wildcardCas: readonly string[];
+  hasIodefReporting: boolean;
+}
+
+export interface ParsedHttpsSvcbPosture {
+  present: boolean;
+  http3Supported: boolean;
+  http2Supported: boolean;
+  echAdvertised: boolean;
+}
+
+export interface ParsedDaneTlsaPosture {
+  present: boolean;
+  recordCount: number;
+  dnssecBacked: boolean;
+  effective: boolean;
+}
+
 export interface DomainDnsBundle {
   malwareSinkholed: boolean;
   dnssecBogus: boolean;
@@ -46,6 +72,9 @@ export interface DomainDnsBundle {
   dmarcPct: number | null;
   dmarcInheritedFromOrgDomain: boolean;
   dmarcEnforced: boolean;
+  caa: ParsedCaaPosture;
+  httpsSvcb: ParsedHttpsSvcbPosture;
+  daneTlsa: ParsedDaneTlsaPosture;
 }
 
 export interface DomainRdapInfo {
@@ -100,11 +129,32 @@ function checkDohStatus(
   );
 }
 
+function checkOptionalTransportDohStatus(res: DohResponse): {
+  usable: boolean;
+  dnssecBogus: boolean;
+} {
+  const status = res.Status;
+  if (typeof status !== "number") {
+    throw new UpstreamError("CF_DOH", "CF_DOH_BAD_SCHEMA", "CF_DOH missing Status");
+  }
+  const comment = normalizeDohComment(res.Comment);
+  if (status === 0 || status === 3) {
+    return { usable: true, dnssecBogus: false };
+  }
+  if (status === 2 && DNSSEC_BOGUS_RE.test(comment)) {
+    return { usable: false, dnssecBogus: true };
+  }
+  if (status === 2 || status === 4 || status === 5) {
+    return { usable: false, dnssecBogus: false };
+  }
+  throw new UpstreamError("CF_DOH", "CF_DOH_SERVFAIL", `CF_DOH returned DNS Status ${status}`);
+}
+
 async function queryDoh(
   baseUrl: string,
   provider: "CF_DOH" | "CF_SECURITY_DOH",
   name: string,
-  qtype: "A" | "AAAA" | "MX" | "TXT",
+  qtype: "A" | "AAAA" | "MX" | "TXT" | "257" | "65" | "52",
   fetchImpl: typeof fetch
 ): Promise<DohResponse> {
   const url = `${baseUrl}?name=${encodeURIComponent(name)}&type=${qtype}`;
@@ -117,6 +167,157 @@ async function queryDoh(
     throw new UpstreamError(provider, `${provider}_BAD_SCHEMA`, `${provider} invalid DNS JSON`);
   }
   return res.data;
+}
+
+const CAA_DATA_RE = /^(\d{1,3})\s+([A-Za-z0-9-]+)\s+"?((?:\\.|[^"\\])*)"?$/;
+
+/**
+ * Parses RFC 8659 CAA Resource Records (`type=257`).
+ */
+export function parseCaaAnswers(
+  answers: readonly DohAnswer[],
+  inheritedFromRegistrableDomain: boolean,
+): ParsedCaaPosture {
+  const caaEntries: Array<{ flags: number; tag: string; value: string }> = [];
+
+  for (const ans of answers) {
+    if (ans.type !== 257 || typeof ans.data !== "string") continue;
+    const trimmed = ans.data.trim();
+    const match = CAA_DATA_RE.exec(trimmed);
+    if (!match) continue;
+    const flags = Number.parseInt(match[1]!, 10);
+    const tag = match[2]!.toLowerCase();
+    const unescapedVal = match[3]!.replace(/\\(.)/g, "$1").trim();
+    if (!Number.isFinite(flags) || flags < 0 || flags > 255) continue;
+    caaEntries.push({ flags, tag, value: unescapedVal });
+  }
+
+  if (caaEntries.length === 0) {
+    return {
+      present: false,
+      inheritedFromRegistrableDomain: false,
+      criticalFlagPresent: false,
+      restrictsIssuance: false,
+      blocksAllIssuance: false,
+      wildcardIssuanceBlocked: false,
+      authorizedCas: [],
+      wildcardCas: [],
+      hasIodefReporting: false,
+    };
+  }
+
+  let criticalFlagPresent = false;
+  let hasIssueTag = false;
+  let hasIssueWildTag = false;
+  let hasIodefReporting = false;
+  const issueCas = new Set<string>();
+  const issueWildCas = new Set<string>();
+
+  for (const entry of caaEntries) {
+    if ((entry.flags & 128) !== 0) {
+      criticalFlagPresent = true;
+    }
+    if (entry.tag === "issue") {
+      hasIssueTag = true;
+      const caDomain = (entry.value.split(";")[0] ?? "").trim().toLowerCase();
+      if (caDomain.length > 0) {
+        issueCas.add(caDomain);
+      }
+    } else if (entry.tag === "issuewild") {
+      hasIssueWildTag = true;
+      const caDomain = (entry.value.split(";")[0] ?? "").trim().toLowerCase();
+      if (caDomain.length > 0) {
+        issueWildCas.add(caDomain);
+      }
+    } else if (entry.tag === "iodef" && entry.value.length > 0) {
+      hasIodefReporting = true;
+    }
+  }
+
+  const authorizedCas = Array.from(issueCas).sort();
+  const effectiveWildcardCas = hasIssueWildTag ? Array.from(issueWildCas).sort() : authorizedCas;
+  const blocksAllIssuance =
+    hasIssueTag && authorizedCas.length === 0 && effectiveWildcardCas.length === 0;
+  const wildcardIssuanceBlocked =
+    (hasIssueWildTag && issueWildCas.size === 0) ||
+    (!hasIssueWildTag && hasIssueTag && issueCas.size === 0);
+  const restrictsIssuance = hasIssueTag || hasIssueWildTag;
+
+  return {
+    present: true,
+    inheritedFromRegistrableDomain,
+    criticalFlagPresent,
+    restrictsIssuance,
+    blocksAllIssuance,
+    wildcardIssuanceBlocked,
+    authorizedCas,
+    wildcardCas: effectiveWildcardCas,
+    hasIodefReporting,
+  };
+}
+
+/**
+ * Parses RFC 9460 HTTPS SVCB Resource Records (`type=65`).
+ */
+export function parseHttpsSvcbAnswers(answers: readonly DohAnswer[]): ParsedHttpsSvcbPosture {
+  let present = false;
+  let http3Supported = false;
+  let http2Supported = false;
+  let echAdvertised = false;
+
+  for (const ans of answers) {
+    if (ans.type !== 65 || typeof ans.data !== "string") continue;
+    const trimmed = ans.data.trim();
+    if (!trimmed) continue;
+    present = true;
+
+    const parts = trimmed.split(/\s+/);
+    const prio = Number.parseInt(parts[0] ?? "", 10);
+    if (!Number.isFinite(prio) || prio <= 0) continue;
+
+    const alpnMatch = trimmed.match(/(?:^|\s)alpn=(?:"([^"]+)"|([^\s"]+))/i);
+    const alpnRaw = alpnMatch?.[1] ?? alpnMatch?.[2] ?? "";
+    if (alpnRaw) {
+      const tokens = alpnRaw
+        .split(",")
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+      if (tokens.some((t) => t === "h3" || t.startsWith("h3-"))) {
+        http3Supported = true;
+      }
+      if (tokens.includes("h2")) {
+        http2Supported = true;
+      }
+    }
+
+    if (/(?:^|\s)ech=(?:"[^"]+"|[^\s"]+)/i.test(trimmed)) {
+      echAdvertised = true;
+    }
+  }
+
+  return {
+    present,
+    http3Supported,
+    http2Supported,
+    echAdvertised,
+  };
+}
+
+function buildCaaParentCandidates(domain: string, registrableDomain: string): string[] {
+  if (domain === registrableDomain) return [];
+  if (!domain.endsWith(`.${registrableDomain}`)) {
+    return [registrableDomain];
+  }
+  const intermediates: string[] = [];
+  let cur = domain;
+  while (true) {
+    const dotIdx = cur.indexOf(".");
+    if (dotIdx === -1) break;
+    cur = cur.slice(dotIdx + 1);
+    if (cur === registrableDomain || !cur.endsWith(`.${registrableDomain}`)) break;
+    intermediates.push(cur);
+  }
+  return [...intermediates.slice(0, 2), registrableDomain];
 }
 
 const SPF_RECORD_RE = /^v\s*=\s*spf1(?:\s|$)/i;
@@ -320,7 +521,7 @@ export async function fetchDomainDnsBundle(
   const { value, cacheHit } = await withTwoTierCache<
     { status: "not_found" } | { status: "ok"; data: DomainDnsBundle }
   >({
-    key: `doh:trust:v2:${domain}`,
+    key: `doh:trust:v3:${domain}`,
     ttlMs: TTL_MS.NET_DOMAIN_DOH,
     cache,
     waitUntil,
@@ -354,6 +555,19 @@ export async function fetchDomainDnsBundle(
       if (!dnssecBogus && chkA.status === 3 && chkAAAA.status === 3) {
         return { status: "not_found" };
       }
+
+      const [resCaa, resHttps, resTlsa] = await Promise.all([
+        queryDoh(CF_DOH_URL, "CF_DOH", domain, "257", fetchImpl),
+        queryDoh(CF_DOH_URL, "CF_DOH", domain, "65", fetchImpl),
+        queryDoh(CF_DOH_URL, "CF_DOH", `_443._tcp.${domain}`, "52", fetchImpl),
+      ]);
+
+      const chkCaa = checkOptionalTransportDohStatus(resCaa);
+      const chkHttps = checkOptionalTransportDohStatus(resHttps);
+      const chkTlsa = checkOptionalTransportDohStatus(resTlsa);
+
+      dnssecBogus =
+        dnssecBogus || chkCaa.dnssecBogus || chkHttps.dnssecBogus || chkTlsa.dnssecBogus;
 
       const secAnswers = Array.isArray(resSec.Answer) ? resSec.Answer : [];
       const secComment = chkSec.comment;
@@ -406,12 +620,51 @@ export async function fetchDomainDnsBundle(
         (dmarcEffectivePolicy === "quarantine" || dmarcEffectivePolicy === "reject") &&
         (dmarc.pct ?? 0) > 0;
 
+      const directCaaAnswers = chkCaa.usable
+        ? (Array.isArray(resCaa.Answer) ? resCaa.Answer : []).filter((a) => a.type === 257)
+        : [];
+      let caa = parseCaaAnswers(directCaaAnswers, false);
+
+      if (!caa.present && domain !== registrableDomain) {
+        for (const parentZone of buildCaaParentCandidates(domain, registrableDomain)) {
+          const resParentCaa = await queryDoh(CF_DOH_URL, "CF_DOH", parentZone, "257", fetchImpl);
+          const chkParentCaa = checkOptionalTransportDohStatus(resParentCaa);
+          dnssecBogus = dnssecBogus || chkParentCaa.dnssecBogus;
+          if (!chkParentCaa.usable) continue;
+          const parentAnswers = (
+            Array.isArray(resParentCaa.Answer) ? resParentCaa.Answer : []
+          ).filter((a) => a.type === 257);
+          const parentParsed = parseCaaAnswers(parentAnswers, true);
+          if (parentParsed.present) {
+            caa = parentParsed;
+            break;
+          }
+        }
+      }
+
+      const httpsSvcb = chkHttps.usable
+        ? parseHttpsSvcbAnswers(Array.isArray(resHttps.Answer) ? resHttps.Answer : [])
+        : {
+            present: false,
+            http3Supported: false,
+            http2Supported: false,
+            echAdvertised: false,
+          };
+
+      const tlsaAnswers = chkTlsa.usable
+        ? (Array.isArray(resTlsa.Answer) ? resTlsa.Answer : []).filter(
+            (a) => a.type === 52 && typeof a.data === "string" && a.data.trim().length > 0,
+          )
+        : [];
+      const tlsaPresent = tlsaAnswers.length > 0;
+      const tlsaDnssecBacked = chkTlsa.usable ? Boolean(resTlsa.AD) : false;
+
       return {
         status: "ok",
         data: {
           malwareSinkholed,
           dnssecBogus,
-          dnssecValidated: Boolean(resA.AD || resAAAA.AD),
+          dnssecValidated: !dnssecBogus && Boolean(resA.AD || resAAAA.AD),
           resolvesAOrAaaa: aAnswers.length > 0 || aaaaAnswers.length > 0,
           aRecordCount: aAnswers.length,
           aaaaRecordCount: aaaaAnswers.length,
@@ -429,6 +682,14 @@ export async function fetchDomainDnsBundle(
           dmarcPct: dmarc.pct,
           dmarcInheritedFromOrgDomain,
           dmarcEnforced,
+          caa,
+          httpsSvcb,
+          daneTlsa: {
+            present: tlsaPresent,
+            recordCount: tlsaAnswers.length,
+            dnssecBacked: tlsaDnssecBacked,
+            effective: tlsaPresent && tlsaDnssecBacked,
+          },
         },
       };
     },

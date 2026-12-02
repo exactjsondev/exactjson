@@ -449,45 +449,6 @@ export function parseDomainInput(raw: string | undefined): ValidationResult<Pars
   };
 }
 
-export const CLOUD_PROVIDER_IDS = [
-  "github",
-  "cloudflare",
-  "openai",
-  "anthropic",
-  "vercel",
-  "npm",
-] as const;
-export type CloudProviderId = (typeof CLOUD_PROVIDER_IDS)[number];
-const CLOUD_PROVIDER_SET: ReadonlySet<string> = new Set(CLOUD_PROVIDER_IDS);
-
-export function parseCloudProviders(
-  raw: string | undefined
-): ValidationResult<readonly CloudProviderId[]> {
-  if (!raw || raw.trim().length === 0 || raw.trim().toLowerCase() === "all") {
-    return { ok: true, value: CLOUD_PROVIDER_IDS };
-  }
-  if (raw.length > 128) {
-    return { ok: false, error: "Parameter 'providers' is too long." };
-  }
-  const seen = new Set<CloudProviderId>();
-  const ordered: CloudProviderId[] = [];
-  for (const token of raw.split(",")) {
-    const key = token.trim().toLowerCase();
-    if (!CLOUD_PROVIDER_SET.has(key)) {
-      return {
-        ok: false,
-        error: `Unknown cloud status provider '${token.trim()}'. Valid providers: ${CLOUD_PROVIDER_IDS.join(", ")}, all.`,
-      };
-    }
-    const typed = key as CloudProviderId;
-    if (!seen.has(typed)) {
-      seen.add(typed);
-      ordered.push(typed);
-    }
-  }
-  return { ok: true, value: ordered };
-}
-
 const HF_MODEL_RE =
   /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?$/;
 
@@ -515,68 +476,4 @@ export function parseHfModelId(raw: string | undefined): ValidationResult<string
     };
   }
   return { ok: true, value: trimmed };
-}
-
-const COUNTRY_NAME_ALIASES: Readonly<Record<string, string>> = {
-  iran: "IR",
-  china: "CN",
-  russia: "RU",
-  turkey: "TR",
-  turkiye: "TR",
-  myanmar: "MM",
-  burma: "MM",
-  vietnam: "VN",
-  india: "IN",
-  pakistan: "PK",
-  venezuela: "VE",
-  belarus: "BY",
-  egypt: "EG",
-  turkmenistan: "TM",
-  uzbekistan: "UZ",
-  cuba: "CU",
-  thailand: "TH",
-  indonesia: "ID",
-  nigeria: "NG",
-  ethiopia: "ET",
-  uganda: "UG",
-  "united states": "US",
-  usa: "US",
-  "united kingdom": "GB",
-  uk: "GB",
-  germany: "DE",
-  france: "FR",
-  netherlands: "NL",
-  brazil: "BR",
-};
-
-const ISO_ALPHA2_RE = /^[A-Z]{2}$/;
-const INVALID_ISO_CODES = new Set(["XX", "ZZ", "AA", "QM", "QZ", "XA", "XZ"]);
-
-export function parseCountryCode(raw: string | undefined): ValidationResult<string> {
-  if (raw !== undefined && raw.length > 96) {
-    return {
-      ok: false,
-      error:
-        "Invalid country parameter. Provide a 2-letter ISO-3166 alpha-2 country code (e.g., IR, CN, RU, DE, US).",
-    };
-  }
-  if (!raw?.trim()) {
-    return {
-      ok: false,
-      error: "Query parameter 'country' is required (2-letter ISO-3166 alpha-2 code, e.g., IR, CN, RU).",
-    };
-  }
-  const trimmed = raw.trim();
-  const lower = trimmed.toLowerCase();
-  if (Object.hasOwn(COUNTRY_NAME_ALIASES, lower)) {
-    return { ok: true, value: COUNTRY_NAME_ALIASES[lower]! };
-  }
-  const upper = trimmed.toUpperCase();
-  if (!ISO_ALPHA2_RE.test(upper) || INVALID_ISO_CODES.has(upper)) {
-    return {
-      ok: false,
-      error: `Invalid country '${trimmed.slice(0, 32)}'. Provide a 2-letter ISO-3166 alpha-2 country code (e.g., IR, CN, RU, DE, US).`,
-    };
-  }
-  return { ok: true, value: upper };
 }

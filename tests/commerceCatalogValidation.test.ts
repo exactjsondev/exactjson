@@ -10,7 +10,6 @@ import { COMMERCE_CATALOG, COMMERCE_DISCLAIMER } from "../src/config/catalog/com
 import {
   parseCompanyVerifyInput,
   parseSafetyRecallInput,
-  parseSettlementWindowInput,
   parseVatVerifyInput,
   validateBicCode,
   validateIbanChecksum,
@@ -19,15 +18,14 @@ import {
 } from "../src/packs/commerce/validation";
 
 describe("commerce pack — catalog contract, ISO financial checksums, and input validation", () => {
-  it("defines 6 commerce endpoints at v1.7.0 within MCP tool-per-pack and Bazaar 500-char limits", () => {
-    expect(SERVICE_VERSION).toBe("1.7.0");
-    expect(COMMERCE_CATALOG.length).toBe(6);
-    expect(1 + getPackEndpoints(["commerce"]).length).toBe(7);
+  it("defines 5 commerce endpoints at v2.0.0 within MCP tool-per-pack and Bazaar 500-char limits", () => {
+    expect(SERVICE_VERSION).toBe("2.0.0");
+    expect(COMMERCE_CATALOG.length).toBe(5);
+    expect(1 + getPackEndpoints(["commerce"]).length).toBe(6);
     expect(1 + getPackEndpoints(["commerce"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
     expect(COMMERCE_PACK.mcpPath).toBe("/mcp/commerce");
 
     expect(COMMERCE_CATALOG.map((e) => e.routeKey)).toEqual([
-      "GET /v1/commerce/settlement-window",
       "GET /v1/commerce/vat-verify",
       "GET /v1/entity/company-verify",
       "GET /v1/consumer/safety-recall",
@@ -35,7 +33,6 @@ describe("commerce pack — catalog contract, ISO financial checksums, and input
       "GET /v1/macro/country-risk",
     ]);
     expect(COMMERCE_CATALOG.map((e) => e.priceAmount)).toEqual([
-      "0.01",
       "0.01",
       "0.01",
       "0.01",
@@ -56,7 +53,7 @@ describe("commerce pack — catalog contract, ISO financial checksums, and input
     expect(vatEntry.description).toContain("UK GB");
 
     const recallEntry = COMMERCE_CATALOG.find((e) => e.id === "consumer_safety_recall")!;
-    expect(recallEntry.description).toContain("US CPSC");
+    expect(recallEntry.description).toContain("U.S. CPSC");
     expect(recallEntry.description).toContain("openFDA");
   });
 
@@ -148,30 +145,7 @@ describe("commerce pack — catalog contract, ISO financial checksums, and input
     expect(validateIsinChecksum("US0378331006")).toMatchObject({ valid: false });
   });
 
-  it("validates settlement-window, vat-verify, company-verify, and safety-recall query parameters", () => {
-    const sw = parseSettlementWindowInput(
-      { from: "usa", to: "Saudi Arabia", date: "2026-12-30", tenor: "T+2", amount: "25000.5" },
-      Date.UTC(2026, 10, 27)
-    );
-    expect(sw.ok).toBe(true);
-    if (sw.ok) {
-      expect(sw.value.from.alpha2).toBe("US");
-      expect(sw.value.to.alpha2).toBe("SA");
-      expect(sw.value.date).toBe("2026-12-30");
-      expect(sw.value.tenor).toBe("T+2");
-      expect(sw.value.amount).toBe(25000.5);
-    }
-
-    expect(
-      parseSettlementWindowInput({ from: "US", to: "JP", date: "2026-02-30" }, Date.UTC(2026, 10, 27))
-    ).toMatchObject({ ok: false });
-    expect(
-      parseSettlementWindowInput({ from: "US", to: "JP", tenor: "T+5" }, Date.UTC(2026, 10, 27))
-    ).toMatchObject({ ok: false });
-    expect(
-      parseSettlementWindowInput({ from: "US", to: "JP", amount: "-10" }, Date.UTC(2026, 10, 27))
-    ).toMatchObject({ ok: false });
-
+  it("validates vat-verify, company-verify, and safety-recall query parameters", () => {
     // VAT: Greece GR -> EL auto-normalization, Northern Ireland XI allowed, UK GB rejected with explicit guidance
     const grVat = parseVatVerifyInput({ vat: "GR 094019245" });
     expect(grVat.ok).toBe(true);
@@ -197,13 +171,6 @@ describe("commerce pack — catalog contract, ISO financial checksums, and input
     if (xiUnprefixed.ok) {
       expect(xiUnprefixed.value.vat?.viesCountry).toBe("XI");
       expect(xiUnprefixed.value.vat?.isoCountry).toBe("GB");
-    }
-
-    // Bulgaria 2026 Eurozone currency check
-    const bgSw = parseSettlementWindowInput({ from: "DE", to: "BG" }, Date.UTC(2026, 10, 27));
-    expect(bgSw.ok).toBe(true);
-    if (bgSw.ok) {
-      expect(bgSw.value.to.currencyCode).toBe("EUR");
     }
 
     // Standalone IBAN without VAT (supports non-EU supplier invoices)

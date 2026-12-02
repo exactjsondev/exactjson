@@ -32,7 +32,7 @@ function isAtLeast(ver: [number, number, number], min: [number, number, number])
 
 describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
   it("enforces Bazaar <= 500 chars, explicit MCP negative-scope boundaries, and pack disclaimers on every route", () => {
-    expect(CATALOG.length).toBe(39);
+    expect(CATALOG.length).toBe(24);
     expect(MAX_MCP_TOOLS_PER_PACK).toBe(15);
 
     for (const packId of PACK_IDS) {
@@ -122,50 +122,38 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
       "commerce",
       "research",
     ]);
-    expect(getPackEndpoints(["markets"]).length).toBe(14);
-    expect(getPackEndpoints(["security"]).length).toBe(8);
+    expect(getPackEndpoints(["markets"]).length).toBe(4);
+    expect(getPackEndpoints(["security"]).length).toBe(5);
     expect(getPackEndpoints(["world"]).length).toBe(7);
-    expect(getPackEndpoints(["commerce"]).length).toBe(6);
-    expect(getPackEndpoints(["research"]).length).toBe(4);
+    expect(getPackEndpoints(["commerce"]).length).toBe(5);
+    expect(getPackEndpoints(["research"]).length).toBe(3);
   });
 
   it("uses exact root-app full paths, compliant upstream USER_AGENT, and typed numeric MCP param metadata", () => {
     expect(SERVICE_NAME).toBe("ExactJSON");
-    expect(SERVICE_VERSION).toBe("1.7.0");
-    expect(USER_AGENT).toBe("ExactJSON/1.7 (+https://exactjson.com; mailto:hello@exactjson.com)");
-    expect(DISCLAIMER).toBe("Informational market/security data only; not financial advice.");
+    expect(SERVICE_VERSION).toBe("2.0.0");
+    expect(USER_AGENT).toBe("ExactJSON/2.0 (+https://exactjson.com; mailto:hello@exactjson.com)");
+    expect(DISCLAIMER).toBe(
+      "Informational metadata only; not financial, legal, tax, medical, or operational safety advice.",
+    );
 
     expect(CATALOG.map((e) => e.routeKey)).toEqual([
-      "GET /v1/evm/safety",
-      "GET /v1/evm/address-risk",
-      "GET /v1/defi/stablecoins-health",
-      "GET /v1/execution/quote-check",
-      "GET /v1/solana/safety",
-      "GET /v1/solana/trending",
       "GET /v1/perps/snapshot",
       "GET /v1/perps/screener",
-      "GET /v1/perps/funding-arb",
-      "GET /v1/predictions/arb",
-      "GET /v1/predictions/scanner",
-      "GET /v1/options/surface",
+      "GET /v1/execution/quote-check",
       "GET /v1/macro/liquidity",
-      "GET /v1/macro/global-rates",
       "GET /v1/oss/package-audit",
       "GET /v1/net/domain-trust",
       "GET /v1/sec/cve-triage",
-      "GET /v1/ops/cloud-status",
       "GET /v1/oss/runtime-eol",
       "GET /v1/ai/model-audit",
-      "GET /v1/net/censorship-check",
-      "GET /v1/net/web-security",
       "GET /v1/aviation/airport-delays",
+      "GET /v1/maritime/port-conditions",
       "GET /v1/space/weather-gnss",
       "GET /v1/geo/hazard-brief",
       "GET /v1/travel/destination-brief",
       "GET /v1/solar/site-window",
-      "GET /v1/maritime/port-conditions",
       "GET /v1/energy/grid-carbon",
-      "GET /v1/commerce/settlement-window",
       "GET /v1/commerce/vat-verify",
       "GET /v1/entity/company-verify",
       "GET /v1/consumer/safety-recall",
@@ -174,29 +162,16 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
       "GET /v1/science/citation-verify",
       "GET /v1/chem/hazard-profile",
       "GET /v1/bio/drug-trial-brief",
-      "GET /v1/web/archive-proof",
     ]);
     expect(CATALOG.map((e) => e.priceAmount)).toEqual([
-      "0.01",
-      "0.01",
-      "0.01",
-      "0.01",
-      "0.01",
-      "0.015",
       "0.005",
       "0.01",
-      "0.015",
-      "0.02",
-      "0.01",
-      "0.015",
       "0.01",
       "0.01",
       "0.01",
       "0.01",
       "0.01",
       "0.005",
-      "0.005",
-      "0.01",
       "0.01",
       "0.01",
       "0.01",
@@ -204,9 +179,7 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
       "0.015",
       "0.01",
       "0.01",
-      "0.01",
       "0.005",
-      "0.01",
       "0.01",
       "0.01",
       "0.01",
@@ -215,13 +188,12 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
       "0.005",
       "0.01",
       "0.015",
-      "0.005",
     ]);
-    expect(getEndpointById("predictions_scanner").priceFormatted).toBe("$0.01");
-    expect(getEndpointById("predictions_scanner").priceUsd).toBe(0.01);
+    expect(getEndpointById("oss_package_audit").priceFormatted).toBe("$0.01");
+    expect(getEndpointById("oss_package_audit").priceUsd).toBe(0.01);
     expect(getEndpointById("perps_screener").inputSchema.properties.limit?.mcpType).toBe("integer");
     expect(getEndpointById("perps_screener").inputSchema.properties.min_oi_usd?.mcpType).toBe(
-      "number"
+      "number",
     );
   });
 

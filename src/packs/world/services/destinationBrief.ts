@@ -1,7 +1,8 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { WORLD_DISCLAIMER } from "../../../config/catalog/world";
 import type { StaticCountry } from "../data/countries";
 import type { SlimGdacsEvent } from "../providers/gdacs";
-import type { HolidayBrief, SlimFcdoAdvisory } from "../providers/travelFeeds";
+import type { SlimFcdoAdvisory } from "../providers/travelFeeds";
 
 export type AdvisoryLevel =
   | "STANDARD_PRECAUTIONS"
@@ -14,8 +15,7 @@ export function computeDestinationBrief(
   country: StaticCountry,
   fcdo: SlimFcdoAdvisory,
   gdacsEvents: readonly SlimGdacsEvent[],
-  holidays: HolidayBrief,
-  nowMs: number
+  nowMs: number,
 ) {
   const alertSet = new Set(fcdo.alertStatus.map((s) => s.toLowerCase()));
   const flags: string[] = [];
@@ -53,9 +53,7 @@ export function computeDestinationBrief(
   }
 
   const riskScore = Math.max(5, Math.min(100, Math.round(risk)));
-  const sources = holidays.supported
-    ? ["govuk_fcdo", "gdacs", "nager_date"]
-    : ["govuk_fcdo", "gdacs"];
+  const sources = ["govuk_fcdo", "gdacs"];
 
   return {
     country: {
@@ -86,18 +84,10 @@ export function computeDestinationBrief(
       severity: ev.severityText,
       published_at: ev.pubDate,
     })),
-    public_holidays: {
-      supported: holidays.supported,
-      upcoming: holidays.upcoming.map((h) => ({
-        date: h.date,
-        name: h.name,
-        local_name: h.localName,
-        global: h.global,
-      })),
-    },
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: WORLD_DISCLAIMER,
     },
   };

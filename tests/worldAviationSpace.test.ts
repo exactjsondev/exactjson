@@ -223,7 +223,7 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
     expect(laxBody.flags).toContain("CONVECTIVE_OR_WINTER_WX");
     expect(laxBody.faa_nas.source_status).toBe("fallback_metar_only");
     expect(laxBody.flags).toContain("FAA_NAS_FALLBACK_METAR_ONLY");
-    expect(laxBody.dispatch_go).toBe(false);
+    expect("dispatch_go" in laxBody).toBe(false);
     forceFaaError = false;
 
     // 4. Compound +TSRA token detection in rawOb (ORD)
@@ -232,13 +232,13 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
     const ordBody = (await ordRes.json()) as AirportDelaysResponse;
     expect(ordBody.flags).toContain("CONVECTIVE_OR_WINTER_WX");
 
-    // 5. TAF-only station with missing METAR (KTEB) -> UNKNOWN flight_category must NOT report dispatch_go: true
+    // 5. TAF-only station with missing METAR (KTEB) -> UNKNOWN flight_category flagged cleanly
     const tebRes = await usApp.request("http://localhost/v1/aviation/airport-delays?airport=KTEB");
     expect(tebRes.status).toBe(200);
     const tebBody = (await tebRes.json()) as AirportDelaysResponse;
     expect(tebBody.flight_category).toBe("UNKNOWN");
     expect(tebBody.flags).toContain("FLIGHT_CAT_UNKNOWN");
-    expect(tebBody.dispatch_go).toBe(false);
+    expect("dispatch_go" in tebBody).toBe(false);
 
     // 6. 404 unknown IATA & nonexistent ICAO; 400 invalid code
     expect((await usApp.request("http://localhost/v1/aviation/airport-delays?airport=ZZQ")).status).toBe(404);
@@ -581,7 +581,7 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
     expect(jfk.flags).toContain("TAF_LOW_LEVEL_WIND_SHEAR");
     expect(jfk.delay_risk_score).toBe(22);
     expect(jfk.delay_risk_tier).toBe("MODERATE");
-    expect(jfk.dispatch_go).toBe(true);
+    expect("dispatch_go" in jfk).toBe(false);
 
     // 2. EGLL: Stale METAR (>90m), freezing fog/icing risk, and PROB30 LIFR isolated without inflating score or LLWS
     const lhrRes = await app.request("http://localhost/v1/aviation/airport-delays?airport=LHR");
@@ -605,7 +605,7 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
     expect(lhr.flags).not.toContain("FORECAST_DETERIORATING_IFR");
     expect(lhr.flags).not.toContain("TAF_LOW_LEVEL_WIND_SHEAR");
     expect(lhr.delay_risk_score).toBe(0);
-    expect(lhr.dispatch_go).toBe(true);
+    expect("dispatch_go" in lhr).toBe(false);
 
     // 3. KICT: dry freezing air (ICAO contains "IC" -> must NOT false-positive surface_icing_risk) & IMPROVING IFR -> VFR
     const ictRes = await app.request("http://localhost/v1/aviation/airport-delays?airport=KICT");
@@ -618,7 +618,7 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
     expect(ict.forecast_taf.worst_category_6h).toBe("IFR");
     expect(ict.flags).not.toContain("FORECAST_DETERIORATING_IFR");
 
-    // 4. KDEN: dry snow (-SN at +1C -> surface_icing_risk: true) + currentScore=75 + TAF (+22) -> score 97, dispatch_go stays true!
+    // 4. KDEN: dry snow (-SN at +1C -> surface_icing_risk: true) + currentScore=75 + TAF (+22) -> score 97
     const denRes = await app.request("http://localhost/v1/aviation/airport-delays?airport=DEN");
     expect(denRes.status).toBe(200);
     const den = (await denRes.json()) as AirportDelaysResponse;
@@ -627,7 +627,7 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
     expect(den.flags).toContain("FORECAST_DETERIORATING_IFR");
     expect(den.flags).toContain("TAF_LOW_LEVEL_WIND_SHEAR");
     expect(den.delay_risk_score).toBe(97);
-    expect(den.dispatch_go).toBe(true);
+    expect("dispatch_go" in den).toBe(false);
 
     // 5. KTEB: TAF-only (missing METAR -> UNKNOWN flight_category) keeps trend_6h: "UNKNOWN"
     const tebRes = await app.request("http://localhost/v1/aviation/airport-delays?airport=KTEB");
@@ -642,12 +642,11 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
     expect(teb.forecast_taf.worst_category_6h).toBe("LIFR");
     expect(teb.forecast_taf.trend_6h).toBe("UNKNOWN");
     expect(teb.flags).not.toContain("FORECAST_DETERIORATING_IFR");
-    expect(teb.dispatch_go).toBe(false);
+    expect("dispatch_go" in teb).toBe(false);
   });
 
-  it("evaluates space/weather-gnss Go/No-Go gates, keeps next_24h_forecast strictly to Day-1, ignores CelesTrak 2041 PRM rows, and fails closed on 502", async () => {
+  it("evaluates space/weather-gnss disturbance levels via NOAA SWPC 10cm-flux, keeps next_24h_forecast strictly to Day-1, and fails closed on 502", async () => {
     let stormMode = false;
-    let failCelestrak = false;
     let failSwpc = false;
 
     const mockFetch: typeof fetch = async (input) => {
@@ -742,22 +741,10 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
 
         if (url.pathname === "/products/summary/10cm-flux.json") {
           return new Response(
-            JSON.stringify([{ Flux: "215", TimeStamp: "2026-11-27 17:00:00" }]),
+            JSON.stringify([{ Flux: stormMode ? "215" : "87.4", TimeStamp: "2026-11-27 17:00:00" }]),
             { status: 200 }
           );
         }
-      }
-
-      if (url.hostname === "celestrak.org") {
-        if (failCelestrak) {
-          return new Response("throttled", { status: 503 });
-        }
-        const csv = [
-          "DATE,BSRN,ND,KP1,KP2,KP3,KP4,KP5,KP6,KP7,KP8,KP_SUM,AP1,AP2,AP3,AP4,AP5,AP6,AP7,AP8,AP_AVG,CP,C9,ISN,F10.7_OBS,F10.7_ADJ,F10.7_DATA_TYPE,F10.7_OBS_CENTER81,F10.7_OBS_LAST81,F10.7_ADJ_CENTER81,F10.7_ADJ_LAST81",
-          "2026-11-26,2636,5,0,20,7,3,7,10,10,13,70,0,7,3,2,3,4,4,5,4,0.1,0,29,87.4,85.1,OBS,111.7,108.6,109.0,107.9",
-          "2041-10-01,2837,1,,,,,,,,,,,,,,,,,,,,,10,69.8,70.0,PRM,68.8,69.0,69.2,70.5",
-        ].join("\n");
-        return new Response(csv, { status: 200 });
       }
 
       return new Response("unexpected", { status: 500 });
@@ -777,34 +764,33 @@ describe("world pack — aviation/airport-delays and space/weather-gnss", () => 
       return a;
     };
 
-    // 1. Nominal conditions + Day-1-only g_geomagnetic_max + CelesTrak OBS row selection
+    // 1. Nominal conditions + Day-1-only g_geomagnetic_max + NOAA SWPC 10cm-flux
     const calmApp = makeApp();
     const calmRes = await calmApp.request("http://localhost/v1/space/weather-gnss?lat=37.77");
     expect(calmRes.status).toBe(200);
     const calmBody = (await calmRes.json()) as WeatherGnssResponse;
-    expect(calmBody.gates).toEqual({
-      rtk_gnss_status: "GO",
-      magnetometer_compass_status: "GO",
-      hf_comms_status: "GO",
-      satcom_status: "GO",
+    expect(calmBody.disturbance_levels).toEqual({
+      rtk_gnss_impact: "NOMINAL",
+      magnetometer_compass_impact: "NOMINAL",
+      hf_comms_impact: "NOMINAL",
+      satcom_impact: "NOMINAL",
       leo_drag_regime: "LOW",
     });
+    expect("gates" in calmBody).toBe(false);
     expect(calmBody.noaa_scales.next_24h_forecast.g_geomagnetic_max).toBe(1);
-    expect(calmBody.thermosphere_drag.obs_date).toBe("2026-11-26");
+    expect(calmBody.thermosphere_drag.obs_date).toBe("2026-11-27");
     expect(calmBody.thermosphere_drag.f107_obs_sfu).toBe(87.4);
-    expect(calmBody.thermosphere_drag.ap_daily_avg).toBe(4);
 
-    // 2. Storm mode at auroral latitude + CelesTrak fallback to SWPC 10cm-flux (Flux/TimeStamp keys)
+    // 2. Storm mode at auroral latitude
     stormMode = true;
-    failCelestrak = true;
     const stormApp = makeApp();
     const stormRes = await stormApp.request("http://localhost/v1/space/weather-gnss?lat=64.84");
     expect(stormRes.status).toBe(200);
     const stormBody = (await stormRes.json()) as WeatherGnssResponse;
     expect(stormBody.latitude_context.magnetic_zone).toBe("AURORAL_HIGH_LAT");
-    expect(stormBody.gates.rtk_gnss_status).toBe("NO_GO");
-    expect(stormBody.gates.magnetometer_compass_status).toBe("NO_GO");
-    expect(stormBody.gates.leo_drag_regime).toBe("EXTREME");
+    expect(stormBody.disturbance_levels.rtk_gnss_impact).toBe("SEVERE");
+    expect(stormBody.disturbance_levels.magnetometer_compass_impact).toBe("SEVERE");
+    expect(stormBody.disturbance_levels.leo_drag_regime).toBe("EXTREME");
     expect(stormBody.thermosphere_drag.f107_obs_sfu).toBe(215);
     expect(stormBody.thermosphere_drag.obs_date).toBe("2026-11-27");
     expect(stormBody.recent_alerts.length).toBe(1);

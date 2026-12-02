@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { COMMERCE_DISCLAIMER } from "../../../config/catalog/commerce";
 import type {
   SlimSecEdgarProfile,
@@ -154,6 +155,7 @@ export function computeCompanyVerify(input: ComputeCompanyVerifyInput) {
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: COMMERCE_DISCLAIMER,
     },
   };

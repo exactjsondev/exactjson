@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { SECURITY_DISCLAIMER } from "../../../config/catalog/security";
 import type { DomainDnsBundle, DomainRdapInfo } from "../providers/dnsRdap";
 import type { ParsedDomain } from "../validation";
@@ -125,6 +126,15 @@ export function computeDomainTrust(
     }
   }
 
+  if (dns.caa.present && !dns.caa.restrictsIssuance) {
+    risk += 4;
+    flags.push("CAA_DOES_NOT_RESTRICT_ISSUANCE");
+  }
+  if (dns.daneTlsa.present && !dns.daneTlsa.dnssecBacked) {
+    risk += 10;
+    flags.push("DANE_TLSA_WITHOUT_DNSSEC");
+  }
+
   const riskScore = Math.max(0, Math.min(100, Math.round(risk)));
 
   let trustTier: DomainTrustTier;
@@ -168,6 +178,32 @@ export function computeDomainTrust(
       dmarc_enforced: dns.dmarcEnforced,
       is_idn_punycode: isIdnPunycode,
     },
+    transport_tls: {
+      ipv6_supported: dns.aaaaRecordCount > 0,
+      caa: {
+        present: dns.caa.present,
+        inherited_from_registrable_domain: dns.caa.inheritedFromRegistrableDomain,
+        restricts_issuance: dns.caa.restrictsIssuance,
+        blocks_all_issuance: dns.caa.blocksAllIssuance,
+        wildcard_issuance_blocked: dns.caa.wildcardIssuanceBlocked,
+        critical_flag: dns.caa.criticalFlagPresent,
+        authorized_cas: dns.caa.authorizedCas,
+        wildcard_cas: dns.caa.wildcardCas,
+        has_iodef_reporting: dns.caa.hasIodefReporting,
+      },
+      https_svcb: {
+        present: dns.httpsSvcb.present,
+        http3_h3_advertised: dns.httpsSvcb.http3Supported,
+        http2_h2_advertised: dns.httpsSvcb.http2Supported,
+        ech_advertised: dns.httpsSvcb.echAdvertised,
+      },
+      dane_tlsa: {
+        present: dns.daneTlsa.present,
+        record_count: dns.daneTlsa.recordCount,
+        dnssec_backed: dns.daneTlsa.dnssecBacked,
+        effective: dns.daneTlsa.effective,
+      },
+    },
     registration: {
       rdap_supported: rdap.rdapSupported,
       registered_at: rdap.registeredAt,
@@ -181,6 +217,7 @@ export function computeDomainTrust(
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: SECURITY_DISCLAIMER,
     },
   };

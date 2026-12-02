@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { RESEARCH_DISCLAIMER } from "../../../config/catalog/research";
 import type {
   ClinicalTrialsResult,
@@ -47,9 +48,17 @@ export function computeDrugTrialBrief(params: {
   trials: ClinicalTrialsResult;
   rxnorm: RxNormDrugSummary | null;
   sources: string[];
+  upstreamDataTimestamp?: string | null;
   nowMs?: number;
 }) {
-  const { input, trials, rxnorm, sources, nowMs = Date.now() } = params;
+  const {
+    input,
+    trials,
+    rxnorm,
+    sources,
+    upstreamDataTimestamp = null,
+    nowMs = Date.now(),
+  } = params;
   const todayUtcMs = Date.UTC(
     new Date(nowMs).getUTCFullYear(),
     new Date(nowMs).getUTCMonth(),
@@ -173,9 +182,7 @@ export function computeDrugTrialBrief(params: {
           preferred_name: rxnorm.preferredName,
           tty: rxnorm.tty,
           brand_names: rxnorm.brandNames,
-          atc_classes: rxnorm.atcClasses,
           mechanism_or_pharmacologic_classes: rxnorm.pharmacologicClasses,
-          contraindications: rxnorm.contraindications,
         }
       : null,
     pipeline_summary: {
@@ -192,7 +199,11 @@ export function computeDrugTrialBrief(params: {
     flags,
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
+      upstream_data_timestamp: upstreamDataTimestamp,
+      modifications_summary:
+        "Filtered to active studies and summarized to key milestone fields; consult ClinicalTrials.gov for complete, current study records.",
       sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: RESEARCH_DISCLAIMER,
     },
   };

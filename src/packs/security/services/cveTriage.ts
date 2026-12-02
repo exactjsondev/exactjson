@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { SECURITY_DISCLAIMER } from "../../../config/catalog/security";
 import type { EpssScore, OsvVulnDetail, SlimKevEntry } from "../providers/cveFeeds";
 
@@ -52,6 +53,8 @@ export function computeCveTriage(
 
   const mergedCwes = Array.from(new Set([...osv.cwes, ...(kev?.cwes ?? [])]));
 
+  const sources = [osv.source, "first_epss", "cisa_kev"];
+
   return {
     cve: cveId,
     urgency_tier: urgencyTier,
@@ -83,7 +86,8 @@ export function computeCveTriage(
     },
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
-      sources: [osv.source, "first_epss", "cisa_kev"],
+      sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: SECURITY_DISCLAIMER,
     },
   };

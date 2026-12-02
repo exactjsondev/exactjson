@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { SECURITY_DISCLAIMER } from "../../../config/catalog/security";
 import type { EolProductData, EolReleaseCycle } from "../providers/endoflife";
 
@@ -90,6 +91,7 @@ export function computeRuntimeEol(
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources: ["endoflife_date"],
+      attributions: getAttributionsForSources(["endoflife_date"]),
       disclaimer: SECURITY_DISCLAIMER,
     },
   };

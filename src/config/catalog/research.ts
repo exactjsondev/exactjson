@@ -1,20 +1,21 @@
+import { getAttributionsForSources } from "../attributions";
 import type { EndpointCatalogEntry, PackDefinition } from "./types";
 
 export const RESEARCH_DISCLAIMER =
-  "Informational research, archive, and scientific metadata only; not medical, legal, or safety advice." as const;
+  "Informational research and scientific metadata only; not medical, clinical, legal, or laboratory safety advice." as const;
 
 export const RESEARCH_PACK: PackDefinition = {
   id: "research",
-  title: "Scientific Citations, Web Archive Proof, Chemical Hazards & Clinical Trials",
+  title: "Scientific Citations, Chemical GHS Hazards & Clinical Trials",
   subtitle:
-    "Crossref + DataCite + Retraction Watch citation verification, Wayback/CDX historical archive proof, NIH PubChem GHS toxicity profiles, and ClinicalTrials.gov + RxNorm catalyst briefs.",
+    "Crossref + DataCite + Retraction Watch citation verification, NIH PubChem + ECHA GHS chemical profiles, and ClinicalTrials.gov v2 + NIH RxNav drug trial briefs.",
   shortDescription:
-    "DOI/citation checks, Wayback historical archive proof, PubChem GHS chemical safety, and clinical trial briefs.",
+    "DOI/citation checks, PubChem + ECHA GHS chemical profiles, and ClinicalTrials.gov drug trial briefs.",
   mcpPath: "/mcp/research",
   disclaimer: RESEARCH_DISCLAIMER,
   workflows: [
-    "Before citing academic papers, arXiv preprints, or historical web URLs, call exactjson_science_citation_verify ($0.005) and exactjson_web_archive_proof ($0.005).",
-    "Before evaluating biotech/pharma catalysts or laboratory chemical handling, call exactjson_bio_drug_trial_brief ($0.015) or exactjson_chem_hazard_profile ($0.01).",
+    "Before citing academic papers or arXiv preprints, verify DOIs and check for retractions via exactjson_science_citation_verify ($0.005).",
+    "To inspect Phase 2/3 clinical trial milestones or chemical GHS hazard metadata, call exactjson_bio_drug_trial_brief ($0.015) or exactjson_chem_hazard_profile ($0.01).",
   ],
 };
 
@@ -27,7 +28,7 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/science/citation-verify",
     summary:
       "Academic DOI, arXiv preprint & bibliographic citation hallucination, retraction & metadata check",
-    description: `Verify academic DOIs, arXiv preprints, and bibliographic citations via Crossref Polite Pool, DataCite, and embedded Retraction Watch updates: existence, retractions, expressions of concern, citation counts, and title/author/year mismatch flags. Do NOT use for full-text paper scraping or clinical trial status (use exactjson_bio_drug_trial_brief). ${RESEARCH_DISCLAIMER}`,
+    description: `Verify academic DOIs, arXiv preprints, and bibliographic citations via Crossref Polite Pool, DataCite, and embedded Retraction Watch updates: existence, retractions, expressions of concern, citation counts, and title/author/year mismatch flags. Do NOT use for full-text paper scraping or clinical trials (use exactjson_bio_drug_trial_brief). ${RESEARCH_DISCLAIMER}`,
     tags: ["research", "science", "citations", "doi", "arxiv", "retractions"],
     priceAmount: "0.005",
     priceFormatted: "$0.005",
@@ -128,8 +129,9 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
       },
       flags: [],
       metadata: {
-        fetched_at: "2026-11-27T20:00:00.000Z",
+        fetched_at: "2026-12-02T12:00:00.000Z",
         sources: ["crossref"],
+        attributions: getAttributionsForSources(["crossref"]),
         disclaimer: RESEARCH_DISCLAIMER,
       },
     },
@@ -174,9 +176,9 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/chem/hazard-profile",
     routeKey: "GET /v1/chem/hazard-profile",
     summary:
-      "NIH PubChem chemical GHS hazard pictograms, H/P-statements, CAS RN, CMR flags & NFPA 704 profile",
-    description: `Distill NIH PubChem compound properties, GHS hazard classifications, signal words, H/P-codes, pictograms, CAS Registry Numbers, and NFPA 704 ratings into a compact chemical safety and CMR/flammability/aquatic risk gate. Do NOT use for consumer product recalls (use exactjson_consumer_safety_recall) or clinical drug trials (use exactjson_bio_drug_trial_brief). ${RESEARCH_DISCLAIMER}`,
-    tags: ["research", "chemistry", "pubchem", "ghs", "cas", "safety"],
+      "NIH PubChem & ECHA GHS chemical hazard pictograms, H/P-statements, CAS RN & CMR flags",
+    description: `Distill NIH PubChem compound properties and ECHA GHS hazard classifications, signal words, H/P-codes, pictograms, and CAS Registry Numbers into structured chemical metadata. Always consult the official Safety Data Sheet (SDS). Do NOT use for consumer product recalls (use exactjson_consumer_safety_recall) or clinical trials (use exactjson_bio_drug_trial_brief). ${RESEARCH_DISCLAIMER}`,
+    tags: ["research", "chemistry", "pubchem", "ghs", "cas"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
     priceUsd: 0.01,
@@ -238,12 +240,6 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
         echa_report_summary:
           "Aggregated GHS information provided per 1934 reports by companies from 47 notifications to the ECHA C&L Inventory.",
       },
-      nfpa_704: {
-        health: 2,
-        flammability: 3,
-        instability: 0,
-        special: null,
-      },
       regulatory_flags: {
         cmr_carcinogen_mutagen_reprotoxic: true,
         acute_toxic_fatal: false,
@@ -254,8 +250,9 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
       },
       flags: ["GHS_DANGER", "CMR_HAZARD_H340_H350_H360", "HIGH_FLAMMABILITY"],
       metadata: {
-        fetched_at: "2026-11-27T20:00:00.000Z",
-        sources: ["nih_pubchem_pug", "nih_pubchem_ghs", "nih_pubchem_nfpa"],
+        fetched_at: "2026-12-02T12:00:00.000Z",
+        sources: ["nih_pubchem_pug", "nih_pubchem_ghs"],
+        attributions: getAttributionsForSources(["nih_pubchem_pug", "nih_pubchem_ghs"]),
         disclaimer: RESEARCH_DISCLAIMER,
       },
     },
@@ -265,7 +262,6 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
         "compound",
         "hazard_tier",
         "ghs",
-        "nfpa_704",
         "regulatory_flags",
         "flags",
         "metadata",
@@ -277,7 +273,6 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
           enum: ["EXTREME", "HIGH", "MODERATE", "LOW", "UNCLASSIFIED"],
         },
         ghs: { type: "object" },
-        nfpa_704: { type: ["object", "null"] },
         regulatory_flags: { type: "object" },
         flags: { type: "array", items: { type: "string" } },
         metadata: { type: "object" },
@@ -291,9 +286,9 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/bio/drug-trial-brief",
     routeKey: "GET /v1/bio/drug-trial-brief",
     summary:
-      "ClinicalTrials.gov Phase 2/3 primary completion catalysts & NIH RxNav/RxNorm drug class brief",
-    description: `Track active Phase 2/3 clinical trial primary completion catalysts, sponsor classes, enrollment, and endpoints via ClinicalTrials.gov v2 paired with NIH RxNav/RxNorm normalized drug ingredients and ATC/SNOMED classes. Do NOT use for FDA product recalls (use exactjson_consumer_safety_recall) or academic DOI retraction checks (use exactjson_science_citation_verify). ${RESEARCH_DISCLAIMER}`,
-    tags: ["research", "biotech", "clinical-trials", "rxnorm", "pharma", "catalysts"],
+      "ClinicalTrials.gov Phase 2/3 primary completion milestones & NIH RxNav/RxNorm drug brief",
+    description: `Track active Phase 2/3 clinical trial completion milestones, sponsors, enrollment, and endpoints via ClinicalTrials.gov v2 paired with NIH RxNorm ingredients and FDA EPC classes. Do NOT use for clinical/prescribing decisions, recalls (use exactjson_consumer_safety_recall), or DOI checks (use exactjson_science_citation_verify). ${RESEARCH_DISCLAIMER}`,
+    tags: ["research", "biotech", "clinical-trials", "rxnorm", "pharma"],
     priceAmount: "0.015",
     priceFormatted: "$0.015",
     priceUsd: 0.015,
@@ -360,11 +355,9 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
         preferred_name: "semaglutide",
         tty: "IN",
         brand_names: ["Ozempic", "Rybelsus", "Wegovy"],
-        atc_classes: [{ code: "A10BJ", name: "Glucagon-like peptide-1 (GLP-1) analogues" }],
         mechanism_or_pharmacologic_classes: [
           "Glucagon-like peptide 1 receptor agonist-containing product",
         ],
-        contraindications: ["Drug Hypersensitivity", "Thyroid Neoplasms"],
       },
       pipeline_summary: {
         total_matching_active_trials: 149,
@@ -399,8 +392,12 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
       ],
       flags: ["IMMINENT_PRIMARY_COMPLETION_90D", "ACTIVE_PHASE3_PROGRAM"],
       metadata: {
-        fetched_at: "2026-11-27T20:00:00.000Z",
+        fetched_at: "2026-12-02T12:00:00.000Z",
+        upstream_data_timestamp: "2026-12-01T18:00:00",
+        modifications_summary:
+          "Filtered to active studies and summarized to key milestone fields; consult ClinicalTrials.gov for complete, current study records.",
         sources: ["clinicaltrials_gov_v2", "nih_rxnav"],
+        attributions: getAttributionsForSources(["clinicaltrials_gov_v2", "nih_rxnav"]),
         disclaimer: RESEARCH_DISCLAIMER,
       },
     },
@@ -424,132 +421,4 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
       },
     },
   },
-  {
-    id: "web_archive_proof",
-    pack: "research",
-    method: "GET",
-    path: "/v1/web/archive-proof",
-    routeKey: "GET /v1/web/archive-proof",
-    summary:
-      "Internet Archive Wayback & CDX first-seen age, capture continuity, dormancy gap & digest proof",
-    description: `Verify a URL's historical Internet Archive Wayback Machine and CDX record: earliest capture age, snapshot continuity, multi-year drop-catch dormancy gaps, and SHA-1 digest drift. Do NOT use for live HTTP security headers (use exactjson_net_web_security) or full-page scraping. ${RESEARCH_DISCLAIMER}`,
-    tags: ["research", "wayback", "archive", "provenance", "fact-check"],
-    priceAmount: "0.005",
-    priceFormatted: "$0.005",
-    priceUsd: 0.005,
-    queryParamName: "url",
-    queryParamDescription:
-      "Public URL or domain to check in the Internet Archive (e.g., stripe.com or https://stripe.com/pricing).",
-    queryParamExample: "stripe.com",
-    exampleQueryParams: {
-      url: "stripe.com",
-    },
-    inputSchema: {
-      type: "object",
-      properties: {
-        url: {
-          type: "string",
-          minLength: 4,
-          maxLength: 512,
-          description:
-            "Public domain or http(s) URL to verify in the Wayback Machine (e.g., stripe.com or https://stripe.com/pricing).",
-          example: "stripe.com",
-        },
-        timestamp: {
-          type: "string",
-          minLength: 8,
-          maxLength: 14,
-          description:
-            "Optional target historical date (YYYY-MM-DD or YYYYMMDD[hhmmss], 1996-2100) to locate the closest archived snapshot.",
-          example: "2020-01-15",
-        },
-      },
-      required: ["url"],
-    },
-    outputExample: {
-      query: {
-        target_url: "stripe.com",
-        hostname: "stripe.com",
-        requested_timestamp: null,
-      },
-      archived: true,
-      continuity_verdict: "ESTABLISHED_HISTORY",
-      flags: ["CONTENT_DIGEST_CHANGED_SINCE_FIRST_CAPTURE"],
-      history_summary: {
-        first_seen_at: "1996-12-18T23:42:05.000Z",
-        last_seen_at: "2026-12-01T16:20:58.000Z",
-        archive_age_days: 10940,
-        days_since_last_capture: 0,
-        sampled_capture_count: 10,
-        unique_content_digests: 9,
-        content_changed_over_time: true,
-        max_sampled_gap_days: 1,
-        http_200_count: 10,
-        redirect_3xx_count: 0,
-        error_4xx_5xx_count: 0,
-      },
-      closest_snapshot: {
-        captured_at: "2026-12-01T16:20:58.000Z",
-        status_code: 200,
-        archive_url: "https://web.archive.org/web/20261201162058/https://stripe.com/",
-      },
-      earliest_capture: {
-        captured_at: "1996-12-18T23:42:05.000Z",
-        status_code: 200,
-        mime_type: "text/html",
-        sha1_base32_digest: "ZD2BRVI43ZMW4QUJHXOFHIQXKNT7PACV",
-        byte_length: 342,
-        archive_url: "https://web.archive.org/web/19961218234205/http://www.stripe.com:80/",
-      },
-      latest_capture: {
-        captured_at: "2026-12-01T16:20:58.000Z",
-        status_code: 200,
-        mime_type: "text/html",
-        sha1_base32_digest: "VU5GCRJTWP2MDITR3455HYXFJP3F5K76",
-        byte_length: 196781,
-        archive_url: "https://web.archive.org/web/20261201162058/https://stripe.com/",
-      },
-      sampled_captures: [],
-      metadata: {
-        fetched_at: "2026-12-01T21:35:00.000Z",
-        sources: ["internet_archive_wayback", "wayback_cdx"],
-        disclaimer: RESEARCH_DISCLAIMER,
-      },
-    },
-    outputSchema: {
-      type: "object",
-      required: [
-        "query",
-        "archived",
-        "continuity_verdict",
-        "flags",
-        "history_summary",
-        "closest_snapshot",
-        "earliest_capture",
-        "latest_capture",
-        "sampled_captures",
-        "metadata",
-      ],
-      properties: {
-        query: { type: "object" },
-        archived: { type: "boolean" },
-        continuity_verdict: {
-          type: "string",
-          enum: [
-            "ESTABLISHED_HISTORY",
-            "RECENT_FIRST_SEEN",
-            "DORMANT_GAP_DETECTED",
-            "UNARCHIVED",
-          ],
-        },
-        flags: { type: "array", items: { type: "string" } },
-        history_summary: { type: "object" },
-        closest_snapshot: { type: ["object", "null"] },
-        earliest_capture: { type: ["object", "null"] },
-        latest_capture: { type: ["object", "null"] },
-        sampled_captures: { type: "array", items: { type: "object" } },
-        metadata: { type: "object" },
-      },
-    },
-  },
-] as const;
+];

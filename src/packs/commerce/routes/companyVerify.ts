@@ -50,7 +50,10 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
     const input = parsed.value;
     const targetLabel =
       input.lei ?? input.cik ?? input.bic ?? input.isin ?? input.query?.slice(0, 40) ?? "entity";
-    c.set("query_target", targetLabel);
+    const telemetryTarget =
+      input.lei ??
+      (input.cik ? `cik:${input.cik}` : input.bic ?? input.isin ?? "entity:query");
+    c.set("query_target", telemetryTarget);
     const waitUntil = createWaitUntil(c);
 
     try {
@@ -219,6 +222,10 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
         nowMs: nowProvider(),
       });
 
+      c.set(
+        "query_target",
+        gleifEntity?.lei ?? (secProfile ? `cik:${secProfile.cik}` : telemetryTarget),
+      );
       c.set("upstream_source", body.metadata.sources.join(","));
       return c.json(body, 200);
     } catch (err) {

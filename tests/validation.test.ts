@@ -1,26 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { BoundedTtlCache } from "../src/lib/cache";
 import { decodeBase64Json } from "../src/lib/headers";
-import { clampLimit, parsePerpCoin, parseSolanaMint } from "../src/lib/validation";
+import { clampLimit, parsePerpCoin } from "../src/lib/validation";
 
 describe("input validation", () => {
-  it("validates Solana Base58 mint addresses strictly", () => {
-    expect(parseSolanaMint("So11111111111111111111111111111111111111112")).toEqual({
-      ok: true,
-      value: "So11111111111111111111111111111111111111112",
-    });
-
-    // Rejects missing, too short, too long, and non-Base58 characters (0, O, I, l)
-    expect(parseSolanaMint(undefined).ok).toBe(false);
-    expect(parseSolanaMint("").ok).toBe(false);
-    expect(parseSolanaMint("shortMint").ok).toBe(false);
-    expect(parseSolanaMint("0".repeat(44)).ok).toBe(false);
-    expect(parseSolanaMint("O".repeat(44)).ok).toBe(false);
-    expect(parseSolanaMint("I".repeat(44)).ok).toBe(false);
-    expect(parseSolanaMint("l".repeat(44)).ok).toBe(false);
-    expect(parseSolanaMint("1".repeat(45)).ok).toBe(false);
-  });
-
   it("validates perp coin symbols and strips optional -PERP suffix", () => {
     expect(parsePerpCoin("BTC")).toEqual({
       ok: true,

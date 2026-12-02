@@ -1,9 +1,9 @@
 {
   "name": "exactjson",
-  "version": "1.7.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "ExactJSON — Live, deterministic x402 APIs for AI agents: 39 pay-per-call endpoints across markets (token & wallet safety, stablecoin peg health, slippage, perps, predictions, options, US & global macro), security (OSS packages, domain trust, web header/TLS posture, CVE triage, cloud status, runtime EOL, AI models, censorship), world (airport delays, maritime port conditions, space weather GNSS, hazard briefs, travel advisories, solar windows, grid carbon), commerce (settlement windows, EU VAT/IBAN/BIC, corporate KYB, sovereign country risk, Federal Register rules, safety recalls), and research (academic DOI/retraction checks, Wayback archive proof, PubChem GHS hazards, clinical trial catalysts) on Cloudflare Workers + D1.",
+  "description": "ExactJSON — Live, deterministic x402 APIs for AI agents: 24 pay-per-call endpoints across markets (Hyperliquid perpetuals, L2 slippage, U.S. macro liquidity), security (OSS packages, domain trust & DNS/TLS posture, CVE triage, runtime EOL, AI models), world (airport delays, maritime port conditions, NOAA space weather, hazard briefs, GOV.UK FCDO travel advisories, solar windows, 27 European grid renewables), commerce (EU VIES VAT/IBAN/BIC, corporate KYB, World Bank country risk, Federal Register rules, CPSC/openFDA recalls), and research (Crossref/DataCite/Retraction Watch citation checks, PubChem GHS hazards, ClinicalTrials.gov catalysts) on Cloudflare Workers + D1.",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",

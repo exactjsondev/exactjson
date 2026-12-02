@@ -11,6 +11,7 @@ import {
   X402SCAN_URL,
 } from "./escape";
 import { renderDialog } from "./humanCopy";
+import type { OperatorImprint } from "./legalPages";
 import { SWISS_CSS } from "./styles";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in src/ui/* to keep GET / cold starts < 10ms.
@@ -49,13 +50,14 @@ export function renderBrandJsonLd(baseUrl: string, includeOffers = false): strin
     "@id": `${baseUrl}/#api`,
     name: "ExactJSON x402 API",
     serviceType:
-      "x402 pay-per-call market, security, physical-world, B2B commerce, and scientific research intelligence JSON API",
+      "x402 pay-per-call perpetuals, macro liquidity, supply-chain security, physical-world, B2B commerce, and scientific research JSON API",
     url: baseUrl,
     documentation: `${baseUrl}/docs`,
+    termsOfService: `${baseUrl}/terms`,
     keywords:
-      "x402 API, AI agent API, MCP server, Base USDC micropayments, EVM token safety, Solana safety, Hyperliquid perpetuals, Polymarket Kalshi arbitrage, Deribit options surface, US macro liquidity, BIS central bank policy rates, OSS package audit, CVE triage, domain trust, airport delays METAR, space weather GNSS, GDACS hazard brief, travel advisories, NASA POWER solar, EU VIES VAT verify, IBAN checksum, GLEIF LEI KYB, CPSC openFDA recall, Crossref DataCite DOI citation verify, PubChem GHS chemical safety, ClinicalTrials.gov RxNorm",
+      "x402 API, AI agent API, MCP server, Base USDC micropayments, Hyperliquid perpetuals, US Treasury NY Fed macro liquidity, OSS package audit, CVE triage, domain trust DNSSEC CAA DANE TLSA, runtime EOL, Hugging Face model audit, airport delays METAR, maritime port conditions, space weather GNSS, GDACS hazard brief, GOV.UK FCDO travel advisories, NASA POWER solar, European grid renewables, EU VIES VAT verify, IBAN checksum, GLEIF LEI KYB, World Bank sovereign risk, US Federal Register, CPSC openFDA recall, Crossref DataCite DOI citation verify, PubChem ECHA GHS chemical metadata, ClinicalTrials.gov RxNorm",
     description:
-      "Pre-computed, deterministic ~2 KB JSON endpoints for AI agents via x402 V2 Base Mainnet USDC ($0.005–$0.02/call). Pay only on HTTP 200; no API keys or subscriptions.",
+      "Pre-computed, deterministic ~2 KB JSON endpoints for AI agents via x402 V2 Base Mainnet USDC ($0.005–$0.015/call). Pay only on HTTP 200; no API keys or subscriptions.",
     provider: { "@id": `${baseUrl}/#organization` },
   };
 
@@ -84,11 +86,21 @@ export interface SwissShellOptions {
   ogDescription?: string;
   twitterDescription?: string;
   canonicalPath?: string;
-  activeNav?: "/" | "/setup" | "/docs" | "/pricing" | "/about" | "/contact" | "/privacy";
+  activeNav?:
+    | "/"
+    | "/setup"
+    | "/docs"
+    | "/pricing"
+    | "/about"
+    | "/contact"
+    | "/terms"
+    | "/privacy"
+    | "/attributions";
   headerMetaHtml?: string;
   jsonLd?: string;
   noindex?: boolean;
   footerDisclaimer?: string;
+  imprint?: OperatorImprint;
   mainHtml: string;
 }
 
@@ -113,6 +125,11 @@ export function renderSwissShell(opts: SwissShellOptions): string {
 
   const toolsHref = opts.activeNav === "/" ? "#endpoints" : `${safeBase}/#endpoints`;
   const disclaimerText = opts.footerDisclaimer ?? DISCLAIMER;
+  const imprintParts = [
+    opts.imprint?.isRegistered ? opts.imprint.legalName : "ExactJSON · Netherlands",
+    ...(opts.imprint?.kvkNumber ? [`KvK ${opts.imprint.kvkNumber}`] : []),
+    ...(opts.imprint?.vatId ? [`VAT ${opts.imprint.vatId}`] : []),
+  ];
 
   const disclaimerModal = renderDialog({
     id: "disclaimer-dialog",
@@ -123,9 +140,10 @@ export function renderSwissShell(opts: SwissShellOptions): string {
       <ul class="clean-list">
         <li><strong>Read-only data:</strong> ExactJSON never executes trades, custodies funds, or asks for your main wallet key.</li>
         <li><strong>Fail-closed safety:</strong> If a primary security or registry source is down, ExactJSON returns HTTP <code>502</code> and charges <strong>$0.00</strong> instead of guessing.</li>
-        <li><strong>Independent checks:</strong> Always review high-stakes financial, legal, compliance, medical, or flight decisions with qualified professionals and primary agencies.</li>
+        <li><strong>Independent checks:</strong> Never use outputs as a sole gate for flight, maritime, medical, legal, tax, or safety decisions. Always verify with primary agencies and qualified professionals.</li>
       </ul>`,
-    footerHtml: `<a class="swiss-btn" href="${safeBase}/privacy">Read Privacy Policy</a>
+    footerHtml: `<a class="swiss-btn" href="${safeBase}/terms">Terms of Service</a>
+      <a class="swiss-btn" href="${safeBase}/privacy">Privacy Policy</a>
       <button type="button" class="swiss-btn primary" data-close-dialog>Got it</button>`,
   });
 
@@ -217,11 +235,13 @@ export function renderSwissShell(opts: SwissShellOptions): string {
           </ul>
         </nav>
         <nav class="footer-col" aria-labelledby="footer-nav-trust">
-          <h2 id="footer-nav-trust" class="footer-col-title">Company &amp; Trust</h2>
+          <h2 id="footer-nav-trust" class="footer-col-title">Legal &amp; Trust</h2>
           <ul class="footer-links">
             <li><a href="${safeBase}/about"${cur("/about")}>About</a></li>
             <li><a href="${safeBase}/contact"${cur("/contact")}>Contact</a></li>
-            <li><a href="${safeBase}/privacy"${cur("/privacy")}>Privacy</a></li>
+            <li><a href="${safeBase}/terms"${cur("/terms")}>Terms of Service</a></li>
+            <li><a href="${safeBase}/privacy"${cur("/privacy")}>Privacy Policy</a></li>
+            <li><a href="${safeBase}/attributions"${cur("/attributions")}>Data Attributions</a></li>
             <li><button type="button" class="footer-link-btn" data-open-dialog="disclaimer-dialog">Disclaimer</button></li>
             <li><a href="${X_URL}" target="_blank" rel="noopener noreferrer">X (${X_HANDLE})<span class="ext-arrow" aria-hidden="true">↗</span></a></li>
             <li><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></li>
@@ -229,7 +249,10 @@ export function renderSwissShell(opts: SwissShellOptions): string {
         </nav>
       </div>
       <div class="footer-bottom">
-        <div class="footer-disclaimer">${escapeHtml(disclaimerText)}</div>
+        <div>
+          <div class="footer-disclaimer">${escapeHtml(disclaimerText)}</div>
+          <div class="footer-imprint">${escapeHtml(imprintParts.join(" · "))} · <a href="${safeBase}/terms">Terms</a> · <a href="${safeBase}/privacy">Privacy</a> · <a href="${safeBase}/attributions">Attributions</a></div>
+        </div>
         <label class="polarity-switch" for="polarity-toggle" title="Switch between Stark Paper (Light) and Carbon (Dark) theme">
           <input type="checkbox" id="polarity-toggle" class="sr-control" aria-label="Carbon dark theme">
           <span class="pol-dark" aria-hidden="true">◑ Dark mode</span>

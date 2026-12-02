@@ -8,7 +8,6 @@ import { app } from "../src/index";
 import { BoundedTtlCache } from "../src/lib/cache";
 import { lookupStaticCountry } from "../src/lib/countries";
 import { fetchJsonWithTimeout, fetchTextWithTimeout, UpstreamError } from "../src/lib/http";
-import { EVM_CHAINS } from "../src/lib/validation";
 import {
   clearServiceControlCache,
   getServiceControlState,
@@ -29,15 +28,8 @@ import {
   fetchWorldBankCountryRiskBundle,
   parseWorldBankIndicatorSeries,
 } from "../src/packs/commerce/providers/countryRisk";
-import {
-  fetchWorldBankCountryMeta,
-  fetchWorldBankUsdFxFallback,
-} from "../src/packs/commerce/providers/settlementFeeds";
 import { computeCompanyVerify } from "../src/packs/commerce/services/companyVerify";
-import { extractRawPairs, parseGeckoTerminalToken } from "../src/packs/markets/providers/dexscreener";
 import { parseL2Book } from "../src/packs/markets/providers/hyperliquid";
-import { parseKyberSwapResponse } from "../src/packs/markets/providers/kyberswap";
-import { computeEvmSafety } from "../src/packs/markets/services/evmSafetyScoring";
 import { parsePubChemGhsView } from "../src/packs/research/providers/pubchemFeeds";
 import { sanitizeRdapUrl } from "../src/packs/security/providers/dnsRdap";
 import { fetchHfModelMetadata } from "../src/packs/security/providers/huggingface";
@@ -48,9 +40,7 @@ import { parsePackageInput } from "../src/packs/security/validation";
 import { fetchSwpcSpaceWeather } from "../src/packs/world/providers/spaceWeather";
 import { computeAirportDelays } from "../src/packs/world/services/airportDelays";
 import { createMcpHandler } from "../src/routes/mcp";
-import type { AppBindings, DexScreenerAggregated, Env, HoneypotIsResult } from "../src/types";
-
-const BASE_WETH = "0x4200000000000000000000000000000000000006";
+import type { AppBindings, Env } from "../src/types";
 
 describe("Upstream HTTP redirect policy and response size limits", () => {
   it("follows same-origin HTTPS redirects up to 2 hops and blocks cross-origin or POST downgrade redirects", async () => {
@@ -123,11 +113,11 @@ describe("Upstream HTTP redirect policy and response size limits", () => {
 
     await expect(
       fetchTextWithTimeout("https://example.org/large.csv", {
-        provider: "BIS",
+        provider: "FAA_NAS",
         maxBytes: 512,
         fetchImpl: oversizedTextFetch,
       }),
-    ).rejects.toMatchObject({ code: "BIS_BODY_TOO_LARGE" });
+    ).rejects.toMatchObject({ code: "FAA_NAS_BODY_TOO_LARGE" });
   });
 });
 
@@ -522,38 +512,6 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
     ).rejects.toMatchObject({ code: "USASPENDING_BAD_SCHEMA" });
     expect(usaCache.size).toBe(0);
 
-    // World Bank: malformed 200 without array/zero-total null throws WORLDBANK_BAD_SCHEMA and is not cached
-    const wbCache = new BoundedTtlCache(10);
-    await expect(
-      fetchWorldBankCountryMeta(
-        "US",
-        wbCache,
-        async () => new Response(JSON.stringify([{ page: 1, total: 1 }, "corrupt"]), { status: 200 }),
-      ),
-    ).rejects.toMatchObject({ code: "WORLDBANK_BAD_SCHEMA" });
-    await expect(
-      fetchWorldBankUsdFxFallback(
-        "SA",
-        "SAR",
-        wbCache,
-        async () => new Response(JSON.stringify([{ page: 1 }]), { status: 200 }),
-      ),
-    ).rejects.toMatchObject({ code: "WORLDBANK_BAD_SCHEMA" });
-    expect(wbCache.size).toBe(0);
-
-    // World Bank legitimate empty payload ({ total: 0 }, null) resolves cleanly
-    const emptyWb = await fetchWorldBankUsdFxFallback(
-      "AQ",
-      "XCD",
-      wbCache,
-      async () =>
-        new Response(JSON.stringify([{ page: 0, pages: 0, per_page: null, total: 0 }, null]), {
-          status: 200,
-        }),
-    );
-    expect(emptyWb.lcuPerUsd).toBeNull();
-    expect(emptyWb.year).toBeNull();
-
     // Permit2 HTTP 412 with payment header classifies as VERIFY_FAILED (bounded by rate cap & cron prune)
     expect(classifyOutcome(412, true, null)).toBe("VERIFY_FAILED");
     expect(classifyOutcome(412, false, null)).toBe("UNSETTLED_ERROR");
@@ -594,12 +552,6 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
       ),
     ).rejects.toMatchObject({ code: "WORLDBANK_BAD_SCHEMA" });
     expect(riskCache.size).toBe(0);
-
-    // GeckoTerminal: empty HTTP 200 object without data or attributes throws GECKOTERMINAL_BAD_PAYLOAD
-    expect(() => parseGeckoTerminalToken({})).toThrow(UpstreamError);
-    expect(() => parseGeckoTerminalToken({ data: {} })).toThrow(UpstreamError);
-    expect(() => parseGeckoTerminalToken({ data: { attributes: null } })).toThrow(UpstreamError);
-    expect(() => parseGeckoTerminalToken({ data: { attributes: [] } })).toThrow(UpstreamError);
   });
 
   it("emits baseline security headers, no-store on 404, escaped markdown 404, and strips at most one trailing slash", async () => {
@@ -744,78 +696,8 @@ describe("Fail-closed scoring, upstream schemas, and validation hardening", () =
     }
   });
 
-  it("enforces MODERATE floor on /v1/evm/safety when GoPlus is unavailable", () => {
-    const cleanHoneypot: HoneypotIsResult = {
-      address: BASE_WETH,
-      chainId: 8453,
-      isHoneypot: false,
-      simulationSuccess: true,
-      simulationError: null,
-      honeypotReason: null,
-      buyTaxPct: 0,
-      sellTaxPct: 0,
-      transferTaxPct: 0,
-      openSource: true,
-      isProxy: false,
-      holderCount: 10_000,
-      tokenName: "Wrapped Ether",
-      tokenSymbol: "WETH",
-    };
-    const deepDex: DexScreenerAggregated = {
-      pairCount: 5,
-      totalLiquidityUsd: 10_000_000,
-      volume24hUsd: 2_000_000,
-      priceUsd: 3000,
-      priceChange24hPct: 1.5,
-      fdvUsd: 100_000_000,
-      primaryDex: "uniswap",
-      primaryPairAddress: "0xpair",
-      symbol: "WETH",
-      name: "Wrapped Ether",
-      earliestPairCreatedAt: "2024-01-01T00:00:00Z",
-    };
-
-    const res = computeEvmSafety(BASE_WETH, EVM_CHAINS.base, null, cleanHoneypot, deepDex, {
-      goplusStatus: "unavailable",
-      honeypotStatus: "ok",
-    });
-    expect(res.flags).toContain("CONTRACT_PRIVILEGE_AUDIT_UNAVAILABLE");
-    expect(res.risk_score).toBeGreaterThanOrEqual(25);
-    expect(res.risk_tier).not.toBe("LOW");
-  });
-
-  it("rejects malformed HTTP 200 upstream schemas across Hyperliquid, DexScreener, KyberSwap, and SWPC", async () => {
+  it("rejects malformed HTTP 200 upstream schemas across Hyperliquid and SWPC", async () => {
     expect(() => parseL2Book("BTC", { error: "bad coin" })).toThrow(UpstreamError);
-    expect(() => extractRawPairs({ error: "rate limit" })).toThrow(UpstreamError);
-    expect(() => parseGeckoTerminalToken({ errors: [{ status: "429" }] })).toThrow(UpstreamError);
-    expect(() =>
-      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", {
-        code: 403,
-        message: "Forbidden",
-      }),
-    ).toThrow(UpstreamError);
-    expect(() =>
-      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", []),
-    ).toThrow(UpstreamError);
-    expect(() =>
-      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", {}),
-    ).toThrow(UpstreamError);
-    expect(() =>
-      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", {
-        error: "upstream gateway error",
-      }),
-    ).toThrow(UpstreamError);
-    expect(() =>
-      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", {
-        message: "gateway error without code",
-      }),
-    ).toThrow(UpstreamError);
-    expect(
-      parseKyberSwapResponse("base", BASE_WETH, BASE_WETH, "1000000", {
-        code: 4008,
-        message: "route not found",
-      }),
-    ).toEqual({ status: "no_route", reason: "route not found" });
 
     const badSwpcFetch: typeof fetch = async (input) => {
       const url = String(input);

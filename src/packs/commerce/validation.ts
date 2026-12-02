@@ -2,11 +2,9 @@ import {
   COUNTRIES_BY_ALPHA2,
   SEPA_COUNTRIES,
   lookupStaticCountry,
-  type StaticCountry,
 } from "../../lib/countries";
 import type { ValidationResult } from "../../lib/validation";
 
-const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const IBAN_FORMAT_RE = /^([A-Z]{2})([0-9]{2})([A-Z0-9]{10,30})$/;
 const BIC_FORMAT_RE = /^([A-Z]{4})([A-Z]{2})([A-Z0-9]{2})([A-Z0-9]{3})?$/;
 const LEI_FORMAT_RE = /^([0-9A-Z]{4})([0-9A-Z]{14})([0-9]{2})$/;
@@ -440,118 +438,6 @@ export function validateIsinChecksum(raw: string): IsinCheckResult {
     valid: sum % 10 === 0,
     normalized: cleaned,
     countryCode,
-  };
-}
-
-function validateStrictIsoDate(raw: string): ValidationResult<string> {
-  const trimmed = raw.trim();
-  const m = ISO_DATE_RE.exec(trimmed);
-  if (!m) {
-    return { ok: false, error: "Invalid 'date' parameter (expected YYYY-MM-DD)." };
-  }
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  const day = Number(m[3]);
-  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
-    return { ok: false, error: "Invalid calendar 'date' (expected real date in 2000..2100)." };
-  }
-  const dt = new Date(Date.UTC(year, month - 1, day));
-  if (
-    dt.getUTCFullYear() !== year ||
-    dt.getUTCMonth() !== month - 1 ||
-    dt.getUTCDate() !== day
-  ) {
-    return { ok: false, error: `Impossible calendar date '${trimmed}'.` };
-  }
-  return { ok: true, value: trimmed };
-}
-
-export type SettlementTenor = "T+0" | "T+1" | "T+2";
-
-export interface ParsedSettlementWindowInput {
-  from: StaticCountry;
-  to: StaticCountry;
-  date: string;
-  tenor: SettlementTenor;
-  amount: number | null;
-}
-
-export function parseSettlementWindowInput(
-  query: {
-    from?: string;
-    to?: string;
-    date?: string;
-    tenor?: string;
-    amount?: string;
-  },
-  nowMs: number = Date.now()
-): ValidationResult<ParsedSettlementWindowInput> {
-  if (!query.from?.trim()) {
-    return { ok: false, error: "Query parameter 'from' is required (e.g., US, GB, DE, AE, SA)." };
-  }
-  if (!query.to?.trim()) {
-    return { ok: false, error: "Query parameter 'to' is required (e.g., JP, IE, SG, SA)." };
-  }
-  if (query.from.trim().length > 64 || query.to.trim().length > 64) {
-    return { ok: false, error: "Country parameters 'from' and 'to' must be <= 64 characters." };
-  }
-
-  const from = lookupStaticCountry(query.from);
-  if (!from) {
-    return {
-      ok: false,
-      error: `Unknown origin country '${query.from.trim()}'. Use an ISO-3166 alpha-2/alpha-3 code or standard country name.`,
-    };
-  }
-
-  const to = lookupStaticCountry(query.to);
-  if (!to) {
-    return {
-      ok: false,
-      error: `Unknown destination country '${query.to.trim()}'. Use an ISO-3166 alpha-2/alpha-3 code or standard country name.`,
-    };
-  }
-
-  let dateStr: string;
-  if (query.date !== undefined && query.date.trim().length > 0) {
-    const parsedDate = validateStrictIsoDate(query.date);
-    if (!parsedDate.ok) return parsedDate;
-    dateStr = parsedDate.value;
-  } else {
-    dateStr = new Date(nowMs).toISOString().slice(0, 10);
-  }
-
-  let tenor: SettlementTenor = "T+2";
-  if (query.tenor !== undefined && query.tenor.trim().length > 0) {
-    const upperTenor = query.tenor.trim().toUpperCase();
-    if (upperTenor !== "T+0" && upperTenor !== "T+1" && upperTenor !== "T+2") {
-      return { ok: false, error: "Invalid 'tenor' parameter (expected T+0, T+1, or T+2)." };
-    }
-    tenor = upperTenor;
-  }
-
-  let amount: number | null = null;
-  if (query.amount !== undefined && query.amount.trim().length > 0) {
-    const trimmedAmt = query.amount.trim();
-    if (!/^\d+(?:\.\d+)?$/.test(trimmedAmt)) {
-      return {
-        ok: false,
-        error: "Invalid 'amount' parameter (expected positive number between 0.01 and 1000000000).",
-      };
-    }
-    const num = Number(trimmedAmt);
-    if (!Number.isFinite(num) || num < 0.01 || num > 1_000_000_000) {
-      return {
-        ok: false,
-        error: "Parameter 'amount' must be between 0.01 and 1000000000.",
-      };
-    }
-    amount = num;
-  }
-
-  return {
-    ok: true,
-    value: { from, to, date: dateStr, tenor, amount },
   };
 }
 

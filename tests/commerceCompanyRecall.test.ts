@@ -259,8 +259,7 @@ describe("commerce pack — /v1/entity/company-verify & /v1/consumer/safety-reca
     const res = await app.request("http://localhost/v1/consumer/safety-recall?query=stroller");
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
-      recall_gate: string;
-      listing_clear: boolean;
+      us_recall_match_status: string;
       highest_severity: string;
       counts: {
         total_matched: number;
@@ -270,11 +269,13 @@ describe("commerce pack — /v1/entity/company-verify & /v1/consumer/safety-reca
         fda_device: number;
       };
       recalls: Array<{ agency: string; severity: string }>;
+      metadata: { attributions: unknown[] };
     };
 
     expect(seenFdaUrl).toContain("sort=recall_initiation_date:desc");
-    expect(body.recall_gate).toBe("ACTIVE_RECALL_ALERT");
-    expect(body.listing_clear).toBe(false);
+    expect(body.us_recall_match_status).toBe("ACTIVE_OR_RECENT_MATCHES");
+    expect("listing_clear" in body).toBe(false);
+    expect("recall_gate" in body).toBe(false);
     expect(body.highest_severity).toBe("CRITICAL_CLASS_I");
     expect(body.counts.cpsc_consumer).toBe(25);
     expect(body.counts.fda_food).toBe(1);
@@ -282,10 +283,11 @@ describe("commerce pack — /v1/entity/company-verify & /v1/consumer/safety-reca
     expect(body.counts.fda_device).toBe(0);
     expect(body.recalls[0]?.severity).toBe("CRITICAL_CLASS_I");
     expect(body.recalls.some((r) => (r as { recall_number?: string }).recall_number === "26639")).toBe(
-      true
+      true,
     );
+    expect(body.metadata.attributions.length).toBeGreaterThan(0);
 
-    // Clean product with zero matches across CPSC + openFDA 404s -> CLEAR + listing_clear: true
+    // Product with zero matches across US CPSC + openFDA 404s -> NO_US_MATCHES_FOUND (no listing_clear boolean)
     const cleanApp = new Hono<AppBindings>();
     cleanApp.get(
       "/v1/consumer/safety-recall",
@@ -296,15 +298,15 @@ describe("commerce pack — /v1/entity/company-verify & /v1/consumer/safety-reca
           if (url.includes("saferproducts.gov")) return jsonResponse([]);
           return jsonResponse({ error: { code: "NOT_FOUND" } }, 404);
         },
-      })
+      }),
     );
     const cleanRes = await cleanApp.request(
-      "http://localhost/v1/consumer/safety-recall?query=titanium%20spork"
+      "http://localhost/v1/consumer/safety-recall?query=titanium%20spork",
     );
     expect(cleanRes.status).toBe(200);
-    const cleanBody = (await cleanRes.json()) as { recall_gate: string; listing_clear: boolean };
-    expect(cleanBody.recall_gate).toBe("CLEAR");
-    expect(cleanBody.listing_clear).toBe(true);
+    const cleanBody = (await cleanRes.json()) as { us_recall_match_status: string };
+    expect(cleanBody.us_recall_match_status).toBe("NO_US_MATCHES_FOUND");
+    expect("listing_clear" in cleanBody).toBe(false);
 
     // openFDA 429 rate-limit -> fail-closed 502 (never report missing data as CLEAR!)
     const rateLimitedApp = new Hono<AppBindings>();

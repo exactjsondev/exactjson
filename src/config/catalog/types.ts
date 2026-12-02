@@ -1,9 +1,9 @@
 export const SERVICE_NAME = "ExactJSON" as const;
-export const SERVICE_VERSION = "1.7.0" as const;
+export const SERVICE_VERSION = "2.0.0" as const;
 export const USER_AGENT =
-  "ExactJSON/1.7 (+https://exactjson.com; mailto:hello@exactjson.com)" as const;
+  "ExactJSON/2.0 (+https://exactjson.com; mailto:hello@exactjson.com)" as const;
 export const DISCLAIMER =
-  "Informational market/security data only; not financial advice." as const;
+  "Informational metadata only; not financial, legal, tax, medical, or operational safety advice." as const;
 
 export const MAX_BAZAAR_DESCRIPTION_LENGTH = 500;
 export const MAX_MCP_TOOLS_PER_PACK = 15;
@@ -31,86 +31,56 @@ export interface PackDefinition {
 }
 
 export type EndpointId =
-  | "solana_safety"
-  | "solana_trending"
   | "perps_snapshot"
   | "perps_screener"
-  | "perps_funding_arb"
-  | "predictions_scanner"
-  | "options_surface"
-  | "macro_liquidity"
-  | "evm_safety"
-  | "predictions_arb"
   | "execution_quote_check"
-  | "macro_global_rates"
+  | "macro_liquidity"
   | "oss_package_audit"
   | "net_domain_trust"
   | "sec_cve_triage"
-  | "ops_cloud_status"
   | "oss_runtime_eol"
   | "ai_model_audit"
-  | "net_censorship_check"
   | "aviation_airport_delays"
+  | "maritime_port_conditions"
   | "space_weather_gnss"
   | "geo_hazard_brief"
   | "travel_destination_brief"
   | "solar_site_window"
-  | "commerce_settlement_window"
+  | "energy_grid_carbon"
   | "commerce_vat_verify"
   | "entity_company_verify"
   | "consumer_safety_recall"
-  | "science_citation_verify"
-  | "chem_hazard_profile"
-  | "bio_drug_trial_brief"
-  | "defi_stablecoins_health"
-  | "evm_address_risk"
-  | "net_web_security"
-  | "web_archive_proof"
   | "gov_regulatory_pulse"
   | "macro_country_risk"
-  | "maritime_port_conditions"
-  | "energy_grid_carbon";
+  | "science_citation_verify"
+  | "chem_hazard_profile"
+  | "bio_drug_trial_brief";
 
 export type EndpointPath =
-  | "/v1/solana/safety"
-  | "/v1/solana/trending"
   | "/v1/perps/snapshot"
   | "/v1/perps/screener"
-  | "/v1/perps/funding-arb"
-  | "/v1/predictions/scanner"
-  | "/v1/options/surface"
-  | "/v1/macro/liquidity"
-  | "/v1/evm/safety"
-  | "/v1/predictions/arb"
   | "/v1/execution/quote-check"
-  | "/v1/macro/global-rates"
+  | "/v1/macro/liquidity"
   | "/v1/oss/package-audit"
   | "/v1/net/domain-trust"
   | "/v1/sec/cve-triage"
-  | "/v1/ops/cloud-status"
   | "/v1/oss/runtime-eol"
   | "/v1/ai/model-audit"
-  | "/v1/net/censorship-check"
   | "/v1/aviation/airport-delays"
+  | "/v1/maritime/port-conditions"
   | "/v1/space/weather-gnss"
   | "/v1/geo/hazard-brief"
   | "/v1/travel/destination-brief"
   | "/v1/solar/site-window"
-  | "/v1/commerce/settlement-window"
+  | "/v1/energy/grid-carbon"
   | "/v1/commerce/vat-verify"
   | "/v1/entity/company-verify"
   | "/v1/consumer/safety-recall"
-  | "/v1/science/citation-verify"
-  | "/v1/chem/hazard-profile"
-  | "/v1/bio/drug-trial-brief"
-  | "/v1/defi/stablecoins-health"
-  | "/v1/evm/address-risk"
-  | "/v1/net/web-security"
-  | "/v1/web/archive-proof"
   | "/v1/gov/regulatory-pulse"
   | "/v1/macro/country-risk"
-  | "/v1/maritime/port-conditions"
-  | "/v1/energy/grid-carbon";
+  | "/v1/science/citation-verify"
+  | "/v1/chem/hazard-profile"
+  | "/v1/bio/drug-trial-brief";
 
 export interface EndpointParamSchema {
   type: "string";

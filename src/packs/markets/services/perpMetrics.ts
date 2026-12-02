@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { DISCLAIMER } from "../../../config/catalog";
 import { roundToOrNull as roundTo } from "../../../lib/numbers";
 import type {
@@ -308,6 +309,7 @@ export function computePerpsSnapshot(
     metadata: {
       fetched_at: fetchedAtIso,
       sources: ["hyperliquid"],
+      attributions: getAttributionsForSources(["hyperliquid"]),
       disclaimer: DISCLAIMER,
     },
   };

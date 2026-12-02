@@ -4,7 +4,7 @@ import {
   referenceCache,
   withTwoTierCache,
 } from "../../../lib/cache";
-import { UpstreamError, fetchJsonWithTimeout, fetchTextWithTimeout } from "../../../lib/http";
+import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
 import { toFiniteNumber } from "../../../lib/numbers";
 
 export interface SwpcSpaceWeatherBundle {
@@ -30,10 +30,7 @@ export interface SwpcSpaceWeatherBundle {
 export interface ThermosphereDragData {
   obsDate: string | null;
   f107ObsSfu: number;
-  f107AdjSfu: number | null;
-  f107Center81Sfu: number | null;
-  apDailyAvg: number | null;
-  source: "celestrak" | "noaa_swpc_10cm_fallback";
+  source: "noaa_swpc_10cm";
 }
 
 function clampScale(raw: unknown): number {
@@ -54,7 +51,7 @@ export async function fetchSwpcSpaceWeather(
   nowMs: number,
   cache: BoundedTtlCache = referenceCache,
   fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
+  waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ data: SwpcSpaceWeatherBundle; cacheHit: boolean }> {
   const { value, cacheHit } = await withTwoTierCache<SwpcSpaceWeatherBundle>({
     key: "world:swpc:bundle:v1",
@@ -65,23 +62,23 @@ export async function fetchSwpcSpaceWeather(
       const [scalesRes, kpRes, speedRes, magRes, alertsRes] = await Promise.all([
         fetchJsonWithTimeout<Record<string, unknown>>(
           "https://services.swpc.noaa.gov/products/noaa-scales.json",
-          { provider: "NOAA_SWPC", fetchImpl }
+          { provider: "NOAA_SWPC", fetchImpl },
         ),
         fetchJsonWithTimeout<unknown[]>(
           "https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json",
-          { provider: "NOAA_SWPC", fetchImpl }
+          { provider: "NOAA_SWPC", fetchImpl },
         ),
         fetchJsonWithTimeout<unknown>(
           "https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json",
-          { provider: "NOAA_SWPC", fetchImpl }
+          { provider: "NOAA_SWPC", fetchImpl },
         ),
         fetchJsonWithTimeout<unknown>(
           "https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json",
-          { provider: "NOAA_SWPC", fetchImpl }
+          { provider: "NOAA_SWPC", fetchImpl },
         ),
         fetchJsonWithTimeout<unknown[]>(
           "https://services.swpc.noaa.gov/products/alerts.json",
-          { provider: "NOAA_SWPC", fetchImpl }
+          { provider: "NOAA_SWPC", fetchImpl },
         ),
       ]);
 
@@ -207,84 +204,28 @@ export async function fetchSwpcSpaceWeather(
   return { data: value, cacheHit };
 }
 
-export function parseCelestrakLatestObs(csv: string): ThermosphereDragData {
-  const lines = csv.trim().split(/\r?\n/);
-  if (lines.length < 2) {
-    throw new UpstreamError("CELESTRAK", "CELESTRAK_EMPTY_CSV", "Empty CelesTrak space weather CSV");
-  }
-
-  const header = lines[0]!.split(",");
-  const idxDate = header.indexOf("DATE");
-  const idxApAvg = header.indexOf("AP_AVG");
-  const idxF107Obs = header.indexOf("F10.7_OBS");
-  const idxF107Adj = header.indexOf("F10.7_ADJ");
-  const idxType = header.indexOf("F10.7_DATA_TYPE");
-  const idxCenter81 = header.indexOf("F10.7_OBS_CENTER81");
-
-  if (idxDate === -1 || idxF107Obs === -1 || idxType === -1) {
-    throw new UpstreamError("CELESTRAK", "CELESTRAK_BAD_HEADERS", "Unexpected CelesTrak CSV headers");
-  }
-
-  // Scan backwards to find the latest observed ("OBS") row and skip future PRM/PRD predictions up to 2041
-  for (let i = lines.length - 1; i >= 1; i--) {
-    const cols = lines[i]!.split(",");
-    const dataType = (cols[idxType] ?? "").trim().toUpperCase();
-    if (dataType !== "OBS") continue;
-    const f107Obs = toFiniteNumber(cols[idxF107Obs]);
-    if (f107Obs === null || f107Obs <= 0) continue;
-
-    return {
-      obsDate: cols[idxDate]?.trim() || null,
-      f107ObsSfu: f107Obs,
-      f107AdjSfu: idxF107Adj >= 0 ? toFiniteNumber(cols[idxF107Adj]) : null,
-      f107Center81Sfu: idxCenter81 >= 0 ? toFiniteNumber(cols[idxCenter81]) : null,
-      apDailyAvg: idxApAvg >= 0 ? toFiniteNumber(cols[idxApAvg]) : null,
-      source: "celestrak",
-    };
-  }
-
-  throw new UpstreamError("CELESTRAK", "CELESTRAK_NO_OBS_ROW", "No observed F10.7 row found in CelesTrak CSV");
-}
-
 export async function fetchThermosphereDrag(
   cache: BoundedTtlCache = referenceCache,
   fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
+  waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ data: ThermosphereDragData; cacheHit: boolean }> {
   const { value, cacheHit } = await withTwoTierCache<ThermosphereDragData>({
-    key: "world:space:thermosphere:v1",
-    ttlMs: TTL_MS.SPACE_CELESTRAK,
+    key: "world:space:thermosphere:v2",
+    ttlMs: TTL_MS.SPACE_SWPC_FLUX,
     cache,
     waitUntil,
     fetcher: async () => {
-      try {
-        const csvRes = await fetchTextWithTimeout(
-          "https://celestrak.org/SpaceData/SW-Last5Years.csv",
-          {
-            provider: "CELESTRAK",
-            timeoutMs: 5000,
-            maxBytes: 4 * 1024 * 1024,
-            fetchImpl,
-          }
-        );
-        if (csvRes.status === "ok") {
-          return parseCelestrakLatestObs(csvRes.data);
-        }
-      } catch {
-        // Fallback to official NOAA SWPC 10.7cm solar flux summary if CelesTrak throttles
-      }
-
-      const fallbackRes = await fetchJsonWithTimeout<unknown>(
+      const fluxRes = await fetchJsonWithTimeout<unknown>(
         "https://services.swpc.noaa.gov/products/summary/10cm-flux.json",
         {
           provider: "NOAA_SWPC",
           fetchImpl,
-        }
+        },
       );
-      if (fallbackRes.status !== "ok") {
-        throw new UpstreamError("NOAA_SWPC", "SWPC_FLUX_UNAVAILABLE", "Both CelesTrak and NOAA F10.7 feeds unavailable");
+      if (fluxRes.status !== "ok") {
+        throw new UpstreamError("NOAA_SWPC", "SWPC_FLUX_UNAVAILABLE", "NOAA F10.7 solar flux feed unavailable");
       }
-      const row = unwrapSummaryRow(fallbackRes.data);
+      const row = unwrapSummaryRow(fluxRes.data);
       const flux = toFiniteNumber(row?.flux) ?? toFiniteNumber(row?.Flux);
       if (flux === null || flux <= 0) {
         throw new UpstreamError("NOAA_SWPC", "SWPC_FLUX_BAD_SCHEMA", "Invalid NOAA 10cm solar flux payload");
@@ -299,10 +240,7 @@ export async function fetchThermosphereDrag(
       return {
         obsDate: ts,
         f107ObsSfu: flux,
-        f107AdjSfu: null,
-        f107Center81Sfu: null,
-        apDailyAvg: null,
-        source: "noaa_swpc_10cm_fallback",
+        source: "noaa_swpc_10cm",
       };
     },
   });

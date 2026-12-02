@@ -3,6 +3,16 @@
 
 export { renderLandingHtml } from "../ui/homePage";
 export {
+  buildAttributionsMarkdown,
+  buildPrivacyMarkdown,
+  buildTermsMarkdown,
+  type OperatorImprint,
+  renderAttributionsHtml,
+  renderPrivacyHtml,
+  renderTermsHtml,
+  resolveOperatorImprint,
+} from "../ui/legalPages";
+export {
   renderMcpGuideHtml,
   renderNotFoundHtml,
   renderPaywallHtml,
@@ -13,5 +23,4 @@ export {
   renderContactHtml,
   renderDocsHtml,
   renderPricingHtml,
-  renderPrivacyHtml,
 } from "../ui/subPages";

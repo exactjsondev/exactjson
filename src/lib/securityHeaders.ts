@@ -3,7 +3,7 @@ import type { AppBindings } from "../types";
 
 export const HTML_CSP =
   "default-src 'none'; script-src 'self'; font-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-export const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()";
+export const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=()";
 export const HSTS_HEADER = "max-age=31536000; includeSubDomains";
 
 export function resolveBaseUrl(c: Context<AppBindings>): string {

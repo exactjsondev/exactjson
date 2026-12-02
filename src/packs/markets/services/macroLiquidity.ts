@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { DISCLAIMER } from "../../../config/catalog";
 import type {
   FundingStressRegime,
@@ -185,6 +186,7 @@ export function computeMacroLiquidity(input: MacroLiquidityInput): MacroLiquidit
       fetched_at: fetchedAt,
       sources: [...input.sources],
       missing_sources: [...input.missingSources],
+      attributions: getAttributionsForSources(input.sources),
       disclaimer: DISCLAIMER,
     },
   };

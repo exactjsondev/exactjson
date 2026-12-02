@@ -142,9 +142,10 @@ function buildInstructions(packs, isAll) {
   const scopeLabel = isAll ? "all" : packs.join(",");
 
   return [
-    "ExactJSON provides live, deterministic x402 V2 APIs for AI agents paid per call in Base USDC ($0.005-$0.02/call; exactjson_health is free) via stdio (npx -y exactjson-mcp) or Remote Streamable HTTP (https://exactjson.com/mcp).",
+    "ExactJSON provides live, deterministic x402 V2 APIs for AI agents paid per call in Base USDC ($0.005-$0.015/call; exactjson_health is free) via stdio (npx -y exactjson-mcp) or Remote Streamable HTTP (https://exactjson.com/mcp).",
     `Active MCP pack scope: '${scopeLabel}'. Pass --pack <pack|all> or set EXACTJSON_PACK (HTTP: /mcp/<pack> or /mcp/all) to switch verticals.`,
     "Pay-only-on-success: HTTP 400/404/502/503 responses are never settled. Do not blindly retry invalid inputs or 502 upstream errors.",
+    "Terms of Service: https://exactjson.com/terms · Data Attributions: https://exactjson.com/attributions.",
     workflows.length > 0
       ? `Recommended workflows: ${workflows.map((w, idx) => `(${idx + 1}) ${w}`).join(" ")}`
       : "",

@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { WORLD_DISCLAIMER } from "../../../config/catalog/world";
 import { computeSolarTwilight, solarElevationDeg } from "../geoMath";
 import type { MetNorwayStep } from "../providers/metNorway";
@@ -289,16 +290,17 @@ export function computeSiteWindow(
       max_wind_threshold_ms: site.maxWindMs,
       daylight_only_filter: daylightOnly,
       min_temp_c_filter: minTempC,
-      dispatchable_hours_next_72h: dispatchable72h,
-      dispatchable_hours_next_7d: dispatchable7d,
-      daylight_dispatchable_hours_next_72h: daylightDispatchable72h,
-      daylight_dispatchable_hours_next_7d: daylightDispatchable7d,
+      favorable_weather_hours_next_72h: dispatchable72h,
+      favorable_weather_hours_next_7d: dispatchable7d,
+      daylight_favorable_weather_hours_next_72h: daylightDispatchable72h,
+      daylight_favorable_weather_hours_next_7d: daylightDispatchable7d,
       best_windows: bestWindows,
       best_daylight_windows: bestDaylightWindows,
     },
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources: ["nasa_power", "met_norway"],
+      attributions: getAttributionsForSources(["nasa_power", "met_norway"]),
       disclaimer: WORLD_DISCLAIMER,
     },
   };

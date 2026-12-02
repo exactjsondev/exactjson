@@ -205,9 +205,9 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     expect(mcpSource).toContain("https://exactjson.com");
     expect(mcpSource).toContain("AbortSignal.timeout(");
     expect(mcpSource).toContain("/^0x/i.test(rawKey)");
-    expect(generatedSource).toContain('export const SERVICE_VERSION = "1.7.0";');
-    expect(generatedSource).toContain("Scan live Polymarket & Kalshi");
-    expect(generatedSource).not.toContain('"priceFormatted": "$0.015",\n    "summary": "Polymarket + Kalshi');
+    expect(generatedSource).toContain('export const SERVICE_VERSION = "2.0.0";');
+    expect(generatedSource).toContain("Hyperliquid");
+    expect(generatedSource).not.toContain("/v1/evm/safety");
 
     const mcpPkg = JSON.parse(readFileSync(resolve(ROOT, "mcp/package.json"), "utf8")) as {
       name: string;
@@ -223,7 +223,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       devDependencies?: Record<string, string>;
     };
     expect(mcpPkg.name).toBe("exactjson-mcp");
-    expect(mcpPkg.version).toBe("1.7.0");
+    expect(mcpPkg.version).toBe("2.0.0");
     expect(mcpPkg.mcpName).toBe("io.github.exactjsondev/exactjson");
     expect(mcpPkg.author).toContain("ExactJSON");
     expect(mcpPkg.bugs.url).toBe("https://github.com/exactjsondev/exactjson/issues");
@@ -246,7 +246,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       version: string;
       packages?: Record<string, { dependencies?: Record<string, string>; link?: boolean }>;
     };
-    expect(mcpLock.version).toBe("1.7.0");
+    expect(mcpLock.version).toBe("2.0.0");
     expect(Object.hasOwn(mcpLock.packages ?? {}, "..")).toBe(false);
     expect(Object.hasOwn(mcpLock.packages ?? {}, "node_modules/exactjson")).toBe(false);
     expect(Object.hasOwn(mcpLock.packages?.[""]?.dependencies ?? {}, "exactjson")).toBe(false);
@@ -265,27 +265,30 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     };
     expect(serverJson.name).toBe("io.github.exactjsondev/exactjson");
     expect(serverJson.description.length).toBeLessThanOrEqual(100);
-    expect(serverJson.version).toBe("1.7.0");
+    expect(serverJson.version).toBe("2.0.0");
     expect(serverJson.websiteUrl).toBe("https://exactjson.com");
     expect(serverJson.remotes[0]).toEqual({
       type: "streamable-http",
       url: "https://exactjson.com/mcp",
     });
     expect(serverJson.packages[0]?.identifier).toBe("exactjson-mcp");
-    expect(serverJson.packages[0]?.version).toBe("1.7.0");
+    expect(serverJson.packages[0]?.version).toBe("2.0.0");
     const envVarNames = serverJson.packages[0]?.environmentVariables?.map((v) => v.name) ?? [];
     expect(envVarNames).toContain("EXACTJSON_PACK");
     expect(envVarNames).toContain("MAX_SESSION_SPEND_USD");
 
     const paymentScript = readFileSync(resolve(ROOT, "scripts/test-payment.ts"), "utf8");
-    expect(paymentScript).toContain("Predictions Scanner ($0.01)");
-    expect(paymentScript).not.toContain("Predictions Scanner ($0.015)");
+    expect(paymentScript).toContain("Hyperliquid Perps Screener ($0.01)");
+    expect(paymentScript).not.toContain("/v1/evm/safety");
 
     const wranglerConfig = JSON.parse(readFileSync(resolve(ROOT, "wrangler.jsonc"), "utf8")) as {
       assets?: { run_worker_first?: string[] };
     };
     expect(wranglerConfig.assets?.run_worker_first).toContain("/mcp");
     expect(wranglerConfig.assets?.run_worker_first).toContain("/mcp/*");
+    expect(wranglerConfig.assets?.run_worker_first).toContain("/terms");
+    expect(wranglerConfig.assets?.run_worker_first).toContain("/terms.md");
+    expect(wranglerConfig.assets?.run_worker_first).toContain("/attributions");
 
     // Verify stdio mcp/index.mjs --pack / EXACTJSON_PACK over real JSON-RPC stdio + error exit codes
     // Support linked git worktrees where mcp/node_modules lives in the main repo root
@@ -403,16 +406,16 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       "exactjson_health",
       ...getPackEndpoints(["markets"]).map((e) => `exactjson_${e.id}`),
     ]);
-    const scannerStdio = defaultTools.find((t) => t.name === "exactjson_predictions_scanner");
-    expect(scannerStdio?.description).toContain("Paid ($0.01 USDC): Scan live Polymarket & Kalshi");
-    expect(scannerStdio?.description).toContain("Do NOT use for");
+    const screenerStdio = defaultTools.find((t) => t.name === "exactjson_perps_screener");
+    expect(screenerStdio?.description).toContain("Paid ($0.01 USDC):");
+    expect(screenerStdio?.description).toContain("Do NOT use for");
 
     const securityTools = await listToolsViaStdio(["--pack", "security"]);
     expect(securityTools.map((t) => t.name)).toEqual([
       "exactjson_health",
       ...getPackEndpoints(["security"]).map((e) => `exactjson_${e.id}`),
     ]);
-    expect(securityTools.length).toBe(9);
+    expect(securityTools.length).toBe(6);
 
     const worldTools = await listToolsViaStdio(["--pack", "world"]);
     expect(worldTools.map((t) => t.name)).toEqual([
@@ -426,14 +429,14 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       "exactjson_health",
       ...getPackEndpoints(["commerce"]).map((e) => `exactjson_${e.id}`),
     ]);
-    expect(commerceTools.length).toBe(7);
+    expect(commerceTools.length).toBe(6);
 
     const researchTools = await listToolsViaStdio(["--pack", "research"]);
     expect(researchTools.map((t) => t.name)).toEqual([
       "exactjson_health",
       ...getPackEndpoints(["research"]).map((e) => `exactjson_${e.id}`),
     ]);
-    expect(researchTools.length).toBe(5);
+    expect(researchTools.length).toBe(4);
 
     const allTools = await listToolsViaStdio(["--pack", "all"]);
     expect(allTools.length).toBe(1 + CATALOG.length);

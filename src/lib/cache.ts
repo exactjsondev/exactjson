@@ -2,19 +2,8 @@ export const CACHE_MAX_ENTRIES = 1000;
 export const REFERENCE_CACHE_MAX_ENTRIES = 128;
 
 export const TTL_MS = {
-  RUGCHECK_SUMMARY: 60_000,
-  GOPLUS_SECURITY: 60_000,
-  HONEYPOT_IS: 60_000,
-  DEXSCREENER_PAIRS: 20_000,
-  KYBERSWAP_QUOTE: 15_000,
-  GECKO_TRENDING: 30_000,
   HYPERLIQUID_META: 10_000,
   HYPERLIQUID_SNAPSHOT: 10_000,
-  DYDX_MARKETS: 30_000,
-  KRAKEN_TICKERS: 30_000,
-  POLYMARKET_MARKETS: 30_000,
-  KALSHI_MARKETS: 30_000,
-  DERIBIT_OPTIONS: 30_000,
   MACRO_TREASURY: 1_800_000, // 30 min (daily official US Treasury release)
   MACRO_NYFED: 1_800_000, // 30 min (daily official NY Fed release)
   PAUSE_STATE: 15_000, // 15s (service_control.paused cache across edge isolates)
@@ -25,15 +14,13 @@ export const TTL_MS = {
   NET_DOMAIN_DOH: 300_000, // 5 min
   NET_RDAP_BOOTSTRAP: 86_400_000, // 24 hr
   NET_RDAP_DOMAIN: 3_600_000, // 1 hr
-  OPS_CLOUD_STATUS: 60_000, // 60s
   AI_MODEL_AUDIT: 3_600_000, // 1 hr
-  NET_CENSORSHIP_OONI: 1_800_000, // 30 min
   AVIATION_METAR: 120_000, // 2 min
   AVIATION_TAF: 600_000, // 10 min
   AVIATION_SIGMET: 300_000, // 5 min
   AVIATION_FAA_NAS: 120_000, // 2 min
   SPACE_SWPC: 300_000, // 5 min
-  SPACE_CELESTRAK: 21_600_000, // 6 hr
+  SPACE_SWPC_FLUX: 3_600_000, // 1 hr (official NOAA SWPC 10.7cm solar flux)
   WORLD_GDACS: 900_000, // 15 min
   GEO_USGS_QUAKE: 600_000, // 10 min
   GEO_NASA_EONET: 900_000, // 15 min
@@ -41,11 +28,11 @@ export const TTL_MS = {
   GEO_CENSUS_GEOCODE: 86_400_000, // 24 hr
   GEO_EPA_TRI: 86_400_000, // 24 hr
   TRAVEL_FCDO: 3_600_000, // 1 hr
-  TRAVEL_HOLIDAYS: 43_200_000, // 12 hr
   SOLAR_NASA_POWER: 86_400_000, // 24 hr
-  COMMERCE_HOLIDAYS_YEAR: 86_400_000, // 24 hr
-  COMMERCE_FRANKFURTER_FX: 1_800_000, // 30 min
-  COMMERCE_WORLDBANK: 86_400_000, // 24 hr
+  MARITIME_PORT_OCEAN: 900_000, // 15 min (MET Norway Oceanforecast + Locationforecast)
+  MARITIME_NOAA_COOPS: 300_000, // 5 min (NOAA CO-OPS water level & tide predictions)
+  MARITIME_NDBC_BUOY: 600_000, // 10 min (NOAA NDBC realtime meteorological buoy)
+  ENERGY_GRID_CARBON: 900_000, // 15 min (Fraunhofer ISE Energy-Charts CC BY 4.0)
   COMMERCE_EU_VIES: 3_600_000, // 1 hr
   COMMERCE_GLEIF: 21_600_000, // 6 hr
   COMMERCE_WIKIDATA: 43_200_000, // 12 hr
@@ -53,23 +40,14 @@ export const TTL_MS = {
   COMMERCE_USASPENDING: 21_600_000, // 6 hr
   COMMERCE_CPSC_RECALLS: 21_600_000, // 6 hr
   COMMERCE_OPENFDA_RECALLS: 21_600_000, // 6 hr (protects keyless 1,000 req/day IP cap)
+  GOV_REGULATORY_PULSE: 1_800_000, // 30 min (US Federal Register documents)
+  MACRO_COUNTRY_RISK: 43_200_000, // 12 hr (World Bank macro & governance indicators)
   SCIENCE_CITATION_DOI: 86_400_000, // 24 hr
   SCIENCE_CITATION_QUERY: 21_600_000, // 6 hr
   CHEM_PUBCHEM: 86_400_000, // 24 hr (protects PubChem 5 req/s cap)
   BIO_CLINICAL_TRIALS: 21_600_000, // 6 hr
+  BIO_CLINICAL_TRIALS_VERSION: 3_600_000, // 1 hr (ClinicalTrials.gov dataTimestamp)
   BIO_RXNAV: 86_400_000, // 24 hr
-  MACRO_GLOBAL_RATES: 21_600_000, // 6 hr (BIS WS_CBPOL, ECB SDMX, BoC Valet)
-  NET_WEB_SECURITY_MDN: 900_000, // 15 min (respects MDN Observatory 1m host rescan cooldown)
-  NET_WEB_SECURITY_DNS: 600_000, // 10 min (CAA, HTTPS SVCB, TLSA, DNSSEC)
-  DEFI_STABLECOINS: 300_000, // 5 min (slimmed DeFiLlama stablecoins reference map)
-  EVM_ADDRESS_RISK: 300_000, // 5 min (GoPlus address security + EVM RPC code/nonce)
-  WEB_ARCHIVE_PROOF: 3_600_000, // 1 hr (Internet Archive Wayback availability + CDX)
-  GOV_REGULATORY_PULSE: 1_800_000, // 30 min (US Federal Register documents)
-  MACRO_COUNTRY_RISK: 43_200_000, // 12 hr (World Bank macro & governance indicators)
-  MARITIME_PORT_OCEAN: 900_000, // 15 min (MET Norway Oceanforecast + Locationforecast)
-  MARITIME_NOAA_COOPS: 300_000, // 5 min (NOAA CO-OPS water level & tide predictions)
-  MARITIME_NDBC_BUOY: 600_000, // 10 min (NOAA NDBC realtime meteorological buoy)
-  ENERGY_GRID_CARBON: 900_000, // 15 min (UK NESO + Fraunhofer Energy-Charts grid intensity)
 } as const;
 
 interface CacheEntry<T> {

@@ -60,19 +60,11 @@ export interface ParsedGhsClassification {
   echaSummary: string | null;
 }
 
-export interface Nfpa704Diamond {
-  health: number | null;
-  flammability: number | null;
-  instability: number | null;
-  special: string | null;
-}
-
 export interface PubChemHazardBundle {
   found: boolean;
   props: PubChemCompoundProps | null;
   synonyms: PubChemSynonymsSummary;
   ghs: ParsedGhsClassification;
-  nfpa: Nfpa704Diamond | null;
   sources: string[];
   degraded?: boolean;
 }
@@ -220,72 +212,6 @@ export function parsePubChemGhsView(raw: unknown): ParsedGhsClassification {
   };
 }
 
-export function parsePubChemNfpaView(raw: unknown): Nfpa704Diamond | null {
-  const record = (raw as { Record?: unknown } | null)?.Record;
-  if (!record || typeof record !== "object") return null;
-
-  const infos = collectInfoItems(record);
-  let health: number | null = null;
-  let flammability: number | null = null;
-  let instability: number | null = null;
-  let special: string | null = null;
-
-  for (const info of infos) {
-    const name = typeof info.Name === "string" ? info.Name.trim() : "";
-    const valObj = info.Value as
-      | {
-          StringWithMarkup?: Array<Record<string, unknown>>;
-          Number?: unknown[];
-        }
-      | undefined;
-    const swm = Array.isArray(valObj?.StringWithMarkup) ? valObj.StringWithMarkup : [];
-    const firstStr = typeof swm[0]?.String === "string" ? swm[0].String.trim() : "";
-    const firstNum = Array.isArray(valObj?.Number) ? toFiniteNumber(valObj?.Number[0]) : null;
-
-    const parseRating = (s: string, n: number | null): number | null => {
-      if (n !== null && Number.isInteger(n) && n >= 0 && n <= 4) return n;
-      const m = /^([0-4])\b/.exec(s);
-      return m ? Number(m[1]) : null;
-    };
-
-    if (name === "NFPA 704 Diamond") {
-      for (const item of swm) {
-        if (!item || typeof item !== "object") continue;
-        const markups = Array.isArray(item.Markup) ? item.Markup : [];
-        for (const m of markups) {
-          const extra =
-            typeof (m as Record<string, unknown>)?.Extra === "string"
-              ? String((m as Record<string, unknown>).Extra)
-              : "";
-          const parts = extra.split("-");
-          if (parts.length >= 3) {
-            const h = toFiniteNumber(parts[0]);
-            const f = toFiniteNumber(parts[1]);
-            const r = toFiniteNumber(parts[2]);
-            if (h !== null && h >= 0 && h <= 4) health = h;
-            if (f !== null && f >= 0 && f <= 4) flammability = f;
-            if (r !== null && r >= 0 && r <= 4) instability = r;
-            if (parts[3]?.trim()) special = parts[3].trim();
-          }
-        }
-      }
-    } else if (/NFPA\s+Health/i.test(name) && health === null) {
-      health = parseRating(firstStr, firstNum);
-    } else if (/NFPA\s+Fire|NFPA\s+Flammab/i.test(name) && flammability === null) {
-      flammability = parseRating(firstStr, firstNum);
-    } else if (/NFPA\s+Instability|NFPA\s+Reactivity/i.test(name) && instability === null) {
-      instability = parseRating(firstStr, firstNum);
-    } else if (/NFPA\s+Special/i.test(name) && !special && firstStr) {
-      special = firstStr.slice(0, 16);
-    }
-  }
-
-  if (health === null && flammability === null && instability === null) {
-    return null;
-  }
-  return { health, flammability, instability, special };
-}
-
 export function parsePubChemSynonyms(raw: unknown, title: string): PubChemSynonymsSummary {
   const list = (
     raw as { InformationList?: { Information?: Array<{ Synonym?: unknown[] }> } } | null
@@ -348,7 +274,7 @@ export async function fetchPubChemHazardBundle(
   fetchImpl: typeof fetch = fetch,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ data: PubChemHazardBundle; cacheHit: boolean }> {
-  const queryCacheKey = `chem:pubchem:${input.kind}:${input.normalizedValue}`;
+  const queryCacheKey = `chem:pubchem:v2:${input.kind}:${input.normalizedValue}`;
 
   const { value, cacheHit } = await withTwoTierCache<PubChemHazardBundle>({
     key: queryCacheKey,
@@ -380,7 +306,6 @@ export async function fetchPubChemHazardBundle(
             precautionaryCodes: [],
             echaSummary: null,
           },
-          nfpa: null,
           sources: ["nih_pubchem_pug"],
         };
       }
@@ -419,9 +344,7 @@ export async function fetchPubChemHazardBundle(
       };
 
       let degraded = false;
-      let nfpaError: unknown = null;
-      // Fetch GHS (primary safety gate), synonyms (CAS/EC), and NFPA 704 (optional) in parallel
-      const [ghsRes, synSettled, nfpaSettled] = await Promise.all([
+      const [ghsRes, synSettled] = await Promise.all([
         fetchJsonWithTimeout<unknown>(
           `${PUBCHEM_PUG_VIEW}/${cidNum}/JSON?heading=GHS+Classification`,
           {
@@ -442,19 +365,6 @@ export async function fetchPubChemHazardBundle(
           degraded = true;
           return { status: "not_found" as const };
         }),
-        fetchJsonWithTimeout<unknown>(
-          `${PUBCHEM_PUG_VIEW}/${cidNum}/JSON?heading=NFPA+Hazard+Classification`,
-          {
-            provider: "PUBCHEM",
-            allow404: true,
-            timeoutMs: 4500,
-            fetchImpl,
-          },
-        ).catch((err) => {
-          degraded = true;
-          nfpaError = err;
-          return { status: "not_found" as const };
-        }),
       ]);
 
       const sources = ["nih_pubchem_pug"];
@@ -463,15 +373,6 @@ export async function fetchPubChemHazardBundle(
         sources.push("nih_pubchem_ghs");
         ghs = parsePubChemGhsView(ghsRes.data);
       } else {
-        if (nfpaError !== null) {
-          throw nfpaError instanceof UpstreamError
-            ? nfpaError
-            : new UpstreamError(
-                "PUBCHEM",
-                "PUBCHEM_UNAVAILABLE",
-                "PubChem safety views unavailable",
-              );
-        }
         ghs = {
           sectionFound: false,
           explicitlyNotClassified: false,
@@ -496,17 +397,11 @@ export async function fetchPubChemHazardBundle(
         synonyms.casRn = input.normalizedValue;
       }
 
-      const nfpa = nfpaSettled.status === "ok" ? parsePubChemNfpaView(nfpaSettled.data) : null;
-      if (nfpa !== null) {
-        sources.push("nih_pubchem_nfpa");
-      }
-
       return {
         found: true,
         props,
         synonyms,
         ghs,
-        nfpa,
         sources,
         degraded,
       };

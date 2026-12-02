@@ -27,6 +27,7 @@ import {
   renderPackIcon,
   renderPackSetupWidget,
 } from "./humanCopy";
+import type { OperatorImprint } from "./legalPages";
 import { renderBrandJsonLd, renderSwissShell } from "./shell";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in src/ui/* to keep GET / cold starts < 10ms.
@@ -138,14 +139,18 @@ function renderCompactEndpointRows(
     .join("\n");
 }
 
-export function renderLandingHtml(baseUrl: string, network: string): string {
+export function renderLandingHtml(
+  baseUrl: string,
+  network: string,
+  imprint?: OperatorImprint,
+): string {
   const safeBase = escapeHtml(baseUrl);
   const networkLabel = formatNetworkLabel(network);
   const humanNet = formatHumanNetwork(network);
   const activePacks = getActivePacks();
 
-  // Hero Tab 1: Flagship Live Answer (/v1/evm/safety)
-  const flagship = getEndpointById("evm_safety");
+  // Hero Tab 1: Flagship Live Answer (/v1/oss/package-audit)
+  const flagship = getEndpointById("oss_package_audit");
   const payloadWell = renderCodeWell({
     id: "hero-payload-json",
     label: `GET ${flagship.path}?${new URLSearchParams(flagship.exampleQueryParams).toString()}`,
@@ -311,7 +316,7 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
             <div class="kpi-lbl">Smaller payloads</div>
           </div>
           <div class="kpi-cell">
-            <div class="kpi-val">$0.005–$0.02</div>
+            <div class="kpi-val">$0.005–$0.015</div>
             <div class="kpi-lbl">Per 200 OK call</div>
           </div>
           <div class="kpi-cell">
@@ -335,12 +340,12 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
           <div class="compare-visual">
             <div class="compare-row">
               <span class="compare-label">Raw upstream feeds</span>
-              <span class="compare-metric">~214.6 KB (~54,000 tokens)</span>
+              <span class="compare-metric">~430 KB (~108,000 tokens)</span>
               <div class="compare-track" aria-hidden="true"><div class="compare-bar-raw"></div></div>
             </div>
             <div class="compare-row">
               <span class="compare-label">ExactJSON answer</span>
-              <span class="compare-metric ok">1.8 KB · -99.1% tokens</span>
+              <span class="compare-metric ok">2.1 KB · -99.5% tokens</span>
               <div class="compare-track" aria-hidden="true"><div class="compare-bar-exact"></div></div>
             </div>
           </div>
@@ -369,7 +374,7 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
       <div class="spec-cell">
         <span class="coord">01 · Primary sources</span>
         <h2>Direct from the source</h2>
-        <p>Every answer comes straight from live registries and exchanges — EU VIES, FAA, NOAA, OSV, Crossref, BIS, Hyperliquid — with exact math computed in code. If a primary source goes offline, we fail closed and charge $0.00.</p>
+        <p>Every answer comes straight from live registries and exchanges — EU VIES, FAA, NOAA, OSV, Crossref, Hyperliquid — with exact math computed in code. If a primary source goes offline, we fail closed and charge $0.00.</p>
       </div>
       <div class="spec-cell">
         <span class="coord">02 · Token economics</span>
@@ -448,7 +453,7 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
       </div>
     </section>
 
-    <section id="discovery" class="swiss-section" style="border-bottom: none;" aria-labelledby="discovery-heading">
+    <section id="discovery" class="swiss-section no-bottom-border" aria-labelledby="discovery-heading">
       <div class="section-bar">
         <h2 id="discovery-heading" class="section-title">Machine discovery</h2>
         <span class="coord ok">Free · Vary: Accept · CORS enabled</span>
@@ -462,7 +467,7 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
         <div class="spec-cell">
           <span class="coord">Accept: text/markdown</span>
           <h3>Clean Markdown</h3>
-          <p>Serves compact <code>/llms.txt</code> Markdown directly from <code>/</code>, <code>/setup</code>, <code>/docs</code>, and <code>/pricing</code>.</p>
+          <p>Serves compact Markdown directly from <code>/</code>, <code>/setup</code>, <code>/docs</code>, <code>/pricing</code>, <code>/terms</code>, and <code>/attributions</code>.</p>
         </div>
         <div class="spec-cell">
           <span class="coord">Accept: application/json</span>
@@ -488,11 +493,12 @@ export function renderLandingHtml(baseUrl: string, network: string): string {
   return renderSwissShell({
     baseUrl,
     title: `${SERVICE_NAME} — Live, deterministic x402 APIs for AI agents`,
-    description: `Live facts and exact math, distilled to ~2 KB JSON. ${CATALOG.length} primary-source x402 APIs and MCP packs on Base USDC ($0.005–$0.02/call, $0 on errors).`,
-    ogDescription: `${CATALOG.length} primary-source x402 APIs distilled to ~2 KB JSON on Base USDC ($0.005–$0.02/call) + native MCP. Pay only on success.`,
-    twitterDescription: `${CATALOG.length} primary-source x402 APIs distilled to ~2 KB JSON ($0.005–$0.02 Base USDC, $0 on errors) + native MCP.`,
+    description: `Live facts and exact math, distilled to ~2 KB JSON. ${CATALOG.length} primary-source x402 APIs and MCP packs on Base USDC ($0.005–$0.015/call, $0 on errors).`,
+    ogDescription: `${CATALOG.length} primary-source x402 APIs distilled to ~2 KB JSON on Base USDC ($0.005–$0.015/call) + native MCP. Pay only on success.`,
+    twitterDescription: `${CATALOG.length} primary-source x402 APIs distilled to ~2 KB JSON ($0.005–$0.015 Base USDC, $0 on errors) + native MCP.`,
     canonicalPath: "/",
     activeNav: "/",
+    imprint,
     jsonLd: renderBrandJsonLd(baseUrl, true),
     mainHtml,
   });

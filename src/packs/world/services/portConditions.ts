@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { WORLD_DISCLAIMER } from "../../../config/catalog/world";
 import { roundTo } from "../../../lib/numbers";
 import type { ValidationResult } from "../../../lib/validation";
@@ -8,7 +9,10 @@ import type {
   NoaaTideTelemetry,
 } from "../providers/portConditions";
 
-export type BerthingStatus = "OPEN" | "CAUTION" | "RESTRICTED_HIGH_SEAS_OR_GALE";
+export type SeaAndWindCondition =
+  | "CALM_TO_MODERATE"
+  | "ELEVATED_SWELL_OR_WIND"
+  | "HIGH_SEAS_OR_GALE";
 export type PortRiskTier = "LOW" | "MODERATE" | "HIGH" | "SEVERE";
 
 export type ParsedPortInput =
@@ -236,7 +240,7 @@ export function computePortConditions(
 
   const riskScore = Math.max(0, Math.min(100, Math.round(risk)));
 
-  let berthingStatus: BerthingStatus = "OPEN";
+  let seaAndWindCondition: SeaAndWindCondition = "CALM_TO_MODERATE";
   let riskTier: PortRiskTier = "LOW";
 
   if (
@@ -244,10 +248,10 @@ export function computePortConditions(
     (effectiveWaveM !== null && effectiveWaveM >= 4.0) ||
     (checkGust !== null && checkGust >= 45)
   ) {
-    berthingStatus = "RESTRICTED_HIGH_SEAS_OR_GALE";
+    seaAndWindCondition = "HIGH_SEAS_OR_GALE";
     riskTier = riskScore >= 80 ? "SEVERE" : "HIGH";
   } else if (riskScore >= 25) {
-    berthingStatus = "CAUTION";
+    seaAndWindCondition = "ELEVATED_SWELL_OR_WIND";
     riskTier = riskScore >= 45 ? "HIGH" : "MODERATE";
   }
 
@@ -271,12 +275,9 @@ export function computePortConditions(
           approach_latitude: target.lat,
           approach_longitude: target.lon,
         },
-    berthing_status: berthingStatus,
+    sea_and_wind_condition: seaAndWindCondition,
     port_risk_score: riskScore,
     risk_tier: riskTier,
-    crane_operations_clear: checkGust !== null && checkGust < 38,
-    pilot_boarding_clear:
-      effectiveWaveM !== null && effectiveWaveM < 2.5 && checkGust !== null && checkGust < 38,
     flags,
     sea_state: {
       significant_wave_height_m: effectiveWaveM !== null ? roundTo(effectiveWaveM, 2) : null,
@@ -335,6 +336,7 @@ export function computePortConditions(
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: WORLD_DISCLAIMER,
     },
   };

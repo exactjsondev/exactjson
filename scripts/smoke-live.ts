@@ -102,6 +102,10 @@ async function main() {
     "/llms.txt",
     "/sitemap.xml",
     "/robots.txt",
+    "/terms",
+    "/terms.md",
+    "/privacy",
+    "/attributions",
   ];
 
   results.push(

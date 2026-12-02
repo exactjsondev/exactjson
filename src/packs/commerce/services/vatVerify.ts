@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { COMMERCE_DISCLAIMER } from "../../../config/catalog/commerce";
 import type { SlimGleifEntity, ViesLookupResult } from "../providers/viesAndGleif";
 import {
@@ -23,11 +24,11 @@ export function computeVatVerify(input: ComputeVatVerifyInput) {
 
   // 1. VAT result
   let vatOut: Record<string, unknown> | null = null;
-  let reverseChargeEligible: boolean | null = null;
+  let viesRegistrationActive: boolean | null = null;
   const vatIsoCountry = parsed.vat?.isoCountry ?? null;
 
   if (parsed.vat && viesResult) {
-    reverseChargeEligible = viesResult.valid;
+    viesRegistrationActive = viesResult.valid;
     if (!viesResult.valid) {
       fraudFlags.push(
         viesResult.viesStatus === "INVALID_INPUT" ? "VAT_INVALID_FORMAT" : "VAT_UNREGISTERED"
@@ -161,11 +162,11 @@ export function computeVatVerify(input: ComputeVatVerifyInput) {
   );
   const allAligned = new Set(presentCountries).size <= 1;
 
-  const invoiceGate: "PASS" | "REVIEW" | "FAIL" = hardFail
-    ? "FAIL"
+  const identifierCheckStatus: "CONSISTENT" | "REVIEW_MISMATCH" | "INVALID_IDENTIFIER" = hardFail
+    ? "INVALID_IDENTIFIER"
     : reviewFlag
-      ? "REVIEW"
-      : "PASS";
+      ? "REVIEW_MISMATCH"
+      : "CONSISTENT";
 
   const sources: string[] = [];
   if (parsed.vat) sources.push("eu_vies");
@@ -174,8 +175,8 @@ export function computeVatVerify(input: ComputeVatVerifyInput) {
   if (parsed.leiRaw) sources.push("iso_17442_lei");
 
   return {
-    invoice_gate: invoiceGate,
-    reverse_charge_eligible: reverseChargeEligible,
+    identifier_check_status: identifierCheckStatus,
+    vies_registration_active: viesRegistrationActive,
     fraud_flags: fraudFlags,
     vat: vatOut,
     iban: ibanOut,
@@ -191,6 +192,7 @@ export function computeVatVerify(input: ComputeVatVerifyInput) {
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources,
+      attributions: getAttributionsForSources(sources),
       disclaimer: COMMERCE_DISCLAIMER,
     },
   };

@@ -1,9 +1,10 @@
-import { type BoundedTtlCache, TTL_MS, withTwoTierCache } from "../../../lib/cache";
+import { type BoundedTtlCache, TTL_MS, referenceCache, withTwoTierCache } from "../../../lib/cache";
 import { fetchJsonWithTimeout, UpstreamError } from "../../../lib/http";
 import { toFiniteNumber } from "../../../lib/numbers";
 import type { DrugTrialInput, TrialPhaseScope } from "../validation";
 
 const CTGOV_BASE = "https://clinicaltrials.gov/api/v2/studies";
+const CTGOV_VERSION_URL = "https://clinicaltrials.gov/api/v2/version";
 const RXNAV_BASE = "https://rxnav.nlm.nih.gov/REST";
 const ACTIVE_STATUS_FILTER =
   "RECRUITING,ACTIVE_NOT_RECRUITING,ENROLLING_BY_INVITATION,NOT_YET_RECRUITING";
@@ -56,9 +57,41 @@ export interface RxNormDrugSummary {
   preferredName: string | null;
   tty: string | null;
   brandNames: string[];
-  atcClasses: Array<{ code: string; name: string }>;
   pharmacologicClasses: string[];
-  contraindications: string[];
+}
+
+export async function fetchClinicalTrialsVersion(
+  cache: BoundedTtlCache = referenceCache,
+  fetchImpl: typeof fetch = fetch,
+  waitUntil?: (promise: Promise<unknown>) => void,
+): Promise<string | null> {
+  try {
+    const { value } = await withTwoTierCache<string | null>({
+      key: "bio:ctgov:version:v1",
+      ttlMs: TTL_MS.BIO_CLINICAL_TRIALS_VERSION,
+      cache,
+      waitUntil,
+      shouldCache: (v) => v !== null,
+      fetcher: async () => {
+        const res = await fetchJsonWithTimeout<{ dataTimestamp?: unknown }>(CTGOV_VERSION_URL, {
+          provider: "CLINICALTRIALS",
+          timeoutMs: 3000,
+          fetchImpl,
+        });
+        if (
+          res.status === "ok" &&
+          typeof res.data?.dataTimestamp === "string" &&
+          res.data.dataTimestamp.trim().length > 0
+        ) {
+          return res.data.dataTimestamp.trim();
+        }
+        return null;
+      },
+    });
+    return value;
+  } catch {
+    return null;
+  }
 }
 
 export function parseClinicalStudy(raw: unknown): SlimClinicalStudy | null {
@@ -343,9 +376,7 @@ export async function fetchRxNormDrugSummary(
           preferredName: null,
           tty: null,
           brandNames: [],
-          atcClasses: [],
           pharmacologicClasses: [],
-          contraindications: [],
         };
       }
 
@@ -444,9 +475,7 @@ export async function fetchRxNormDrugSummary(
         }
       }
 
-      const atcMap = new Map<string, string>();
       const pharmSet = new Set<string>();
-      const contraSet = new Set<string>();
 
       for (const item of classInfos) {
         if (!item || typeof item !== "object") continue;
@@ -457,20 +486,15 @@ export async function fetchRxNormDrugSummary(
           if (mcTty) tty = mcTty;
         }
         const cls = item.rxclassMinConceptItem;
-        const cId = typeof cls?.classId === "string" ? cls.classId.trim() : "";
         const cName = typeof cls?.className === "string" ? cls.className.trim() : "";
         const cType = typeof cls?.classType === "string" ? cls.classType.trim() : "";
         if (!cName) continue;
 
-        if (cType === "ATC1-4" && cId && atcMap.size < 4 && !atcMap.has(cId)) {
-          atcMap.set(cId, cName);
-        } else if (
+        if (
           (cType === "EPC" || cType === "MOA" || cType === "PE" || cType === "DISPOS") &&
           pharmSet.size < 5
         ) {
           pharmSet.add(cName);
-        } else if (cType === "DISEASE" && item.rela === "ci_with" && contraSet.size < 6) {
-          contraSet.add(cName);
         }
       }
 
@@ -480,9 +504,7 @@ export async function fetchRxNormDrugSummary(
         preferredName: preferredName ?? drugName.trim(),
         tty: tty ?? "RXNORM",
         brandNames: [...new Set(brandNames)].sort(),
-        atcClasses: [...atcMap.entries()].map(([code, name]) => ({ code, name })),
         pharmacologicClasses: [...pharmSet],
-        contraindications: [...contraSet],
       };
     },
   });

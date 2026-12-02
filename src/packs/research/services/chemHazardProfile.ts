@@ -1,3 +1,4 @@
+import { getAttributionsForSources } from "../../../config/attributions";
 import { RESEARCH_DISCLAIMER } from "../../../config/catalog/research";
 import type { PubChemHazardBundle } from "../providers/pubchemFeeds";
 
@@ -60,7 +61,7 @@ export function computeChemHazardProfile(params: { bundle: PubChemHazardBundle; 
     throw new Error("computeChemHazardProfile requires a resolved PubChem compound");
   }
 
-  const { props, synonyms, ghs, nfpa } = bundle;
+  const { props, synonyms, ghs } = bundle;
   const pictogramCodes = new Set(ghs.pictograms.map((p) => p.code));
   const rawCodes = ghs.hazardStatements.map((h) => h.code.toUpperCase());
   const componentCodes = rawCodes.flatMap((c) => c.split("+").filter(Boolean));
@@ -70,9 +71,7 @@ export function computeChemHazardProfile(params: { bundle: PubChemHazardBundle; 
   const acuteFatal =
     pictogramCodes.has("GHS06") || [...baseCodes].some((c) => ACUTE_FATAL_CODES.has(c));
   const flammable =
-    pictogramCodes.has("GHS02") ||
-    [...baseCodes].some((c) => FLAMMABLE_CODES.has(c)) ||
-    (nfpa?.flammability ?? 0) >= 3;
+    pictogramCodes.has("GHS02") || [...baseCodes].some((c) => FLAMMABLE_CODES.has(c));
   const oxidizerOrExplosive =
     pictogramCodes.has("GHS01") ||
     pictogramCodes.has("GHS03") ||
@@ -93,10 +92,7 @@ export function computeChemHazardProfile(params: { bundle: PubChemHazardBundle; 
   if (acuteFatal) flags.push("ACUTE_TOXICITY_HAZARD");
   if (flammable) {
     flags.push(
-      baseCodes.has("H224") ||
-        baseCodes.has("H225") ||
-        baseCodes.has("H220") ||
-        (nfpa?.flammability ?? 0) >= 4
+      baseCodes.has("H224") || baseCodes.has("H225") || baseCodes.has("H220")
         ? "HIGH_FLAMMABILITY"
         : "FLAMMABLE_MATERIAL",
     );
@@ -124,19 +120,10 @@ export function computeChemHazardProfile(params: { bundle: PubChemHazardBundle; 
     baseCodes.has("H330") ||
     baseCodes.has("H200") ||
     baseCodes.has("H201") ||
-    baseCodes.has("H250") ||
-    (nfpa?.health ?? 0) >= 4 ||
-    (nfpa?.flammability ?? 0) >= 4
+    baseCodes.has("H250")
   ) {
     hazardTier = "EXTREME";
-  } else if (
-    ghs.signalWord === "Danger" ||
-    acuteFatal ||
-    corrosive ||
-    oxidizerOrExplosive ||
-    (nfpa?.health ?? 0) >= 3 ||
-    (nfpa?.flammability ?? 0) >= 3
-  ) {
+  } else if (ghs.signalWord === "Danger" || acuteFatal || corrosive || oxidizerOrExplosive) {
     hazardTier = "HIGH";
   } else if (!classified) {
     hazardTier = ghs.explicitlyNotClassified ? "LOW" : "UNCLASSIFIED";
@@ -170,7 +157,6 @@ export function computeChemHazardProfile(params: { bundle: PubChemHazardBundle; 
       precautionary_codes: ghs.precautionaryCodes,
       echa_report_summary: ghs.echaSummary,
     },
-    nfpa_704: nfpa,
     regulatory_flags: {
       cmr_carcinogen_mutagen_reprotoxic: cmr,
       acute_toxic_fatal: acuteFatal,
@@ -183,6 +169,7 @@ export function computeChemHazardProfile(params: { bundle: PubChemHazardBundle; 
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources: bundle.sources,
+      attributions: getAttributionsForSources(bundle.sources),
       disclaimer: RESEARCH_DISCLAIMER,
     },
   };

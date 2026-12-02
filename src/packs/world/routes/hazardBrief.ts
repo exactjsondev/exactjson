@@ -63,7 +63,7 @@ export function createHazardBriefHandler(deps: HazardBriefDeps = {}) {
       let resolved: ResolvedHazardLocation;
 
       if (parsed.value.mode === "address") {
-        c.set("query_target", `addr:${parsed.value.address.slice(0, 48)}`);
+        c.set("query_target", "addr:us_redacted");
         const geoRes = await fetchCensusGeocode(parsed.value.address, cache, fetchImpl, waitUntil);
         hits.push(geoRes.cacheHit);
         if (geoRes.status === "not_found") {
@@ -97,7 +97,7 @@ export function createHazardBriefHandler(deps: HazardBriefDeps = {}) {
           zip: parsed.value.zip,
         };
       } else {
-        c.set("query_target", parsed.value.label);
+        c.set("query_target", `coords:${parsed.value.lat.toFixed(1)},${parsed.value.lon.toFixed(1)}`);
         resolved = {
           inputMode: "coords",
           label: parsed.value.label,
