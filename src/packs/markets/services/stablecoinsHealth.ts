@@ -101,9 +101,11 @@ function evaluateStablecoin(entry: SlimStablecoinEntry) {
       : null;
   const absDepegBps = pegDeviationBps !== null ? Math.abs(pegDeviationBps) : null;
 
-  if (isUsdPeg && entry.priceUsd === null) {
+  if (entry.priceUsd === null) {
     risk += 25;
     flags.push("MISSING_LIVE_SPOT_PRICE");
+  } else if (!isUsdPeg) {
+    flags.push("NON_USD_PEG_DEVIATION_UNVERIFIED");
   } else if (absDepegBps !== null) {
     if (absDepegBps >= 300) {
       risk += 75;
@@ -139,9 +141,8 @@ function evaluateStablecoin(entry: SlimStablecoinEntry) {
     flags.push("RAPID_24H_SUPPLY_CONTRACTION");
   }
 
-  const approxMarketCapUsd = isUsdPeg
-    ? entry.circulatingCurrent
-    : roundTo(entry.circulatingCurrent * (entry.priceUsd ?? 1), 2);
+  // DeFiLlama /stablecoins?includePrices=true already converts circulating.<pegType> to USD for all peg types
+  const approxMarketCapUsd = entry.circulatingCurrent;
 
   if (approxMarketCapUsd < 25_000_000) {
     risk += 15;
@@ -149,26 +150,32 @@ function evaluateStablecoin(entry: SlimStablecoinEntry) {
   }
 
   const topChain = entry.topChains[0] ?? null;
-  if (entry.hhiIndex >= 8500) {
+  if (entry.chainCount > 0 && entry.hhiIndex !== null && entry.hhiIndex >= 8500) {
     risk += 6;
     flags.push("SINGLE_CHAIN_CONCENTRATION");
   }
 
   const riskScore = Math.max(0, Math.min(100, Math.round(risk)));
 
+  const hasActiveStress =
+    (absDepegBps !== null && absDepegBps >= 35) ||
+    (change7dPct !== null && change7dPct <= -5) ||
+    (change1dPct !== null && change1dPct <= -5);
+
   let healthStatus: StablecoinHealthStatus;
-  if ((absDepegBps !== null && absDepegBps >= 300) || riskScore >= 75) {
+  if ((absDepegBps !== null && absDepegBps >= 300) || (hasActiveStress && riskScore >= 75)) {
     healthStatus = "CRITICAL_DEPEG";
   } else if (
     (absDepegBps !== null && absDepegBps >= 100) ||
     (change7dPct !== null && change7dPct <= -15) ||
-    riskScore >= 45
+    (hasActiveStress && riskScore >= 45)
   ) {
     healthStatus = "DEPEGGING";
   } else if (
     (absDepegBps !== null && absDepegBps >= 35) ||
     riskScore >= 20 ||
-    (isUsdPeg && entry.priceUsd === null)
+    entry.priceUsd === null ||
+    !isUsdPeg
   ) {
     healthStatus = "WATCH";
   } else {
@@ -271,14 +278,14 @@ export function computeStablecoinsHealth(
 
   const evaluatedAll = pool.map(evaluateStablecoin);
   const topSlice = evaluatedAll.slice(0, input.limit);
-  // Surface any >= $10M USD-cap depegging stablecoins across the broader universe even outside top N
-  const depegWatchlist = evaluatedAll
-    .filter(
-      (s) =>
-        s.approx_market_cap_usd >= 10_000_000 &&
-        (s.health_status === "DEPEGGING" || s.health_status === "CRITICAL_DEPEG"),
-    )
-    .slice(0, 5);
+  const topSliceSet = new Set(topSlice);
+  // Surface any >= $10M USD-cap depegging stablecoins across the broader universe (plus any depegs in topSlice)
+  const activeDepegs = evaluatedAll.filter(
+    (s) =>
+      (s.approx_market_cap_usd >= 10_000_000 || topSliceSet.has(s)) &&
+      (s.health_status === "DEPEGGING" || s.health_status === "CRITICAL_DEPEG"),
+  );
+  const depegWatchlist = activeDepegs.slice(0, 5);
 
   return {
     status: "ok",
@@ -295,8 +302,8 @@ export function computeStablecoinsHealth(
           evaluatedAll.reduce((acc, s) => acc + s.approx_market_cap_usd, 0),
           2,
         ),
-        active_depeg_count: depegWatchlist.length,
-        watch_count: topSlice.filter((s) => s.health_status === "WATCH").length,
+        active_depeg_count: activeDepegs.length,
+        watch_count: evaluatedAll.filter((s) => s.health_status === "WATCH").length,
       },
       stablecoins: topSlice,
       depeg_watchlist: depegWatchlist,

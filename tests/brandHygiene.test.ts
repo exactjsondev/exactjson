@@ -219,6 +219,8 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       files: string[];
       homepage: string;
       bin: Record<string, string>;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
     };
     expect(mcpPkg.name).toBe("exactjson-mcp");
     expect(mcpPkg.version).toBe("1.7.0");
@@ -230,6 +232,24 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     expect(mcpPkg.files).toContain("catalog.generated.mjs");
     expect(mcpPkg.homepage).toBe("https://exactjson.com");
     expect(mcpPkg.bin["exactjson-mcp"]).toBe("index.mjs");
+    // Standalone npm publish invariant: mcp/package.json must never reference local file:/workspace: specs
+    const allMcpDeps = { ...(mcpPkg.dependencies ?? {}), ...(mcpPkg.devDependencies ?? {}) };
+    expect(Object.hasOwn(allMcpDeps, "exactjson")).toBe(false);
+    for (const [depName, spec] of Object.entries(allMcpDeps)) {
+      expect(
+        /^(?:file:|link:|workspace:|git\+)/i.test(spec),
+        `Forbidden non-registry dependency specifier in mcp/package.json: ${depName}@${spec}`
+      ).toBe(false);
+    }
+
+    const mcpLock = JSON.parse(readFileSync(resolve(ROOT, "mcp/package-lock.json"), "utf8")) as {
+      version: string;
+      packages?: Record<string, { dependencies?: Record<string, string>; link?: boolean }>;
+    };
+    expect(mcpLock.version).toBe("1.7.0");
+    expect(Object.hasOwn(mcpLock.packages ?? {}, "..")).toBe(false);
+    expect(Object.hasOwn(mcpLock.packages ?? {}, "node_modules/exactjson")).toBe(false);
+    expect(Object.hasOwn(mcpLock.packages?.[""]?.dependencies ?? {}, "exactjson")).toBe(false);
 
     const serverJson = JSON.parse(readFileSync(resolve(ROOT, "mcp/server.json"), "utf8")) as {
       name: string;

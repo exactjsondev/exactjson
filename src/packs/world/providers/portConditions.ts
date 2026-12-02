@@ -8,7 +8,7 @@ import { UpstreamError, fetchJsonWithTimeout, fetchTextWithTimeout } from "../..
 import { roundTo, toFiniteNumber } from "../../../lib/numbers";
 
 const MET_OCEAN_URL = "https://api.met.no/weatherapi/oceanforecast/2.0/complete";
-const MET_LOC_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact";
+const MET_LOC_URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete";
 const NOAA_WW3_ERDDAP_URL = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_global.json";
 const NOAA_COOPS_URL = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter";
 const NOAA_NDBC_BASE_URL = "https://www.ndbc.noaa.gov/data/realtime2";
@@ -131,69 +131,131 @@ async function fetchNoaaWw3GlobalWaves(
   nowMs: number,
   fetchImpl: typeof fetch,
 ): Promise<{ status: "ok"; data: Ww3WaveSlice } | { status: "inland_not_marine" }> {
+  // NOAA WW3 global 0.5-deg grid spans [-77.5, 77.5] latitude; do not silently clamp polar coords
+  if (Math.abs(lat) > 77.5) {
+    return { status: "inland_not_marine" };
+  }
+
   const hourMs = Math.floor(nowMs / 3_600_000) * 3_600_000;
   const isoStart = `${new Date(hourMs).toISOString().slice(0, 13)}:00:00Z`;
   const isoEnd = `${new Date(hourMs + 24 * 3_600_000).toISOString().slice(0, 13)}:00:00Z`;
-  const latHalf = Math.max(-77.5, Math.min(77.5, Math.round(lat * 2) / 2));
+  const latHalf = Math.round(lat * 2) / 2;
   const lon360 = ((lon % 360) + 360) % 360;
   const lonHalf = (Math.round(lon360 * 2) / 2) % 360;
 
-  const sliceExpr = `[(${isoStart}):(${isoEnd})][(0.0)][(${latHalf})][(${lonHalf})]`;
-  const url = `${NOAA_WW3_ERDDAP_URL}?Thgt${sliceExpr},Tper${sliceExpr},Tdir${sliceExpr}`;
+  // Query a 3x3 neighborhood (~55km radius) so coastal harbor approaches are not rejected by coarse 0.5-deg land masks;
+  // wrap across the Prime Meridian seam (359.5 <-> 0.0) so harbors near 0 deg E/W include both eastern and western cells.
+  const latMin = Math.max(-77.5, latHalf - 0.5);
+  const latMax = Math.min(77.5, latHalf + 0.5);
+  const lonRanges: ReadonlyArray<readonly [number, number]> =
+    lonHalf === 0
+      ? [
+          [359.5, 359.5],
+          [0, 0.5],
+        ]
+      : lonHalf === 359.5
+        ? [
+            [359.0, 359.5],
+            [0, 0],
+          ]
+        : [[lonHalf - 0.5, lonHalf + 0.5]];
 
-  const res = await fetchJsonWithTimeout<unknown>(url, {
-    provider: "NOAA_WW3",
-    timeoutMs: 5500,
-    redirectPolicy: "error",
-    maxBytes: 128 * 1024,
-    fetchImpl,
-  });
+  const sliceResponses = await Promise.all(
+    lonRanges.map(([lonMin, lonMax]) => {
+      const sliceExpr = `[(${isoStart}):(${isoEnd})][(0.0)][(${latMin}):(${latMax})][(${lonMin}):(${lonMax})]`;
+      const url = `${NOAA_WW3_ERDDAP_URL}?Thgt${sliceExpr},Tper${sliceExpr},Tdir${sliceExpr}`;
+      return fetchJsonWithTimeout<unknown>(url, {
+        provider: "NOAA_WW3",
+        timeoutMs: 5500,
+        redirectPolicy: "error",
+        maxBytes: 256 * 1024,
+        fetchImpl,
+      });
+    }),
+  );
 
-  if (
-    res.status !== "ok" ||
-    !isPlainObject(res.data) ||
-    !isPlainObject(res.data.table) ||
-    !Array.isArray(res.data.table.rows) ||
-    res.data.table.rows.length === 0
-  ) {
-    throw new UpstreamError("NOAA_WW3", "NOAA_WW3_BAD_SCHEMA", "NOAA WW3 ERDDAP invalid response");
+  const mergedRows: unknown[] = [];
+  for (const res of sliceResponses) {
+    if (
+      res.status !== "ok" ||
+      !isPlainObject(res.data) ||
+      !isPlainObject(res.data.table) ||
+      !Array.isArray(res.data.table.rows) ||
+      res.data.table.rows.length === 0
+    ) {
+      throw new UpstreamError("NOAA_WW3", "NOAA_WW3_BAD_SCHEMA", "NOAA WW3 ERDDAP invalid response");
+    }
+    for (const row of res.data.table.rows) {
+      mergedRows.push(row);
+    }
   }
 
-  const rows = res.data.table.rows;
-  let firstTime: string | null = null;
-  let firstWave: number | null = null;
-  let firstPer: number | null = null;
-  let firstDir: number | null = null;
-  let maxWave = 0;
+  interface CellAgg {
+    cellLat: number;
+    cellLon360: number;
+    firstTime: string;
+    firstWave: number;
+    maxWave: number;
+    firstPer: number | null;
+    firstDir: number | null;
+  }
 
-  for (const row of rows) {
+  const cells = new Map<string, CellAgg>();
+  for (const row of mergedRows) {
     if (!Array.isArray(row) || row.length < 7) continue;
+    const cellLat = toFiniteNumber(row[2]);
+    const cellLon = toFiniteNumber(row[3]);
     const hgt = toFiniteNumber(row[4]);
-    if (hgt === null || hgt < 0) continue;
-    if (firstWave === null) {
-      firstWave = hgt;
-      firstTime = typeof row[0] === "string" ? row[0] : isoStart;
-      firstPer = toFiniteNumber(row[5]);
-      firstDir = toFiniteNumber(row[6]);
-    }
-    if (hgt > maxWave) {
-      maxWave = hgt;
+    if (cellLat === null || cellLon === null || hgt === null || hgt < 0) continue;
+
+    const cellKey = `${cellLat}:${cellLon}`;
+    const existing = cells.get(cellKey);
+    if (!existing) {
+      cells.set(cellKey, {
+        cellLat,
+        cellLon360: ((cellLon % 360) + 360) % 360,
+        firstTime: typeof row[0] === "string" ? row[0] : isoStart,
+        firstWave: hgt,
+        maxWave: hgt,
+        firstPer: toFiniteNumber(row[5]),
+        firstDir: toFiniteNumber(row[6]),
+      });
+    } else if (hgt > existing.maxWave) {
+      existing.maxWave = hgt;
     }
   }
 
-  // Land-masked grid cells in WW3 return null across all Thgt rows
-  if (firstWave === null || firstTime === null) {
+  // Land-masked grid cells across the entire 3x3 neighborhood -> true inland coordinates
+  if (cells.size === 0) {
+    return { status: "inland_not_marine" };
+  }
+
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  let bestCell: CellAgg | null = null;
+  let bestDistSq = Number.POSITIVE_INFINITY;
+  for (const cell of cells.values()) {
+    const dLat = cell.cellLat - lat;
+    let dLon = Math.abs(cell.cellLon360 - lon360);
+    if (dLon > 180) dLon = 360 - dLon;
+    const distSq = dLat * dLat + (dLon * cosLat) * (dLon * cosLat);
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestCell = cell;
+    }
+  }
+
+  if (!bestCell) {
     return { status: "inland_not_marine" };
   }
 
   return {
     status: "ok",
     data: {
-      timeIso: firstTime,
-      waveHeightM: firstWave,
-      maxWaveHeight24hM: Math.max(firstWave, maxWave),
-      swellPeriodSec: firstPer,
-      waveDirDeg: firstDir,
+      timeIso: bestCell.firstTime,
+      waveHeightM: bestCell.firstWave,
+      maxWaveHeight24hM: Math.max(bestCell.firstWave, bestCell.maxWave),
+      swellPeriodSec: bestCell.firstPer,
+      waveDirDeg: bestCell.firstDir,
     },
   };
 }
@@ -217,7 +279,7 @@ export async function fetchMetMarineConditions(
     | { status: "inland_not_marine" };
 
   const { value, cacheHit } = await withTwoTierCache<CachedMarine>({
-    key: `met:marine:v1:${lat4}:${lon4}`,
+    key: `met:marine:v3:${lat4}:${lon4}`,
     ttlMs: TTL_MS.MARITIME_PORT_OCEAN,
     cache,
     waitUntil,
@@ -244,7 +306,7 @@ export async function fetchMetMarineConditions(
           provider: "MET_NORWAY",
           timeoutMs: 4500,
           redirectPolicy: "error",
-          maxBytes: 256 * 1024,
+          maxBytes: 384 * 1024,
           fetchImpl,
         }),
       ]);
@@ -259,12 +321,21 @@ export async function fetchMetMarineConditions(
       const lc = locParsed.current;
 
       if (oceanSettled.status === "ok") {
+        // MET Norway Oceanforecast returns HTTP 200 with valid GeoJSON & empty timeseries: [] for land cells inside its box
+        if (
+          isPlainObject(oceanSettled.data) &&
+          isPlainObject(oceanSettled.data.properties) &&
+          Array.isArray(oceanSettled.data.properties.timeseries) &&
+          oceanSettled.data.properties.timeseries.length === 0
+        ) {
+          return { status: "inland_not_marine" };
+        }
         const oceanParsed = selectCurrentAnd24hSteps(oceanSettled.data, nowMs);
         if (!oceanParsed) {
           throw new UpstreamError(
             "MET_NORWAY_OCEAN",
             "MET_NORWAY_OCEAN_BAD_SCHEMA",
-            "MET Norway Oceanforecast returned empty or malformed timeseries",
+            "MET Norway Oceanforecast returned malformed timeseries",
           );
         }
         const oc = oceanParsed.current;
@@ -379,6 +450,7 @@ export async function fetchNoaaCoopsWaterLevel(
 
       const meta = isPlainObject(res.data.metadata) ? res.data.metadata : null;
       const isoUtc = `${rawTime.replace(" ", "T")}:00Z`;
+      if (!Number.isFinite(Date.parse(isoUtc))) return null;
 
       return {
         stationId,
@@ -397,9 +469,37 @@ function parseNdbcVal(token: string | undefined): number | null {
   return toFiniteNumber(token);
 }
 
+const MAX_NDBC_ROW_SPREAD_MS = 60 * 60_000;
+
+function parseNdbcRowTimestamp(cols: readonly string[]): { iso: string; ms: number } | null {
+  const yr = cols[0];
+  const mo = cols[1];
+  const dy = cols[2];
+  const hr = cols[3];
+  const mn = cols[4];
+  if (
+    !yr ||
+    !mo ||
+    !dy ||
+    !hr ||
+    !mn ||
+    !/^\d{4}$/.test(yr) ||
+    !/^\d{2}$/.test(mo) ||
+    !/^\d{2}$/.test(dy) ||
+    !/^\d{2}$/.test(hr) ||
+    !/^\d{2}$/.test(mn)
+  ) {
+    return null;
+  }
+  const iso = `${yr}-${mo}-${dy}T${hr}:${mn}:00Z`;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return { iso, ms };
+}
+
 /**
- * Parses NOAA NDBC realtime2 `.txt` standard meteorological table, scanning recent rows
- * so staggered 30-min wave spectra (`WVHT`/`DPD`) are paired with 10-min wind observations.
+ * Parses NOAA NDBC realtime2 `.txt` standard meteorological table, merging staggered
+ * 30-min wave spectra (`WVHT`/`DPD`) with 10-min wind observations only within a 60-minute window.
  */
 export function parseNdbcRealtimeText(buoyId: string, rawText: string): NoaaBuoyTelemetry | null {
   const lines = rawText
@@ -410,6 +510,7 @@ export function parseNdbcRealtimeText(buoyId: string, rawText: string): NoaaBuoy
 
   const sample = lines.slice(0, 12);
   let observedAtUtc: string | null = null;
+  let newestRowMs: number | null = null;
   let waveHeightM: number | null = null;
   let dominantWavePeriodSec: number | null = null;
   let windSpeedMs: number | null = null;
@@ -420,9 +521,19 @@ export function parseNdbcRealtimeText(buoyId: string, rawText: string): NoaaBuoy
   for (const line of sample) {
     const cols = line.split(/\s+/);
     if (cols.length < 15) continue;
-    if (!observedAtUtc) {
-      observedAtUtc = `${cols[0]!}-${cols[1]!}-${cols[2]!}T${cols[3]!}:${cols[4]!}:00Z`;
+    const rowTime = parseNdbcRowTimestamp(cols);
+    if (!rowTime) continue;
+
+    if (newestRowMs === null) {
+      newestRowMs = rowTime.ms;
+      observedAtUtc = rowTime.iso;
+    } else {
+      const deltaMs = newestRowMs - rowTime.ms;
+      if (deltaMs < 0 || deltaMs > MAX_NDBC_ROW_SPREAD_MS) {
+        continue;
+      }
     }
+
     if (windSpeedMs === null) windSpeedMs = parseNdbcVal(cols[6]);
     if (windGustMs === null) windGustMs = parseNdbcVal(cols[7]);
     if (waveHeightM === null) waveHeightM = parseNdbcVal(cols[8]);

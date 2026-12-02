@@ -937,7 +937,7 @@ export const ENDPOINTS = [
           "type": "string",
           "minLength": 2,
           "maxLength": 64,
-          "description": "5-letter UN/LOCODE or major port name (e.g., NLRTM, SGSIN, CNSHA, USNYC, USLAX, USHOU, DEHAM, AEJEA, GBFXT).",
+          "description": "5-letter UN/LOCODE or major port name (e.g., NLRTM, SGSIN, CNSHA, USNYC, USLAX, USHOU, DEHAM, KRPUS, GBFXT).",
           "example": "NLRTM"
         },
         "lat": {
@@ -965,14 +965,14 @@ export const ENDPOINTS = [
     "pack": "world",
     "path": "/v1/energy/grid-carbon",
     "priceFormatted": "$0.005",
-    "description": "Check live UK and 36-country European electricity grid carbon intensity, renewable generation share, and the greenest upcoming batch-compute execution window via UK NESO and Fraunhofer Energy-Charts. Do NOT use for solar PV site sizing (use exactjson_solar_site_window). Informational weather/hazard data only; never use as sole life-safety or flight-navigation source.",
+    "description": "Check live UK gCO2/kWh intensity (UK NESO) or 27-country European renewable generation share (Fraunhofer Energy-Charts) and the greenest upcoming batch-compute execution window. Do NOT use for solar PV site sizing (use exactjson_solar_site_window). Informational weather/hazard data only; never use as sole life-safety or flight-navigation source.",
     "inputSchema": {
       "properties": {
         "region": {
           "type": "string",
           "minLength": 2,
           "maxLength": 64,
-          "description": "Electricity grid jurisdiction: GB (UK NESO gCO2/kWh + 48h forecast) or 36 European ISO-2 codes + EU (DE, NL, FR, ES, IT, SE, NO, DK, PL, AT, BE, CH, FI, IE, PT, etc.).",
+          "description": "Electricity grid jurisdiction: GB (UK NESO gCO2/kWh + 48h forecast) or 27 European ISO-2 codes (DE, NL, FR, ES, IT, SE, NO, DK, PL, AT, BE, CH, FI, PT, etc.).",
           "example": "GB"
         },
         "duration_hours": {

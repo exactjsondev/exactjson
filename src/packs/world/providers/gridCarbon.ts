@@ -10,32 +10,26 @@ import { roundTo, toFiniteNumber } from "../../../lib/numbers";
 const UK_CARBON_BASE_URL = "https://api.carbonintensity.org.uk";
 const ENERGY_CHARTS_SIGNAL_URL = "https://api.energy-charts.info/signal";
 
-// Verified Fraunhofer ISE Energy-Charts CC BY 4.0 grid codes mapped from ISO-2 / EU
+// Live-verified Fraunhofer ISE Energy-Charts CC BY 4.0 /signal grid codes mapped from ISO-2
 export const ENERGY_CHARTS_CODE_BY_REGION: Readonly<Record<string, string>> = {
   AT: "at",
-  BA: "ba",
   BE: "be",
   BG: "bg",
   CH: "ch",
-  CY: "cy",
   CZ: "cz",
   DE: "de",
   DK: "dk",
   EE: "ee",
   ES: "es",
-  EU: "eu",
   FI: "fi",
   FR: "fr",
-  GE: "ge",
   GR: "gr",
   HR: "hr",
   HU: "hu",
-  IE: "ie",
   IT: "it",
   LT: "lt",
   LU: "lu",
   LV: "lv",
-  MD: "md",
   ME: "me",
   MK: "mk",
   NL: "nl",
@@ -43,12 +37,8 @@ export const ENERGY_CHARTS_CODE_BY_REGION: Readonly<Record<string, string>> = {
   PL: "pl",
   PT: "pt",
   RO: "ro",
-  RS: "rs",
   SE: "se",
-  SI: "si",
   SK: "sk",
-  UA: "ua",
-  XK: "xk",
 };
 
 export interface GridForecastSlot {
@@ -57,6 +47,7 @@ export interface GridForecastSlot {
   carbonIntensityGco2Kwh: number | null;
   renewableSharePct: number | null;
   trafficSignal: -1 | 0 | 1 | 2 | null;
+  indexLabel: string | null;
 }
 
 export interface UkGenerationFuelShare {
@@ -66,7 +57,7 @@ export interface UkGenerationFuelShare {
 
 export interface GridCarbonUpstreamData {
   provider: "uk_neso_carbon_intensity" | "fraunhofer_energy_charts";
-  slotMinutes: 30 | 15;
+  slotMinutes: 15 | 30 | 60;
   currentIntensityGco2Kwh: number | null;
   currentRenewableSharePct: number | null;
   officialIndexLabel: string | null;
@@ -102,8 +93,12 @@ export function parseUkCarbonPayload(
     const gco2 = actual ?? forecast;
     if (gco2 === null || gco2 < 0) continue;
 
-    if (!firstIndexLabel && typeof row.intensity.index === "string") {
-      firstIndexLabel = row.intensity.index.trim();
+    const slotIndexLabel =
+      typeof row.intensity.index === "string" && row.intensity.index.trim().length > 0
+        ? row.intensity.index.trim()
+        : null;
+    if (!firstIndexLabel && slotIndexLabel) {
+      firstIndexLabel = slotIndexLabel;
     }
 
     slots.push({
@@ -112,12 +107,14 @@ export function parseUkCarbonPayload(
       carbonIntensityGco2Kwh: gco2,
       renewableSharePct: null,
       trafficSignal: null,
+      indexLabel: slotIndexLabel,
     });
   }
 
   if (slots.length === 0) {
     throw new UpstreamError("UK_CARBON", "UK_CARBON_EMPTY_SLOTS", "UK NESO returned no valid slots");
   }
+  slots.sort((a, b) => a.startMs - b.startMs);
 
   const fuelMix: UkGenerationFuelShare[] = [];
   let lowCarbonSum = 0;
@@ -145,6 +142,27 @@ export function parseUkCarbonPayload(
   };
 }
 
+function inferEnergyChartsSlotMinutes(unixSeconds: readonly number[]): 15 | 30 | 60 {
+  const counts = new Map<15 | 30 | 60, number>();
+  for (let i = 1; i < unixSeconds.length; i += 1) {
+    const deltaSec = unixSeconds[i]! - unixSeconds[i - 1]!;
+    if (deltaSec <= 0) continue;
+    const mins = Math.round(deltaSec / 60);
+    if (mins === 15 || mins === 30 || mins === 60) {
+      counts.set(mins, (counts.get(mins) ?? 0) + 1);
+    }
+  }
+  let bestStep: 15 | 30 | 60 = 15;
+  let bestCount = 0;
+  for (const [step, count] of counts.entries()) {
+    if (count > bestCount) {
+      bestCount = count;
+      bestStep = step;
+    }
+  }
+  return bestStep;
+}
+
 export function parseEnergyChartsSignalPayload(
   raw: unknown,
   nowMs: number,
@@ -166,33 +184,54 @@ export function parseEnergyChartsSignalPayload(
   const sigArr = Array.isArray(raw.signal) ? raw.signal : [];
   const len = Math.min(tsArr.length, shareArr.length);
 
-  const slots: GridForecastSlot[] = [];
+  const rawPoints: Array<{
+    sec: number;
+    share: number;
+    trafficSignal: -1 | 0 | 1 | 2 | null;
+  }> = [];
   for (let i = 0; i < len; i += 1) {
     const sec = toFiniteNumber(tsArr[i]);
     const share = toFiniteNumber(shareArr[i]);
     if (sec === null || share === null) continue;
-    const startMs = sec * 1000;
-    const endMs = startMs + 15 * 60_000;
     const rawSig = toFiniteNumber(sigArr[i]);
     const trafficSignal: -1 | 0 | 1 | 2 | null =
       rawSig === -1 || rawSig === 0 || rawSig === 1 || rawSig === 2 ? rawSig : null;
-
-    slots.push({
-      startMs,
-      endMs,
-      carbonIntensityGco2Kwh: null,
-      renewableSharePct: Math.max(0, Math.min(100, roundTo(share, 1))),
-      trafficSignal,
-    });
+    rawPoints.push({ sec, share, trafficSignal });
   }
 
-  if (slots.length === 0) {
+  if (rawPoints.length === 0) {
     throw new UpstreamError(
       "ENERGY_CHARTS",
       "ENERGY_CHARTS_EMPTY_SLOTS",
-      "Energy-Charts returned zero valid 15m grid intervals",
+      "Energy-Charts returned zero valid grid intervals",
     );
   }
+
+  rawPoints.sort((a, b) => a.sec - b.sec);
+  const slotMinutes = inferEnergyChartsSlotMinutes(rawPoints.map((p) => p.sec));
+  const slotMs = slotMinutes * 60_000;
+
+  const slots: GridForecastSlot[] = rawPoints.map((pt) => {
+    const startMs = pt.sec * 1000;
+    const endMs = startMs + slotMs;
+    const slotSigLabel =
+      pt.trafficSignal === 2
+        ? "low"
+        : pt.trafficSignal === 1
+          ? "moderate"
+          : pt.trafficSignal === 0 || pt.trafficSignal === -1
+            ? "high"
+            : null;
+
+    return {
+      startMs,
+      endMs,
+      carbonIntensityGco2Kwh: null,
+      renewableSharePct: Math.max(0, Math.min(100, roundTo(pt.share, 1))),
+      trafficSignal: pt.trafficSignal,
+      indexLabel: slotSigLabel,
+    };
+  });
 
   // Locate slot containing nowMs (or closest slot)
   let currentSlot = slots[0]!;
@@ -220,7 +259,7 @@ export function parseEnergyChartsSignalPayload(
 
   return {
     provider: "fraunhofer_energy_charts",
-    slotMinutes: 15,
+    slotMinutes,
     currentIntensityGco2Kwh: null,
     currentRenewableSharePct: currentSlot.renewableSharePct,
     officialIndexLabel: sigLabel,
@@ -239,7 +278,7 @@ export async function fetchGridCarbonData(
   const upper = regionCode.toUpperCase();
 
   const { value, cacheHit } = await withTwoTierCache<GridCarbonUpstreamData>({
-    key: `energy:gridcarbon:v1:${upper}`,
+    key: `energy:gridcarbon:v3:${upper}`,
     ttlMs: TTL_MS.ENERGY_GRID_CARBON,
     cache,
     waitUntil,
@@ -266,7 +305,7 @@ export async function fetchGridCarbonData(
             redirectPolicy: "error",
             maxBytes: 64 * 1024,
             fetchImpl,
-          }),
+          }).catch(() => ({ status: "not_found" as const })),
         ]);
         if (fwRes.status !== "ok") {
           throw new UpstreamError("UK_CARBON", "UK_CARBON_UNAVAILABLE", "UK NESO API unavailable");

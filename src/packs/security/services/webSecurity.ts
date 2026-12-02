@@ -48,39 +48,25 @@ function parseRawHstsHeader(rawHeader: string | undefined): ParsedHstsHeader {
   return { maxAgeSeconds, includeSubDomains, preloadFlag };
 }
 
-interface ParsedCspDirectives {
+export interface ParsedCspDirectives {
   present: boolean;
   hasDefaultSrc: boolean;
   hasScriptSrc: boolean;
   hasObjectSrcNone: boolean;
   hasBaseUriRestricted: boolean;
   hasFrameAncestors: boolean;
+  hasRestrictiveFrameAncestors: boolean;
   hasUpgradeInsecureRequests: boolean;
   usesStrictDynamic: boolean;
   scriptAllowsUnsafeInline: boolean;
   allowsUnsafeEval: boolean;
 }
 
-function parseRawCspHeader(rawCsp: string | undefined): ParsedCspDirectives {
-  if (!rawCsp || rawCsp.trim().length === 0) {
-    return {
-      present: false,
-      hasDefaultSrc: false,
-      hasScriptSrc: false,
-      hasObjectSrcNone: false,
-      hasBaseUriRestricted: false,
-      hasFrameAncestors: false,
-      hasUpgradeInsecureRequests: false,
-      usesStrictDynamic: false,
-      scriptAllowsUnsafeInline: false,
-      allowsUnsafeEval: false,
-    };
-  }
+const WILDCARD_FRAME_ANCESTOR_RE = /^(?:\*|https?:|data:|blob:|\*:)$/i;
 
+function parseSingleCspPolicy(policyStr: string): Map<string, string[]> {
   const directives = new Map<string, string[]>();
-  // Multiple CSP policies separated by commas may exist; evaluate strictness conservatively across policies
-  const firstPolicy = rawCsp.split(",")[0] ?? rawCsp;
-  for (const segment of firstPolicy.split(";")) {
+  for (const segment of policyStr.split(";")) {
     const tokens = segment
       .trim()
       .split(/\s+/)
@@ -91,38 +77,114 @@ function parseRawCspHeader(rawCsp: string | undefined): ParsedCspDirectives {
       directives.set(name, tokens.slice(1).map((t) => t.toLowerCase()));
     }
   }
+  return directives;
+}
 
-  const defaultSrc = directives.get("default-src");
-  const scriptSrc = directives.get("script-src") ?? defaultSrc ?? [];
-  const objectSrc = directives.get("object-src") ?? defaultSrc ?? [];
-  const baseUri = directives.get("base-uri") ?? [];
-
-  const usesNonceOrHash = scriptSrc.some(
+function listDisallowsUnsafeInline(tokens: readonly string[]): boolean {
+  const usesNonceOrHash = tokens.some(
     (t) =>
       t.startsWith("'nonce-") ||
       t.startsWith("'sha256-") ||
       t.startsWith("'sha384-") ||
       t.startsWith("'sha512-"),
   );
-  const usesStrictDynamic = scriptSrc.includes("'strict-dynamic'");
+  const usesStrictDynamic = tokens.includes("'strict-dynamic'");
   // In CSP Level 2+, 'unsafe-inline' is ignored when a cryptographic nonce/hash or 'strict-dynamic' is present
-  const scriptAllowsUnsafeInline =
-    scriptSrc.includes("'unsafe-inline'") && !usesNonceOrHash && !usesStrictDynamic;
-  const allowsUnsafeEval = scriptSrc.includes("'unsafe-eval'");
+  const allowsUnsafeInline =
+    tokens.includes("'unsafe-inline'") && !usesNonceOrHash && !usesStrictDynamic;
+  return !allowsUnsafeInline;
+}
+
+function policyBlocksInlineScript(directives: Map<string, string[]>): boolean {
+  const elemSrc =
+    directives.get("script-src-elem") ??
+    directives.get("script-src") ??
+    directives.get("default-src");
+  if (!elemSrc || !listDisallowsUnsafeInline(elemSrc)) {
+    return false;
+  }
+
+  // Ensure inline event attributes (onclick=...) are also blocked via script-src-attr or fallback
+  if (directives.has("script-src-attr")) {
+    const attrSrc = directives.get("script-src-attr")!;
+    return !attrSrc.includes("'unsafe-inline'");
+  }
+  const fallbackAttrSrc = directives.get("script-src") ?? directives.get("default-src");
+  return Boolean(fallbackAttrSrc && listDisallowsUnsafeInline(fallbackAttrSrc));
+}
+
+function policyBlocksUnsafeEval(directives: Map<string, string[]>): boolean {
+  const evalSrc = directives.get("script-src") ?? directives.get("default-src");
+  if (!evalSrc) return false;
+  return !evalSrc.includes("'unsafe-eval'");
+}
+
+export function parseRawCspHeader(rawCsp: string | undefined): ParsedCspDirectives {
+  if (!rawCsp || rawCsp.trim().length === 0) {
+    return {
+      present: false,
+      hasDefaultSrc: false,
+      hasScriptSrc: false,
+      hasObjectSrcNone: false,
+      hasBaseUriRestricted: false,
+      hasFrameAncestors: false,
+      hasRestrictiveFrameAncestors: false,
+      hasUpgradeInsecureRequests: false,
+      usesStrictDynamic: false,
+      scriptAllowsUnsafeInline: false,
+      allowsUnsafeEval: false,
+    };
+  }
+
+  // W3C CSP3 §3.1: multiple comma-separated policies are intersected by browsers
+  const policies = rawCsp
+    .split(",")
+    .map((p) => parseSingleCspPolicy(p))
+    .filter((d) => d.size > 0);
+
+  if (policies.length === 0) {
+    return {
+      present: false,
+      hasDefaultSrc: false,
+      hasScriptSrc: false,
+      hasObjectSrcNone: false,
+      hasBaseUriRestricted: false,
+      hasFrameAncestors: false,
+      hasRestrictiveFrameAncestors: false,
+      hasUpgradeInsecureRequests: false,
+      usesStrictDynamic: false,
+      scriptAllowsUnsafeInline: false,
+      allowsUnsafeEval: false,
+    };
+  }
 
   return {
-    present: directives.size > 0,
-    hasDefaultSrc: directives.has("default-src"),
-    hasScriptSrc: directives.has("script-src"),
-    hasObjectSrcNone: objectSrc.length === 1 && objectSrc[0] === "'none'",
-    hasBaseUriRestricted:
-      baseUri.length > 0 &&
-      baseUri.every((t) => t === "'none'" || t === "'self'"),
-    hasFrameAncestors: directives.has("frame-ancestors"),
-    hasUpgradeInsecureRequests: directives.has("upgrade-insecure-requests"),
-    usesStrictDynamic,
-    scriptAllowsUnsafeInline,
-    allowsUnsafeEval,
+    present: true,
+    hasDefaultSrc: policies.some((p) => p.has("default-src")),
+    hasScriptSrc: policies.some((p) => p.has("script-src") || p.has("script-src-elem")),
+    hasObjectSrcNone: policies.some((p) => {
+      const objectSrc = p.get("object-src") ?? p.get("default-src");
+      return Boolean(objectSrc && objectSrc.length === 1 && objectSrc[0] === "'none'");
+    }),
+    hasBaseUriRestricted: policies.some((p) => {
+      const baseUri = p.get("base-uri");
+      return Boolean(
+        baseUri && baseUri.length > 0 && baseUri.every((t) => t === "'none'" || t === "'self'"),
+      );
+    }),
+    hasFrameAncestors: policies.some((p) => p.has("frame-ancestors")),
+    hasRestrictiveFrameAncestors: policies.some((p) => {
+      const fa = p.get("frame-ancestors");
+      return Boolean(fa && fa.length > 0 && !fa.some((t) => WILDCARD_FRAME_ANCESTOR_RE.test(t)));
+    }),
+    hasUpgradeInsecureRequests: policies.some((p) => p.has("upgrade-insecure-requests")),
+    usesStrictDynamic: policies.some((p) =>
+      (p.get("script-src-elem") ?? p.get("script-src") ?? p.get("default-src") ?? []).includes(
+        "'strict-dynamic'",
+      ),
+    ),
+    scriptAllowsUnsafeInline: !policies.some(policyBlocksInlineScript),
+    allowsUnsafeEval: !policies.some(policyBlocksUnsafeEval),
   };
 }
 
@@ -184,7 +246,7 @@ export function computeWebSecurityPosture(
   }
 
   // 3. HTTPS redirection & transport enforcement
-  const redirectsToHttps = redirectTest ? redirectTest.pass !== false : true;
+  const redirectsToHttps = redirectTest ? redirectTest.pass === true : false;
   if (!redirectsToHttps) {
     risk += 24;
     flags.push("INSECURE_OR_MISSING_HTTPS_REDIRECT");
@@ -192,17 +254,23 @@ export function computeWebSecurityPosture(
   }
 
   // 4. HSTS posture
-  const hstsPreloaded = hstsTest?.result === "hsts-preloaded";
+  const effectiveHstsMaxAge = parsedHsts.maxAgeSeconds ?? hstsTest?.maxAge ?? null;
+  const effectiveHstsIncludeSubDomains =
+    parsedHsts.includeSubDomains || hstsTest?.includeSubDomains === true;
+  const effectiveHstsPreloadFlag = parsedHsts.preloadFlag || hstsTest?.preload === true;
+  const hstsPreloaded = hstsTest?.result === "hsts-preloaded" || hstsTest?.preloaded === true;
   const hstsImplemented =
     hstsPreloaded ||
-    (hstsTest?.pass === true) ||
-    (parsedHsts.maxAgeSeconds !== null && parsedHsts.maxAgeSeconds > 0);
+    hstsTest?.pass === true ||
+    (effectiveHstsMaxAge !== null && effectiveHstsMaxAge > 0);
   const hstsSixMonths =
     hstsPreloaded ||
-    (parsedHsts.maxAgeSeconds !== null && parsedHsts.maxAgeSeconds >= SIX_MONTHS_SECONDS);
+    (effectiveHstsMaxAge !== null
+      ? effectiveHstsMaxAge >= SIX_MONTHS_SECONDS
+      : hstsTest?.pass === true &&
+        hstsTest.result === "hsts-implemented-max-age-at-least-six-months");
   const hstsOneYear =
-    hstsPreloaded ||
-    (parsedHsts.maxAgeSeconds !== null && parsedHsts.maxAgeSeconds >= ONE_YEAR_SECONDS);
+    hstsPreloaded || (effectiveHstsMaxAge !== null && effectiveHstsMaxAge >= ONE_YEAR_SECONDS);
 
   if (!hstsImplemented) {
     risk += 18;
@@ -217,12 +285,16 @@ export function computeWebSecurityPosture(
   // 5. Content Security Policy (CSP)
   const cspResult = cspTest?.result ?? "csp-not-implemented";
   const cspInvalid = cspResult === "csp-header-invalid";
-  const cspImplemented =
-    !cspInvalid && cspResult !== "csp-not-implemented" && (cspTest !== undefined || parsedCsp.present);
+  const cspNotImplemented =
+    cspResult === "csp-not-implemented" ||
+    cspResult.startsWith("csp-not-implemented-") ||
+    (!parsedCsp.present && !cspResult.startsWith("csp-implemented"));
+  const cspImplemented = !cspInvalid && !cspNotImplemented;
   const cspUnsafeInlineScript =
     cspResult === "csp-implemented-with-unsafe-inline" || parsedCsp.scriptAllowsUnsafeInline;
   const cspUnsafeEval =
     cspResult === "csp-implemented-with-unsafe-eval" || parsedCsp.allowsUnsafeEval;
+  const cspInsecureScheme = cspResult === "csp-implemented-with-insecure-scheme";
 
   if (cspInvalid) {
     risk += 20;
@@ -241,14 +313,19 @@ export function computeWebSecurityPosture(
     if (cspUnsafeEval) {
       risk += 10;
       flags.push("CSP_UNSAFE_EVAL");
-      remediations.push("Remove 'unsafe-eval' from script-src to block dynamic string-to-code XSS gadgets.");
+      remediations.push("Enforce script-src (without 'unsafe-eval') to block dynamic string-to-code XSS gadgets.");
+    }
+    if (cspInsecureScheme) {
+      risk += 12;
+      flags.push("CSP_INSECURE_SCHEME");
+      remediations.push("Remove plaintext http: or wildcard schemes from active CSP directives.");
     }
   }
 
-  // 6. Clickjacking protection (CSP frame-ancestors or X-Frame-Options)
+  // 6. Clickjacking protection (restrictive CSP frame-ancestors or X-Frame-Options)
   const xfoResult = xfoTest?.result ?? "";
   const framingMechanism: "CSP_FRAME_ANCESTORS" | "X_FRAME_OPTIONS" | "NONE" =
-    xfoResult === "x-frame-options-implemented-via-csp" || parsedCsp.hasFrameAncestors
+    xfoResult === "x-frame-options-implemented-via-csp" || parsedCsp.hasRestrictiveFrameAncestors
       ? "CSP_FRAME_ANCESTORS"
       : xfoTest?.pass === true
         ? "X_FRAME_OPTIONS"
@@ -281,7 +358,13 @@ export function computeWebSecurityPosture(
   }
 
   // 9. Subresource Integrity (SRI) on external scripts
-  const sriPass = sriTest ? sriTest.pass !== false : true;
+  // MDN Observatory v2 emits pass: null on benign N/A SRI results (no scripts / same-origin scripts / non-HTML)
+  const sriNaPass =
+    sriTest?.pass === null &&
+    (sriTest.result === "sri-not-implemented-response-not-html" ||
+      sriTest.result === "sri-not-implemented-but-no-scripts-loaded" ||
+      sriTest.result === "sri-not-implemented-but-all-scripts-loaded-from-secure-origin");
+  const sriPass = sriTest ? sriTest.pass === true || sriNaPass : false;
   if (!sriPass) {
     risk += 12;
     flags.push("EXTERNAL_SCRIPTS_WITHOUT_SRI");
@@ -292,7 +375,11 @@ export function computeWebSecurityPosture(
   const acao = headers["access-control-allow-origin"]?.trim() ?? null;
   const acac = (headers["access-control-allow-credentials"] ?? "").trim().toLowerCase() === "true";
   const corsWildcardWithCredentials = acao === "*" && acac;
-  const corsPass = corsTest ? corsTest.pass !== false : true;
+  const corsPass = corsTest
+    ? corsTest.pass === true ||
+      (corsTest.pass === null &&
+        corsTest.result === "cross-origin-resource-sharing-not-implemented")
+    : false;
   if (!corsPass || corsWildcardWithCredentials) {
     risk += 18;
     flags.push("INSECURE_CORS_POLICY");
@@ -300,7 +387,10 @@ export function computeWebSecurityPosture(
   }
 
   // 11. Referrer-Policy
-  const referrerPass = referrerTest ? referrerTest.pass !== false : true;
+  const referrerPass = referrerTest
+    ? referrerTest.pass === true ||
+      (referrerTest.pass === null && referrerTest.result === "referrer-policy-not-implemented")
+    : false;
   const referrerStatus: "PRIVATE" | "UNSAFE" | "NOT_SET" =
     referrerTest?.result === "referrer-policy-not-implemented"
       ? "NOT_SET"
@@ -421,19 +511,21 @@ export function computeWebSecurityPosture(
       },
       hsts: {
         implemented: hstsImplemented,
-        max_age_seconds: parsedHsts.maxAgeSeconds,
+        max_age_seconds: effectiveHstsMaxAge,
         meets_six_month_minimum: hstsSixMonths,
         meets_one_year_recommended: hstsOneYear,
-        include_subdomains: parsedHsts.includeSubDomains,
-        preload_flag: parsedHsts.preloadFlag,
+        include_subdomains: effectiveHstsIncludeSubDomains,
+        preload_flag: effectiveHstsPreloadFlag,
         preloaded_in_browsers: hstsPreloaded,
         result_code: hstsTest?.result ?? "unknown",
       },
       csp: {
         implemented: cspImplemented,
         syntax_valid: !cspInvalid,
-        blocks_unsafe_inline_scripts: cspImplemented && !cspUnsafeInlineScript,
-        blocks_unsafe_eval: cspImplemented && !cspUnsafeEval,
+        blocks_unsafe_inline_scripts:
+          cspImplemented && !cspUnsafeInlineScript && (parsedCsp.present || cspTest?.pass === true),
+        blocks_unsafe_eval:
+          cspImplemented && !cspUnsafeEval && (parsedCsp.present || cspTest?.pass === true),
         uses_strict_dynamic: parsedCsp.usesStrictDynamic,
         object_src_none: parsedCsp.hasObjectSrcNone,
         base_uri_restricted: parsedCsp.hasBaseUriRestricted,

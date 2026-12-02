@@ -738,7 +738,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
           minLength: 2,
           maxLength: 64,
           description:
-            "5-letter UN/LOCODE or major port name (e.g., NLRTM, SGSIN, CNSHA, USNYC, USLAX, USHOU, DEHAM, AEJEA, GBFXT).",
+            "5-letter UN/LOCODE or major port name (e.g., NLRTM, SGSIN, CNSHA, USNYC, USLAX, USHOU, DEHAM, KRPUS, GBFXT).",
           example: "NLRTM",
         },
         lat: {
@@ -843,15 +843,15 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/energy/grid-carbon",
     routeKey: "GET /v1/energy/grid-carbon",
     summary:
-      "Live UK & 36-country European electricity grid carbon/renewable share & greenest compute window",
-    description: `Check live UK and 36-country European electricity grid carbon intensity, renewable generation share, and the greenest upcoming batch-compute execution window via UK NESO and Fraunhofer Energy-Charts. Do NOT use for solar PV site sizing (use exactjson_solar_site_window). ${WORLD_DISCLAIMER}`,
+      "Live UK & 27-country European electricity grid carbon/renewable share & greenest compute window",
+    description: `Check live UK gCO2/kWh intensity (UK NESO) or 27-country European renewable generation share (Fraunhofer Energy-Charts) and the greenest upcoming batch-compute execution window. Do NOT use for solar PV site sizing (use exactjson_solar_site_window). ${WORLD_DISCLAIMER}`,
     tags: ["world", "energy", "carbon", "grid", "renewables", "compute"],
     priceAmount: "0.005",
     priceFormatted: "$0.005",
     priceUsd: 0.005,
     queryParamName: "region",
     queryParamDescription:
-      "Grid region code (GB or any of 36 European ISO-2 codes such as DE, NL, FR, ES, SE, NO, PL, or EU).",
+      "Grid region code (GB or any of 27 European ISO-2 codes such as DE, NL, FR, ES, SE, NO, PL, IT).",
     queryParamExample: "GB",
     exampleQueryParams: {
       region: "GB",
@@ -865,7 +865,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
           minLength: 2,
           maxLength: 64,
           description:
-            "Electricity grid jurisdiction: GB (UK NESO gCO2/kWh + 48h forecast) or 36 European ISO-2 codes + EU (DE, NL, FR, ES, IT, SE, NO, DK, PL, AT, BE, CH, FI, IE, PT, etc.).",
+            "Electricity grid jurisdiction: GB (UK NESO gCO2/kWh + 48h forecast) or 27 European ISO-2 codes (DE, NL, FR, ES, IT, SE, NO, DK, PL, AT, BE, CH, FI, PT, etc.).",
           example: "GB",
         },
         duration_hours: {
@@ -885,6 +885,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         region_code: "GB",
         region_name: "United Kingdom",
         resolution_minutes: 30,
+        metric_basis: "carbon_intensity_gco2_kwh",
       },
       carbon_tier: "MODERATE",
       dispatch_recommendation: "DELAY_TO_OPTIMAL_WINDOW",
@@ -901,12 +902,14 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
       },
       optimal_window: {
         duration_hours: 2,
+        evaluated_duration_hours: 2,
         start_at: "2026-12-02T02:00:00.000Z",
         end_at: "2026-12-02T04:00:00.000Z",
         wait_minutes: 255,
         expected_avg_gco2_kwh: 94,
         expected_avg_renewable_share_pct: null,
         improvement_vs_now_pct: 31.9,
+        improvement_unit: "pct_carbon_reduction",
       },
       metadata: {
         fetched_at: "2026-12-01T21:45:00.000Z",

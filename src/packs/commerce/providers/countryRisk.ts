@@ -26,6 +26,8 @@ const WGI_INDICATORS = [
   "GOV_WGI_RQ.SC",
 ] as const;
 
+const ALLOWED_WB_INDICATOR_IDS = new Set<string>([...WDI_INDICATORS, ...WGI_INDICATORS]);
+
 export interface IndicatorPoint {
   value: number;
   year: number;
@@ -76,14 +78,14 @@ export function parseWorldBankIndicatorSeries(raw: unknown): Record<string, Indi
   for (const row of raw[1] as unknown[]) {
     if (!isPlainObject(row) || !isPlainObject(row.indicator)) continue;
     const id = typeof row.indicator.id === "string" ? row.indicator.id.trim() : "";
-    if (!id) continue;
+    if (!id || !ALLOWED_WB_INDICATOR_IDS.has(id)) continue;
     const val = toFiniteNumber(row.value);
     if (val === null) continue;
     const yearStr = typeof row.date === "string" ? row.date.trim() : "";
     const year = /^\d{4}$/.test(yearStr) ? Number.parseInt(yearStr, 10) : null;
     if (year === null) continue;
 
-    const existing = bestById[id];
+    const existing = Object.hasOwn(bestById, id) ? bestById[id] : undefined;
     if (!existing || year > existing.year) {
       bestById[id] = { value: val, year };
     }

@@ -1,6 +1,11 @@
 import { RESEARCH_DISCLAIMER } from "../../../config/catalog/research";
 import type { ValidationResult } from "../../../lib/validation";
-import type { CdxCaptureRow, WaybackProofBundle } from "../providers/archiveProof";
+import {
+  type CdxCaptureRow,
+  WAYBACK_EARLIEST_CDX_LIMIT,
+  WAYBACK_RECENT_CDX_LIMIT,
+  type WaybackProofBundle,
+} from "../providers/archiveProof";
 
 export type ArchiveContinuityVerdict =
   | "ESTABLISHED_HISTORY"
@@ -27,7 +32,7 @@ const BLOCKED_TLDS = new Set([
   "example",
   "arpa",
 ]);
-const COMPACT_TS_RE = /^(\d{4})(\d{2})(\d{2})(?:\d{6})?$/;
+const COMPACT_TS_RE = /^(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2}))?$/;
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 export function parseArchiveProofInput(query: {
@@ -101,15 +106,25 @@ export function parseArchiveProofInput(query: {
       const y = Number.parseInt(compactMatch[1]!, 10);
       const mo = Number.parseInt(compactMatch[2]!, 10);
       const d = Number.parseInt(compactMatch[3]!, 10);
+      const hh = compactMatch[4] !== undefined ? Number.parseInt(compactMatch[4], 10) : 12;
+      const mi = compactMatch[5] !== undefined ? Number.parseInt(compactMatch[5], 10) : 0;
+      const ss = compactMatch[6] !== undefined ? Number.parseInt(compactMatch[6], 10) : 0;
       const dt = new Date(Date.UTC(y, mo - 1, d));
       if (
         y < 1996 ||
         y > 2100 ||
         dt.getUTCFullYear() !== y ||
         dt.getUTCMonth() !== mo - 1 ||
-        dt.getUTCDate() !== d
+        dt.getUTCDate() !== d ||
+        hh > 23 ||
+        mi > 59 ||
+        ss > 59
       ) {
-        return { ok: false, error: "Parameter 'timestamp' must be a valid date between 1996 and 2100." };
+        return {
+          ok: false,
+          error:
+            "Parameter 'timestamp' must be a valid UTC date/time between 1996 and 2100 (hh<=23, mm<=59, ss<=59).",
+        };
       }
       timestampCompact = rawTs.length === 8 ? `${rawTs}120000` : rawTs;
       requestedTimestamp = rawTs;
@@ -146,6 +161,21 @@ function dedupeCaptures(rows: readonly CdxCaptureRow[]): CdxCaptureRow[] {
   return Array.from(map.values()).sort(
     (a, b) => Date.parse(a.isoTimestamp) - Date.parse(b.isoTimestamp),
   );
+}
+
+function maxAdjacentGapDays(rows: readonly CdxCaptureRow[]): number | null {
+  let maxGap: number | null = null;
+  for (let i = 1; i < rows.length; i += 1) {
+    const prevMs = Date.parse(rows[i - 1]!.isoTimestamp);
+    const currMs = Date.parse(rows[i]!.isoTimestamp);
+    if (Number.isFinite(prevMs) && Number.isFinite(currMs) && currMs >= prevMs) {
+      const gap = Math.floor((currMs - prevMs) / 86_400_000);
+      if (maxGap === null || gap > maxGap) {
+        maxGap = gap;
+      }
+    }
+  }
+  return maxGap;
 }
 
 export function computeArchiveProof(
@@ -204,13 +234,14 @@ export function computeArchiveProof(
   const firstMs = firstSeenIso ? Date.parse(firstSeenIso) : Number.NaN;
   const lastMs = lastSeenIso ? Date.parse(lastSeenIso) : Number.NaN;
 
+  const MAX_CLOCK_SKEW_MS = 10 * 60_000;
   const archiveAgeDays =
-    Number.isFinite(firstMs) && firstMs <= nowMs
-      ? Math.floor((nowMs - firstMs) / 86_400_000)
+    Number.isFinite(firstMs) && firstMs <= nowMs + MAX_CLOCK_SKEW_MS
+      ? Math.max(0, Math.floor((nowMs - firstMs) / 86_400_000))
       : null;
   const daysSinceLastCapture =
-    Number.isFinite(lastMs) && lastMs <= nowMs
-      ? Math.floor((nowMs - lastMs) / 86_400_000)
+    Number.isFinite(lastMs) && lastMs <= nowMs + MAX_CLOCK_SKEW_MS
+      ? Math.max(0, Math.floor((nowMs - lastMs) / 86_400_000))
       : null;
 
   const digests = new Set(combined.map((r) => r.digest).filter((d) => d.length > 0));
@@ -219,19 +250,24 @@ export function computeArchiveProof(
       ? earliest.digest !== latest.digest
       : null;
 
-  // Detect multi-year dormancy / resurrection gap between sampled recent captures
+  // Detect multi-year dormancy / resurrection gaps across contiguous CDX windows without
+  // confusing the pagination hole between capped earliest (limit=5) and recent (limit=-10) slices.
+  const sortedEarliest = dedupeCaptures(bundle.earliestCaptures);
   const sortedRecent = dedupeCaptures(bundle.recentCaptures);
-  let maxRecentGapDays: number | null = null;
-  for (let i = 1; i < sortedRecent.length; i += 1) {
-    const prevMs = Date.parse(sortedRecent[i - 1]!.isoTimestamp);
-    const currMs = Date.parse(sortedRecent[i]!.isoTimestamp);
-    if (Number.isFinite(prevMs) && Number.isFinite(currMs) && currMs >= prevMs) {
-      const gap = Math.floor((currMs - prevMs) / 86_400_000);
-      if (maxRecentGapDays === null || gap > maxRecentGapDays) {
-        maxRecentGapDays = gap;
-      }
-    }
-  }
+  const windowsMeetOrExhaust =
+    bundle.earliestCaptures.length < WAYBACK_EARLIEST_CDX_LIMIT ||
+    bundle.recentCaptures.length < WAYBACK_RECENT_CDX_LIMIT ||
+    (sortedEarliest.length > 0 &&
+      sortedRecent.length > 0 &&
+      Date.parse(sortedEarliest[sortedEarliest.length - 1]!.isoTimestamp) >=
+        Date.parse(sortedRecent[0]!.isoTimestamp));
+
+  const candidateGaps = [
+    maxAdjacentGapDays(sortedEarliest),
+    maxAdjacentGapDays(sortedRecent),
+    windowsMeetOrExhaust ? maxAdjacentGapDays(combined) : null,
+  ].filter((g): g is number => g !== null);
+  const maxRecentGapDays = candidateGaps.length > 0 ? Math.max(...candidateGaps) : null;
 
   let http200 = 0;
   let redirect3xx = 0;
@@ -260,14 +296,22 @@ export function computeArchiveProof(
     flags.push("CONTENT_DIGEST_CHANGED_SINCE_FIRST_CAPTURE");
   }
 
-  const formatRow = (r: CdxCaptureRow) => ({
-    captured_at: r.isoTimestamp,
-    status_code: r.statusCode,
-    mime_type: r.mimeType,
-    sha1_base32_digest: r.digest || null,
-    byte_length: r.byteLength,
-    archive_url: `https://web.archive.org/web/${r.timestamp}/${r.originalUrl || `https://${input.normalizedTargetUrl}`}`,
-  });
+  const formatRow = (r: CdxCaptureRow) => {
+    const safeOriginal =
+      r.originalUrl &&
+      /^https?:\/\//i.test(r.originalUrl) &&
+      !/[\u0000-\u0020\u007f]/.test(r.originalUrl)
+        ? r.originalUrl
+        : `https://${input.normalizedTargetUrl}`;
+    return {
+      captured_at: r.isoTimestamp,
+      status_code: r.statusCode,
+      mime_type: r.mimeType,
+      sha1_base32_digest: r.digest || null,
+      byte_length: r.byteLength,
+      archive_url: `https://web.archive.org/web/${r.timestamp}/${safeOriginal}`,
+    };
+  };
 
   return {
     query: {
@@ -300,7 +344,10 @@ export function computeArchiveProof(
       : null,
     earliest_capture: earliest ? formatRow(earliest) : null,
     latest_capture: latest ? formatRow(latest) : null,
-    sampled_captures: combined.slice(0, 8).map(formatRow),
+    sampled_captures: (combined.length <= 8
+      ? combined
+      : [...combined.slice(0, 4), ...combined.slice(-4)]
+    ).map(formatRow),
     metadata: {
       fetched_at: new Date(nowMs).toISOString(),
       sources: ["internet_archive_wayback", "wayback_cdx"],

@@ -7,6 +7,7 @@ import {
   parseMdnAnalyzePayload,
 } from "../src/packs/security/providers/webSecurity";
 import { createWebSecurityHandler } from "../src/packs/security/routes/webSecurity";
+import { parseRawCspHeader } from "../src/packs/security/services/webSecurity";
 import type { AppBindings } from "../src/types";
 
 const NOW_MS = Date.UTC(2026, 11, 1, 21, 30, 0);
@@ -186,6 +187,36 @@ describe("security pack — /v1/net/web-security posture, RFC 8659 CAA, HTTPS/EC
     expect(parseMdnAnalyzePayload({ scan: { error: "scan-failed" } })).toMatchObject({
       status: "unreachable",
     });
+
+    // Multi-header W3C CSP3 §3.1 intersection: secondary policy with 'unsafe-inline'/'unsafe-eval' is caught
+    const dualWeakCsp = parseRawCspHeader(
+      "upgrade-insecure-requests, default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    );
+    expect(dualWeakCsp.hasUpgradeInsecureRequests).toBe(true);
+    expect(dualWeakCsp.scriptAllowsUnsafeInline).toBe(true);
+    expect(dualWeakCsp.allowsUnsafeEval).toBe(true);
+
+    // Multi-header hardened CSP: framing in header 1 + strict nonce script policy in header 2
+    const dualHardenedCsp = parseRawCspHeader(
+      "frame-ancestors 'none', default-src 'none'; script-src 'nonce-r4nd0m' 'strict-dynamic'; base-uri 'none'",
+    );
+    expect(dualHardenedCsp.hasFrameAncestors).toBe(true);
+    expect(dualHardenedCsp.hasObjectSrcNone).toBe(true);
+    expect(dualHardenedCsp.hasBaseUriRestricted).toBe(true);
+    expect(dualHardenedCsp.usesStrictDynamic).toBe(true);
+    expect(dualHardenedCsp.scriptAllowsUnsafeInline).toBe(false);
+    expect(dualHardenedCsp.allowsUnsafeEval).toBe(false);
+
+    // CSP3 script-src-elem 'self' with fallback script-src 'unsafe-inline' still permits onclick=... attributes
+    const attrLeakCsp = parseRawCspHeader("script-src 'unsafe-inline'; script-src-elem 'self'");
+    expect(attrLeakCsp.scriptAllowsUnsafeInline).toBe(true);
+
+    // Wildcard frame-ancestors * / https: must NOT count as restrictive clickjacking protection
+    const wildcardFa = parseRawCspHeader("default-src 'self'; frame-ancestors *");
+    expect(wildcardFa.hasFrameAncestors).toBe(true);
+    expect(wildcardFa.hasRestrictiveFrameAncestors).toBe(false);
+    const schemeWildcardFa = parseRawCspHeader("frame-ancestors https:");
+    expect(schemeWildcardFa.hasRestrictiveFrameAncestors).toBe(false);
   });
 
   it("scores a hardened A+ host with parent-zone CAA inheritance, HTTP/3 ECH, and DNSSEC-backed DANE TLSA (200)", async () => {
@@ -508,6 +539,34 @@ describe("security pack — /v1/net/web-security posture, RFC 8659 CAA, HTTPS/EC
       "DNSSEC_BOGUS_RESOLUTION_FAILURE",
     );
 
+    // 4b. 502 DNSSEC_BOGUS_RESOLUTION_FAILURE is preserved even when MDN throws/times out
+    const bogusTimeoutApp = new Hono<AppBindings>();
+    bogusTimeoutApp.get(
+      "/v1/net/web-security",
+      createWebSecurityHandler({
+        cache: new BoundedTtlCache(16),
+        fetchImpl: async (input) => {
+          const url = new URL(typeof input === "string" ? input : input.toString());
+          if (url.hostname === "observatory-api.mdn.mozilla.net") {
+            const abortErr = new Error("Aborted");
+            abortErr.name = "AbortError";
+            throw abortErr;
+          }
+          return new Response(
+            JSON.stringify({ Status: 2, AD: false, Comment: ["EDE 6 (DNSSEC Bogus)"] }),
+            { status: 200 },
+          );
+        },
+      }),
+    );
+    const bogusTimeoutRes = await bogusTimeoutApp.request(
+      "http://localhost/v1/net/web-security?domain=dnssec-failed.org",
+    );
+    expect(bogusTimeoutRes.status).toBe(502);
+    expect(((await bogusTimeoutRes.json()) as { upstream_error: string }).upstream_error).toBe(
+      "DNSSEC_BOGUS_RESOLUTION_FAILURE",
+    );
+
     // 5. 502 fail-closed when MDN HTTP Observatory returns 503 or redirects
     const outageApp = new Hono<AppBindings>();
     outageApp.get(
@@ -531,5 +590,196 @@ describe("security pack — /v1/net/web-security posture, RFC 8659 CAA, HTTPS/EC
     expect(((await outageRes.json()) as { upstream_error: string }).upstream_error).toBe(
       "MDN_OBSERVATORY_5XX",
     );
+
+    // 6. Legacy nameservers returning NOTIMP (4) / REFUSED (5) on optional _443._tcp TLSA or HTTPS SVCB
+    // degrade cleanly to present=false when A/AAAA/CAA resolve without DNSSEC bogus errors
+    const legacyNsApp = new Hono<AppBindings>();
+    legacyNsApp.get(
+      "/v1/net/web-security",
+      createWebSecurityHandler({
+        cache: new BoundedTtlCache(16),
+        nowMs: () => NOW_MS,
+        fetchImpl: async (input) => {
+          const url = new URL(typeof input === "string" ? input : input.toString());
+          if (url.hostname === "observatory-api.mdn.mozilla.net") {
+            return new Response(JSON.stringify(makeMdnAnalyzeResponse()), { status: 200 });
+          }
+          const qtype = url.searchParams.get("type");
+          if (qtype === "52") {
+            return new Response(JSON.stringify({ Status: 4, AD: false }), { status: 200 });
+          }
+          if (qtype === "65") {
+            return new Response(JSON.stringify({ Status: 5, AD: false }), { status: 200 });
+          }
+          if (qtype === "A") {
+            return new Response(
+              JSON.stringify({ Status: 0, AD: false, Answer: [{ type: 1, data: "198.51.100.1" }] }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify({ Status: 0, AD: false, Answer: [] }), { status: 200 });
+        },
+      }),
+    );
+    const legacyNsRes = await legacyNsApp.request(
+      "http://localhost/v1/net/web-security?domain=stripe.com",
+    );
+    expect(legacyNsRes.status).toBe(200);
+    const legacyNsBody = (await legacyNsRes.json()) as {
+      tls_dns_posture: {
+        https_svcb: { present: boolean };
+        dane_tlsa: { present: boolean };
+      };
+    };
+    expect(legacyNsBody.tls_dns_posture.https_svcb.present).toBe(false);
+    expect(legacyNsBody.tls_dns_posture.dane_tlsa.present).toBe(false);
+
+    // 7. Fail-closed edge cases: Report-Only CSP (no enforcing CSP), wildcard frame-ancestors *,
+    // structured MDN HSTS max_age fallback, fail-closed pass:null redirection, and intermediate CAA climb
+    const edgeMdn = makeMdnAnalyzeResponse({
+      scan: {
+        grade: "C",
+        score: 55,
+        response_headers: {
+          "content-security-policy": "default-src 'self'; frame-ancestors *",
+          "x-content-type-options": "nosniff",
+        },
+      },
+      tests: {
+        "content-security-policy": {
+          pass: false,
+          result: "csp-not-implemented-but-reporting-enabled",
+          score_modifier: -25,
+        },
+        "strict-transport-security": {
+          pass: true,
+          result: "hsts-implemented-max-age-at-least-six-months",
+          score_modifier: 0,
+          data: null,
+          max_age: 31536000,
+          include_sub_domains: true,
+          preload: false,
+          preloaded: false,
+        },
+        "x-frame-options": {
+          pass: false,
+          result: "x-frame-options-not-implemented",
+          score_modifier: -20,
+        },
+        redirection: {
+          pass: null,
+          result: "redirection-unexpected",
+          score_modifier: 0,
+        },
+        "subresource-integrity": {
+          pass: null,
+          result: "sri-not-implemented-but-all-scripts-loaded-from-secure-origin",
+          score_modifier: 0,
+        },
+      },
+    });
+    const caaQueriedNames: string[] = [];
+    const edgeApp = new Hono<AppBindings>();
+    edgeApp.get(
+      "/v1/net/web-security",
+      createWebSecurityHandler({
+        cache: new BoundedTtlCache(16),
+        nowMs: () => NOW_MS,
+        fetchImpl: async (input) => {
+          const url = new URL(typeof input === "string" ? input : input.toString());
+          if (url.hostname === "observatory-api.mdn.mozilla.net") {
+            return new Response(JSON.stringify(edgeMdn), { status: 200 });
+          }
+          const qtype = url.searchParams.get("type");
+          const qname = url.searchParams.get("name") ?? "";
+          if (qtype === "257") {
+            caaQueriedNames.push(qname);
+            if (qname === "eu.stripe.com") {
+              return new Response(
+                JSON.stringify({
+                  Status: 0,
+                  AD: true,
+                  Answer: [{ type: 257, data: '0 issue "letsencrypt.org"' }],
+                }),
+                { status: 200 },
+              );
+            }
+            return new Response(JSON.stringify({ Status: 0, AD: true, Answer: [] }), {
+              status: 200,
+            });
+          }
+          if (qtype === "A") {
+            return new Response(
+              JSON.stringify({ Status: 0, AD: true, Answer: [{ type: 1, data: "198.51.100.2" }] }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify({ Status: 0, AD: true, Answer: [] }), { status: 200 });
+        },
+      }),
+    );
+
+    const edgeRes = await edgeApp.request(
+      "http://localhost/v1/net/web-security?domain=app.eu.stripe.com",
+    );
+    expect(edgeRes.status).toBe(200);
+    const edgeBody = (await edgeRes.json()) as {
+      flags: string[];
+      controls: {
+        https_redirect: { enforced: boolean };
+        hsts: {
+          max_age_seconds: number | null;
+          meets_six_month_minimum: boolean;
+          meets_one_year_recommended: boolean;
+        };
+        csp: { implemented: boolean; blocks_unsafe_inline_scripts: boolean };
+        framing: { protected: boolean; mechanism: string };
+      };
+      tls_dns_posture: { caa: { present: boolean; authorized_cas: string[] } };
+    };
+    expect(edgeBody.controls.csp.implemented).toBe(false);
+    expect(edgeBody.controls.csp.blocks_unsafe_inline_scripts).toBe(false);
+    expect(edgeBody.flags).toContain("MISSING_CSP");
+    expect(edgeBody.controls.framing.protected).toBe(false);
+    expect(edgeBody.controls.framing.mechanism).toBe("NONE");
+    expect(edgeBody.flags).toContain("CLICKJACKING_UNPROTECTED");
+    expect(edgeBody.controls.https_redirect.enforced).toBe(false);
+    expect(edgeBody.flags).toContain("INSECURE_OR_MISSING_HTTPS_REDIRECT");
+    expect(edgeBody.flags).not.toContain("EXTERNAL_SCRIPTS_WITHOUT_SRI");
+    expect(edgeBody.controls.hsts.max_age_seconds).toBe(31536000);
+    expect(edgeBody.controls.hsts.meets_six_month_minimum).toBe(true);
+    expect(edgeBody.controls.hsts.meets_one_year_recommended).toBe(true);
+    expect(edgeBody.flags).not.toContain("WEAK_HSTS_MAX_AGE");
+    // Label-by-label CAA climb stops at intermediate zone eu.stripe.com without needing stripe.com
+    expect(caaQueriedNames).toEqual(["app.eu.stripe.com", "eu.stripe.com"]);
+    expect(edgeBody.tls_dns_posture.caa.present).toBe(true);
+    expect(edgeBody.tls_dns_posture.caa.authorized_cas).toEqual(["letsencrypt.org"]);
+
+    // Retain raw HSTS header string while stripping verbose non-HSTS test payloads (e.g., SRI script maps) from cache
+    const parsedMdn = parseMdnAnalyzePayload(
+      makeMdnAnalyzeResponse({
+        tests: {
+          "strict-transport-security": {
+            pass: true,
+            result: "hsts-preloaded",
+            score_modifier: 0,
+            data: "max-age=31536000; includeSubDomains; preload",
+          },
+          "subresource-integrity": {
+            pass: false,
+            result: "sri-not-implemented-but-external-scripts-loaded-securely",
+            score_modifier: -5,
+            data: { "https://cdn.example.net/app.js": { integrity: null, crossorigin: null } },
+          },
+        },
+      }),
+    );
+    expect(parsedMdn.status).toBe("ok");
+    if (parsedMdn.status === "ok") {
+      expect(parsedMdn.data.tests["strict-transport-security"]?.data).toBe(
+        "max-age=31536000; includeSubDomains; preload",
+      );
+      expect(parsedMdn.data.tests["subresource-integrity"]?.data).toBeNull();
+    }
   });
 });

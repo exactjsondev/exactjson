@@ -59,12 +59,12 @@
 | Category | Endpoint | Price (USDC) | What It Returns |
 | --- | --- | --- | --- |
 | Aviation | `GET /v1/aviation/airport-delays` | `$0.01` | Global NOAA METAR/TAF/SIGMET flight category (`VFR`/`MVFR`/`IFR`/`LIFR`) + US FAA NAS Ground Stops & Closures |
-| Maritime | `GET /v1/maritime/port-conditions` | `$0.01` | Harbor-approach wave height, swell, current speed, gale crane/pilot gates (MET Norway Oceanforecast) + US NOAA tides & buoys |
+| Maritime | `GET /v1/maritime/port-conditions` | `$0.01` | Harbor-approach wave height, swell, current speed, gale crane/pilot gates (MET Norway Oceanforecast + global NOAA WaveWatch III) + US NOAA tides & buoys |
 | Space Weather | `GET /v1/space/weather-gnss` | `$0.01` | NOAA SWPC R/S/G scales, Kp forecast, solar wind `Bz` & CelesTrak `F10.7` flux -> RTK-GPS, compass & LEO drag gates |
 | Hazards | `GET /v1/geo/hazard-brief` | `$0.015` | Worldwide site hazard brief combining UN/EU GDACS, USGS seismic, NASA EONET, MET Norway & US Census/EPA TRI |
 | Travel | `GET /v1/travel/destination-brief` | `$0.01` | GOV.UK FCDO foreign travel advisory compression, active regional GDACS disasters & Nager.Date public holidays |
 | Solar & Wind | `GET /v1/solar/site-window` | `$0.01` | NASA POWER PV irradiance climatology, 7-day MET Norway drone/ag low-wind windows & UTC sunrise/civil twilight |
-| Grid Carbon | `GET /v1/energy/grid-carbon` | `$0.005` | Live UK NESO (`gCO2/kWh`) & 36-country Fraunhofer Energy-Charts renewable share + greenest batch-compute execution window |
+| Grid Carbon | `GET /v1/energy/grid-carbon` | `$0.005` | Live UK NESO (`gCO2/kWh`) & 27-country Fraunhofer Energy-Charts renewable share + greenest batch-compute execution window |
 
 ### Commerce Pack (`/mcp/commerce` / `--pack commerce` — 6 Paid Tools)
 

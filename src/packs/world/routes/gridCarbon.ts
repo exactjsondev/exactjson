@@ -39,7 +39,7 @@ export function createGridCarbonHandler(deps: GridCarbonDeps = {}) {
       return c.json(
         {
           error: "GRID_REGION_UNSUPPORTED",
-          message: `Open CC BY 4.0 grid telemetry currently covers GB (UK NESO) and 36 European grids + EU aggregate (Fraunhofer Energy-Charts); '${input.regionName}' (${input.regionCode}) is not yet covered without keyed commercial feeds. Payment was not settled.`,
+          message: `Open CC BY 4.0 grid telemetry currently covers GB (UK NESO) and 27 European grids (Fraunhofer Energy-Charts); '${input.regionName}' (${input.regionCode}) is not yet covered without keyed commercial feeds. Payment was not settled.`,
         },
         404,
       );

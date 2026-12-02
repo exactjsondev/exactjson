@@ -35,7 +35,7 @@ export function createWebSecurityHandler(deps: WebSecurityDeps = {}) {
     const waitUntil = createWaitUntil(c);
 
     try {
-      const [dnsRes, mdnRes] = await Promise.all([
+      const [dnsSettled, mdnSettled] = await Promise.allSettled([
         fetchWebSecurityDnsPosture(
           target.domain,
           target.registrableDomain,
@@ -46,15 +46,13 @@ export function createWebSecurityHandler(deps: WebSecurityDeps = {}) {
         fetchMdnObservatoryAnalyze(target.domain, cache, fetchImpl, waitUntil),
       ]);
 
-      const hits = [dnsRes.cacheHit, mdnRes.cacheHit];
-      const cacheStatus: CacheStatus = hits.every(Boolean)
-        ? "HIT"
-        : hits.some(Boolean)
-          ? "PARTIAL"
-          : "MISS";
-
-      // Fail closed if DNSSEC cryptographic validation is BOGUS and prevented HTTP header resolution
-      if (dnsRes.status === "ok" && dnsRes.data.dnssecBogus && mdnRes.status !== "ok") {
+      // Fail closed with explicit DNSSEC diagnostic whenever DoH proves BOGUS and MDN could not scan
+      if (
+        dnsSettled.status === "fulfilled" &&
+        dnsSettled.value.status === "ok" &&
+        dnsSettled.value.data.dnssecBogus &&
+        (mdnSettled.status === "rejected" || mdnSettled.value.status !== "ok")
+      ) {
         c.set("cache_status", "MISS");
         c.set("upstream_error", "DNSSEC_BOGUS_RESOLUTION_FAILURE");
         return c.json(
@@ -66,6 +64,23 @@ export function createWebSecurityHandler(deps: WebSecurityDeps = {}) {
           502,
         );
       }
+
+      if (dnsSettled.status === "rejected") {
+        throw dnsSettled.reason;
+      }
+      if (mdnSettled.status === "rejected") {
+        throw mdnSettled.reason;
+      }
+
+      const dnsRes = dnsSettled.value;
+      const mdnRes = mdnSettled.value;
+
+      const hits = [dnsRes.cacheHit, mdnRes.cacheHit];
+      const cacheStatus: CacheStatus = hits.every(Boolean)
+        ? "HIT"
+        : hits.some(Boolean)
+          ? "PARTIAL"
+          : "MISS";
 
       if (dnsRes.status === "not_found" || mdnRes.status === "not_found") {
         c.set("cache_status", cacheStatus);

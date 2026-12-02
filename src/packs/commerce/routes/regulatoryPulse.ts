@@ -54,6 +54,28 @@ export function createRegulatoryPulseHandler(deps: RegulatoryPulseDeps = {}) {
       c.set("upstream_source", "us_federal_register");
       return c.json(body, 200);
     } catch (err) {
+      if (err instanceof UpstreamError && err.code === "FEDERAL_REGISTER_400") {
+        c.set("cache_status", "NONE");
+        if (input.agencySlug !== null && !input.agencyIsKnownAlias && input.query === null) {
+          c.set("upstream_error", "INVALID_AGENCY_SLUG");
+          return c.json(
+            {
+              error: "INVALID_AGENCY_SLUG",
+              message: `Unrecognized Federal Register agency slug '${input.agencySlug}'. Use a valid alias (e.g., sec, cftc, fda, epa, ftc, treasury) or official Federal Register agency slug. Payment was not settled.`,
+            },
+            400,
+          );
+        }
+        c.set("upstream_error", "INVALID_REGULATORY_QUERY");
+        return c.json(
+          {
+            error: "INVALID_REGULATORY_QUERY",
+            message:
+              "US Federal Register rejected the supplied query filters or agency slug. Check query syntax and agency slug. Payment was not settled.",
+          },
+          400,
+        );
+      }
       const code = err instanceof UpstreamError ? err.code : "REGULATORY_PULSE_ERROR";
       c.set("cache_status", "MISS");
       c.set("upstream_error", code);

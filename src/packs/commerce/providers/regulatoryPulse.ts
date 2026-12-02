@@ -31,6 +31,7 @@ export interface FederalRegisterResultData {
 export interface RegulatoryPulseQuery {
   query: string | null;
   agencySlug: string | null;
+  agencyIsKnownAlias?: boolean;
   docType: "ALL" | "RULE" | "PRORULE" | "NOTICE" | "PRESDOCU";
   significantOnly: boolean;
   limit: number;
@@ -114,6 +115,13 @@ export function parseFederalRegisterPayload(raw: unknown): FederalRegisterResult
     const abstractText =
       rawAbstract && rawAbstract.length > 280 ? `${rawAbstract.slice(0, 277)}...` : rawAbstract;
 
+    const rawHtmlUrl = typeof item.html_url === "string" ? item.html_url.trim() : "";
+    const safeHtmlUrl =
+      /^https:\/\/(?:www\.)?federalregister\.gov\//.test(rawHtmlUrl) &&
+      !/[\u0000-\u0020\u007f]/.test(rawHtmlUrl)
+        ? rawHtmlUrl
+        : `https://www.federalregister.gov/d/${encodeURIComponent(documentNumber)}`;
+
     documents.push({
       documentNumber,
       title,
@@ -132,10 +140,7 @@ export function parseFederalRegisterPayload(raw: unknown): FederalRegisterResult
       agencies: Array.from(new Set(agencies)).slice(0, 4),
       docketIds,
       cfrTitles: Array.from(cfrSet).sort((a, b) => a - b),
-      htmlUrl:
-        typeof item.html_url === "string" && item.html_url.startsWith("https://")
-          ? item.html_url
-          : `https://www.federalregister.gov/d/${encodeURIComponent(documentNumber)}`,
+      htmlUrl: safeHtmlUrl,
     });
   }
 
@@ -149,7 +154,7 @@ export async function fetchFederalRegisterPulse(
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ data: FederalRegisterResultData; cacheHit: boolean }> {
   const cacheKey = [
-    "fedreg:v1",
+    "fedreg:v2",
     input.query ? encodeURIComponent(input.query.toLowerCase()) : "_",
     input.agencySlug ? encodeURIComponent(input.agencySlug) : "_",
     input.docType,

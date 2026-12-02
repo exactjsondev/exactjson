@@ -29,7 +29,7 @@ export interface SlimStablecoinEntry {
   circulatingPrevWeek: number | null;
   circulatingPrevMonth: number | null;
   chainCount: number;
-  hhiIndex: number;
+  hhiIndex: number | null;
   topChains: readonly StablecoinChainShare[];
 }
 
@@ -39,7 +39,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function extractPegBucketValue(bucket: unknown, pegType: string): number | null {
   if (!isPlainObject(bucket)) return null;
-  const direct = toFiniteNumber(bucket[pegType]);
+  const direct = Object.hasOwn(bucket, pegType) ? toFiniteNumber(bucket[pegType]) : null;
   if (direct !== null && direct >= 0) return direct;
   for (const val of Object.values(bucket)) {
     const num = toFiniteNumber(val);
@@ -96,7 +96,7 @@ export function parseDefiLlamaStablecoins(raw: unknown): SlimStablecoinEntry[] {
       const pct = (c.amount / denom) * 100;
       hhiFloat += pct * pct;
     }
-    const hhiIndex = chainTotals.length > 0 ? Math.min(10000, Math.round(hhiFloat)) : 10000;
+    const hhiIndex = chainTotals.length > 0 ? Math.min(10000, Math.round(hhiFloat)) : null;
 
     const topChains: StablecoinChainShare[] = chainTotals.slice(0, 4).map((c) => ({
       chain: c.chain,
@@ -133,11 +133,8 @@ export function parseDefiLlamaStablecoins(raw: unknown): SlimStablecoinEntry[] {
     );
   }
 
-  parsed.sort((a, b) => {
-    const aUsdApprox = a.pegType === "peggedUSD" ? a.circulatingCurrent : a.circulatingCurrent * (a.priceUsd ?? 1);
-    const bUsdApprox = b.pegType === "peggedUSD" ? b.circulatingCurrent : b.circulatingCurrent * (b.priceUsd ?? 1);
-    return bUsdApprox - aUsdApprox;
-  });
+  // DeFiLlama /stablecoins?includePrices=true returns circulating.<pegType> already converted to USD across all pegs
+  parsed.sort((a, b) => b.circulatingCurrent - a.circulatingCurrent);
 
   return parsed;
 }
@@ -148,7 +145,7 @@ export async function fetchStablecoinsUniverse(
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ entries: readonly SlimStablecoinEntry[]; cacheHit: boolean }> {
   const { value, cacheHit } = await withTwoTierCache<SlimStablecoinEntry[]>({
-    key: "defillama:stablecoins:slim:v1",
+    key: "defillama:stablecoins:slim:v4",
     ttlMs: TTL_MS.DEFI_STABLECOINS,
     cache,
     waitUntil,

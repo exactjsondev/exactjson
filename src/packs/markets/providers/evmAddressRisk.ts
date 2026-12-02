@@ -15,7 +15,7 @@ const PUBLIC_EVM_RPC_BY_CHAIN: Readonly<Record<EvmChainKey, string>> = {
   ethereum: "https://ethereum-rpc.publicnode.com",
   arbitrum: "https://arb1.arbitrum.io/rpc",
   optimism: "https://mainnet.optimism.io",
-  polygon: "https://polygon-rpc.com",
+  polygon: "https://polygon-bor-rpc.publicnode.com",
   bsc: "https://bsc-dataseed.binance.org",
 };
 
@@ -161,7 +161,7 @@ export async function fetchEvmOnchainAccount(
   const rpcUrl = PUBLIC_EVM_RPC_BY_CHAIN[chainKey];
 
   const { value, cacheHit } = await withTwoTierCache<EvmOnchainAccountData>({
-    key: `evmrpc:acct:v1:${chainKey}:${normalized}`,
+    key: `evmrpc:acct:v2:${chainKey}:${normalized}`,
     ttlMs: TTL_MS.EVM_ADDRESS_RISK,
     cache,
     waitUntil,
@@ -209,9 +209,11 @@ export async function fetchEvmOnchainAccount(
       const hexPayload = rawCode.slice(2);
       const bytecodeBytes = Math.floor(hexPayload.length / 2);
       const txCount = Number.parseInt(nonceItem.result.slice(2), 16);
+      // Cap cached hex to <=98 chars: preserves exact EIP-7702 (48) & EIP-1167 (92) matching without 50 KB cache bloat
+      const boundedBytecodeHex = rawCode.length <= 96 ? rawCode : rawCode.slice(0, 98);
 
       return {
-        bytecodeHex: rawCode,
+        bytecodeHex: boundedBytecodeHex,
         bytecodeBytes: Number.isFinite(bytecodeBytes) && bytecodeBytes >= 0 ? bytecodeBytes : 0,
         transactionCount: Number.isFinite(txCount) && txCount >= 0 ? txCount : 0,
       };

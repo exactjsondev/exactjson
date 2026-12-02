@@ -8,6 +8,8 @@ import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
 
 const WAYBACK_AVAILABLE_URL = "https://archive.org/wayback/available";
 const WAYBACK_CDX_URL = "https://web.archive.org/cdx/search/cdx";
+export const WAYBACK_EARLIEST_CDX_LIMIT = 5;
+export const WAYBACK_RECENT_CDX_LIMIT = 10;
 
 export interface WaybackClosestSnapshot {
   available: boolean;
@@ -101,27 +103,48 @@ export function parseCdxJsonRows(raw: unknown): CdxCaptureRow[] {
   return rows;
 }
 
-function parseWaybackAvailable(raw: unknown): WaybackClosestSnapshot | null {
-  if (!isPlainObject(raw)) {
-    throw new UpstreamError("WAYBACK", "WAYBACK_AVAIL_BAD_SCHEMA", "Wayback availability invalid JSON");
+function parseWaybackAvailable(
+  raw: unknown,
+  normalizedTargetUrl: string,
+): WaybackClosestSnapshot | null {
+  if (!isPlainObject(raw) || !isPlainObject(raw.archived_snapshots)) {
+    throw new UpstreamError(
+      "WAYBACK",
+      "WAYBACK_AVAIL_BAD_SCHEMA",
+      "Wayback availability missing archived_snapshots object",
+    );
   }
-  const snapshots = isPlainObject(raw.archived_snapshots) ? raw.archived_snapshots : null;
-  const closest = snapshots && isPlainObject(snapshots.closest) ? snapshots.closest : null;
+  const snapshots = raw.archived_snapshots;
+  const closest = isPlainObject(snapshots.closest) ? snapshots.closest : null;
   if (closest?.available !== true || typeof closest.timestamp !== "string") {
+    return null;
+  }
+
+  const ts = closest.timestamp.trim();
+  const isoTimestamp = parseWaybackTimestampToIso(ts);
+  if (!isoTimestamp) {
     return null;
   }
 
   const rawStatus = typeof closest.status === "string" ? closest.status.trim() : "";
   const status = /^\d{3}$/.test(rawStatus) ? Number.parseInt(rawStatus, 10) : null;
   const rawArchiveUrl = typeof closest.url === "string" ? closest.url.trim() : "";
-  const httpsArchiveUrl = rawArchiveUrl.replace(/^http:\/\/web\.archive\.org\//i, "https://web.archive.org/");
+  const httpsCandidate = rawArchiveUrl.replace(
+    /^http:\/\/web\.archive\.org\/web\//i,
+    "https://web.archive.org/web/",
+  );
+  const safeArchiveUrl =
+    /^https:\/\/web\.archive\.org\/web\/\d{8,14}/.test(httpsCandidate) &&
+    !/[\u0000-\u0020\u007f]/.test(httpsCandidate)
+      ? httpsCandidate
+      : `https://web.archive.org/web/${ts}/https://${normalizedTargetUrl}`;
 
   return {
     available: true,
-    timestamp: closest.timestamp.trim(),
-    isoTimestamp: parseWaybackTimestampToIso(closest.timestamp),
+    timestamp: ts,
+    isoTimestamp,
     status,
-    archiveUrl: httpsArchiveUrl,
+    archiveUrl: safeArchiveUrl,
   };
 }
 
@@ -132,7 +155,7 @@ export async function fetchWaybackProofBundle(
   fetchImpl: typeof fetch = fetch,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ data: WaybackProofBundle; cacheHit: boolean }> {
-  const cacheKey = `wayback:proof:v1:${normalizedTargetUrl}:${targetTimestampCompact ?? "latest"}`;
+  const cacheKey = `wayback:proof:v4:${normalizedTargetUrl}:${targetTimestampCompact ?? "latest"}`;
 
   const { value, cacheHit } = await withTwoTierCache<WaybackProofBundle>({
     key: cacheKey,
@@ -148,14 +171,15 @@ export async function fetchWaybackProofBundle(
       const cdxEarliestParams = new URLSearchParams({
         url: normalizedTargetUrl,
         output: "json",
-        limit: "5",
+        limit: String(WAYBACK_EARLIEST_CDX_LIMIT),
         collapse: "timestamp:6",
       });
 
       const cdxRecentParams = new URLSearchParams({
         url: normalizedTargetUrl,
         output: "json",
-        limit: "-5",
+        limit: `-${WAYBACK_RECENT_CDX_LIMIT}`,
+        collapse: "timestamp:6",
       });
 
       const [availRes, earliestRes, recentRes] = await Promise.all([
@@ -191,7 +215,7 @@ export async function fetchWaybackProofBundle(
       }
 
       return {
-        closest: parseWaybackAvailable(availRes.data),
+        closest: parseWaybackAvailable(availRes.data, normalizedTargetUrl),
         earliestCaptures: parseCdxJsonRows(earliestRes.data),
         recentCaptures: parseCdxJsonRows(recentRes.data),
       };

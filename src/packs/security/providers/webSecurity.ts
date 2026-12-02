@@ -11,7 +11,7 @@ const MDN_ANALYZE_URL = "https://observatory-api.mdn.mozilla.net/api/v2/analyze"
 const CF_DOH_URL = "https://cloudflare-dns.com/dns-query";
 const MAX_MDN_RESPONSE_BYTES = 256 * 1024;
 const MAX_DOH_RESPONSE_BYTES = 64 * 1024;
-const MDN_TIMEOUT_MS = 6500;
+const MDN_TIMEOUT_MS = 9500;
 
 interface DohAnswer {
   name?: unknown;
@@ -33,6 +33,10 @@ export interface ObservatoryTestEntry {
   expectation: string | null;
   scoreModifier: number;
   data: unknown;
+  maxAge?: number | null;
+  includeSubDomains?: boolean | null;
+  preload?: boolean | null;
+  preloaded?: boolean | null;
 }
 
 export interface ObservatoryHistoryPoint {
@@ -257,7 +261,16 @@ export function parseMdnAnalyzePayload(
         typeof entry.score_modifier === "number" && Number.isFinite(entry.score_modifier)
           ? entry.score_modifier
           : 0,
-      data: entry.data ?? null,
+      // Retain raw test data only for HSTS header fallback; omit verbose SRI/cookie/CSP maps from cache
+      data: key === "strict-transport-security" && typeof entry.data === "string" ? entry.data : null,
+      ...(typeof entry.max_age === "number" && Number.isFinite(entry.max_age) && entry.max_age >= 0
+        ? { maxAge: Math.round(entry.max_age) }
+        : {}),
+      ...(typeof entry.include_sub_domains === "boolean"
+        ? { includeSubDomains: entry.include_sub_domains }
+        : {}),
+      ...(typeof entry.preload === "boolean" ? { preload: entry.preload } : {}),
+      ...(typeof entry.preloaded === "boolean" ? { preloaded: entry.preloaded } : {}),
     };
   }
 
@@ -340,7 +353,7 @@ export async function fetchMdnObservatoryAnalyze(
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<MdnObservatoryResult> {
   const { value, cacheHit } = await withTwoTierCache<CachedMdnVal, MdnObservatoryData>({
-    key: `mdn:websec:v1:${domain}`,
+    key: `mdn:websec:v3:${domain}`,
     ttlMs: TTL_MS.NET_WEB_SECURITY_MDN,
     cache,
     waitUntil,
@@ -485,6 +498,29 @@ function checkDohStatus(res: DohResponse): { status: number; dnssecBogus: boolea
   }
   if (status === 2 && DNSSEC_BOGUS_RE.test(comment)) {
     return { status, dnssecBogus: true };
+  }
+  throw new UpstreamError("CF_DOH", "CF_DOH_SERVFAIL", `CF_DOH returned DNS Status ${status}`);
+}
+
+function checkOptionalTransportDohStatus(res: DohResponse): {
+  usable: boolean;
+  dnssecBogus: boolean;
+} {
+  const status = res.Status;
+  if (typeof status !== "number") {
+    throw new UpstreamError("CF_DOH", "CF_DOH_BAD_SCHEMA", "CF_DOH missing Status");
+  }
+  const comment = normalizeDohComment(res.Comment);
+  if (status === 0 || status === 3) {
+    return { usable: true, dnssecBogus: false };
+  }
+  if (status === 2 && DNSSEC_BOGUS_RE.test(comment)) {
+    return { usable: false, dnssecBogus: true };
+  }
+  // Authoritative GSLB/enterprise nameservers may return NOTIMP (4), REFUSED (5), or non-DNSSEC
+  // SERVFAIL (2) on optional _443._tcp TLSA (52) or HTTPS SVCB (65) while A/AAAA resolve cleanly.
+  if (status === 2 || status === 4 || status === 5) {
+    return { usable: false, dnssecBogus: false };
   }
   throw new UpstreamError("CF_DOH", "CF_DOH_SERVFAIL", `CF_DOH returned DNS Status ${status}`);
 }
@@ -643,6 +679,24 @@ export function parseHttpsSvcbAnswers(answers: readonly DohAnswer[]): ParsedHttp
   };
 }
 
+function buildCaaParentCandidates(domain: string, registrableDomain: string): string[] {
+  if (domain === registrableDomain) return [];
+  if (!domain.endsWith(`.${registrableDomain}`)) {
+    return [registrableDomain];
+  }
+  const intermediates: string[] = [];
+  let cur = domain;
+  while (true) {
+    const dotIdx = cur.indexOf(".");
+    if (dotIdx === -1) break;
+    cur = cur.slice(dotIdx + 1);
+    if (cur === registrableDomain || !cur.endsWith(`.${registrableDomain}`)) break;
+    intermediates.push(cur);
+  }
+  // Check up to 2 nearest intermediate zones before falling back to registrableDomain (<= 3 hops total)
+  return [...intermediates.slice(0, 2), registrableDomain];
+}
+
 export async function fetchWebSecurityDnsPosture(
   domain: string,
   registrableDomain: string,
@@ -653,7 +707,7 @@ export async function fetchWebSecurityDnsPosture(
   type CachedDnsVal = { status: "not_found" } | { status: "ok"; data: WebSecurityDnsData };
 
   const { value, cacheHit } = await withTwoTierCache<CachedDnsVal>({
-    key: `doh:websec:v1:${domain}`,
+    key: `doh:websec:v3:${domain}`,
     ttlMs: TTL_MS.NET_WEB_SECURITY_DNS,
     cache,
     waitUntil,
@@ -670,8 +724,8 @@ export async function fetchWebSecurityDnsPosture(
       const chkA = checkDohStatus(resA);
       const chkAAAA = checkDohStatus(resAAAA);
       const chkCaa = checkDohStatus(resCaa);
-      const chkHttps = checkDohStatus(resHttps);
-      const chkTlsa = checkDohStatus(resTlsa);
+      const chkHttps = checkOptionalTransportDohStatus(resHttps);
+      const chkTlsa = checkOptionalTransportDohStatus(resTlsa);
 
       let dnssecBogus =
         chkA.dnssecBogus ||
@@ -696,32 +750,44 @@ export async function fetchWebSecurityDnsPosture(
       );
       let caa = parseCaaAnswers(directCaaAnswers, false);
 
-      // RFC 8659 §3 tree-climbing fallback to registrable organizational domain
+      // RFC 8659 §3 label-by-label tree-climbing fallback up to registrable organizational domain
       if (!caa.present && domain !== registrableDomain) {
-        const resParentCaa = await queryDohRecord(registrableDomain, "257", fetchImpl);
-        const chkParentCaa = checkDohStatus(resParentCaa);
-        dnssecBogus = dnssecBogus || chkParentCaa.dnssecBogus;
-        const parentAnswers = (Array.isArray(resParentCaa.Answer) ? resParentCaa.Answer : []).filter(
-          (a) => a.type === 257,
-        );
-        const parentParsed = parseCaaAnswers(parentAnswers, true);
-        if (parentParsed.present) {
-          caa = parentParsed;
+        for (const parentZone of buildCaaParentCandidates(domain, registrableDomain)) {
+          const resParentCaa = await queryDohRecord(parentZone, "257", fetchImpl);
+          const chkParentCaa = checkDohStatus(resParentCaa);
+          dnssecBogus = dnssecBogus || chkParentCaa.dnssecBogus;
+          const parentAnswers = (
+            Array.isArray(resParentCaa.Answer) ? resParentCaa.Answer : []
+          ).filter((a) => a.type === 257);
+          const parentParsed = parseCaaAnswers(parentAnswers, true);
+          if (parentParsed.present) {
+            caa = parentParsed;
+            break;
+          }
         }
       }
 
-      const httpsSvcb = parseHttpsSvcbAnswers(Array.isArray(resHttps.Answer) ? resHttps.Answer : []);
+      const httpsSvcb = chkHttps.usable
+        ? parseHttpsSvcbAnswers(Array.isArray(resHttps.Answer) ? resHttps.Answer : [])
+        : {
+            present: false,
+            http3Supported: false,
+            http2Supported: false,
+            echAdvertised: false,
+          };
 
-      const tlsaAnswers = (Array.isArray(resTlsa.Answer) ? resTlsa.Answer : []).filter(
-        (a) => a.type === 52 && typeof a.data === "string" && a.data.trim().length > 0,
-      );
+      const tlsaAnswers = chkTlsa.usable
+        ? (Array.isArray(resTlsa.Answer) ? resTlsa.Answer : []).filter(
+            (a) => a.type === 52 && typeof a.data === "string" && a.data.trim().length > 0,
+          )
+        : [];
       const tlsaPresent = tlsaAnswers.length > 0;
-      const tlsaDnssecBacked = Boolean(resTlsa.AD);
+      const tlsaDnssecBacked = chkTlsa.usable ? Boolean(resTlsa.AD) : false;
 
       return {
         status: "ok",
         data: {
-          dnssecValidated: Boolean(resA.AD || resAAAA.AD),
+          dnssecValidated: !dnssecBogus && Boolean(resA.AD || resAAAA.AD),
           dnssecBogus,
           resolvesAOrAaaa: aRecords.length > 0 || aaaaRecords.length > 0,
           ipv6Supported: aaaaRecords.length > 0,

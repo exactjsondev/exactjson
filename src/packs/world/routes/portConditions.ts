@@ -44,7 +44,7 @@ export function createPortConditionsHandler(deps: PortConditionsDeps = {}) {
       return c.json(
         {
           error: "PORT_NOT_FOUND",
-          message: `Unrecognized port '${input.rawPort}'. Pass a supported 5-letter UN/LOCODE (e.g., NLRTM, SGSIN, CNSHA, USNYC, USLAX, DEHAM, AEJEA) or pass explicit marine approach coordinates ('lat' and 'lon'). Payment was not settled.`,
+          message: `Unrecognized port '${input.rawPort}'. Pass a supported 5-letter UN/LOCODE (e.g., NLRTM, SGSIN, CNSHA, USNYC, USLAX, DEHAM, KRPUS) or pass explicit marine approach coordinates ('lat' and 'lon'). Payment was not settled.`,
         },
         404,
       );

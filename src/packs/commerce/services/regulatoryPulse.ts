@@ -57,9 +57,11 @@ export function parseRegulatoryPulseInput(raw: {
   }
 
   let agencySlug: string | null = null;
+  let agencyIsKnownAlias = false;
   if (raw.agency !== undefined && raw.agency.trim().length > 0) {
     const lowered = raw.agency.trim().toLowerCase();
-    const mapped = Object.hasOwn(AGENCY_ALIASES, lowered) ? AGENCY_ALIASES[lowered]! : lowered;
+    agencyIsKnownAlias = Object.hasOwn(AGENCY_ALIASES, lowered);
+    const mapped = agencyIsKnownAlias ? AGENCY_ALIASES[lowered]! : lowered;
     if (!AGENCY_SLUG_RE.test(mapped) || mapped.includes("--")) {
       return {
         ok: false,
@@ -120,7 +122,7 @@ export function parseRegulatoryPulseInput(raw: {
 
   return {
     ok: true,
-    value: { query, agencySlug, docType, significantOnly, limit },
+    value: { query, agencySlug, agencyIsKnownAlias, docType, significantOnly, limit },
   };
 }
 

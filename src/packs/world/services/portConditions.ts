@@ -106,6 +106,15 @@ export function parsePortConditionsInput(query: {
 }
 
 const MS_TO_KNOTS = 1.943844;
+const MAX_HARBOR_TELEMETRY_AGE_MS = 3 * 3_600_000;
+const MAX_CLOCK_SKEW_MS = 10 * 60_000;
+
+function isTelemetryFresh(observedIso: string, nowMs: number): boolean {
+  const obsMs = Date.parse(observedIso);
+  if (!Number.isFinite(obsMs)) return false;
+  const ageMs = nowMs - obsMs;
+  return ageMs >= -MAX_CLOCK_SKEW_MS && ageMs <= MAX_HARBOR_TELEMETRY_AGE_MS;
+}
 
 function msToKnots(ms: number | null): number | null {
   if (ms === null) return null;
@@ -156,15 +165,25 @@ export function computePortConditions(
   let risk = 0;
   const flags: string[] = [];
 
-  // Prefer live buoy wave height when fresh, else MET Norway Oceanforecast
-  const effectiveWaveM = buoy?.waveHeightM ?? marine.waveHeightM;
+  // Enforce 3-hour freshness ceiling so stalled NDBC buoys or tide gauges never mask live storm forecasts
+  const freshBuoy = buoy && isTelemetryFresh(buoy.observedAtUtc, nowMs) ? buoy : null;
+  if (buoy !== null && freshBuoy === null) {
+    flags.push("STALE_BUOY_TELEMETRY_IGNORED");
+  }
+  const freshTide = tide && isTelemetryFresh(tide.observedAtUtc, nowMs) ? tide : null;
+  if (tide !== null && freshTide === null) {
+    flags.push("STALE_TIDE_TELEMETRY_IGNORED");
+  }
+
+  // Prefer live buoy wave height when fresh, else MET Norway / NOAA WW3 ocean forecast
+  const effectiveWaveM = freshBuoy?.waveHeightM ?? marine.waveHeightM;
   const maxWave24hM =
     marine.maxWaveHeight24hM !== null && effectiveWaveM !== null
       ? Math.max(marine.maxWaveHeight24hM, effectiveWaveM)
       : (marine.maxWaveHeight24hM ?? effectiveWaveM);
 
-  const windSpeedKt = msToKnots(buoy?.windSpeedMs ?? marine.windSpeedMs);
-  const windGustKt = msToKnots(buoy?.windGustMs ?? marine.windGustMs);
+  const windSpeedKt = msToKnots(freshBuoy?.windSpeedMs ?? marine.windSpeedMs);
+  const windGustKt = msToKnots(freshBuoy?.windGustMs ?? marine.windGustMs);
   const maxGust24hKt = msToKnots(marine.maxWindGust24hMs);
   const currentSpeedKt = msToKnots(marine.currentSpeedMs);
 
@@ -233,8 +252,8 @@ export function computePortConditions(
   }
 
   const sources = [marine.waveModelSource, "met_norway_locationforecast"];
-  if (tide !== null) sources.push("noaa_coops_tides");
-  if (buoy !== null) sources.push("noaa_ndbc_buoy");
+  if (freshTide !== null) sources.push("noaa_coops_tides");
+  if (freshBuoy !== null) sources.push("noaa_ndbc_buoy");
 
   return {
     port: target.port
@@ -256,14 +275,15 @@ export function computePortConditions(
     port_risk_score: riskScore,
     risk_tier: riskTier,
     crane_operations_clear: checkGust !== null && checkGust < 38,
-    pilot_boarding_clear: effectiveWaveM !== null && effectiveWaveM < 2.5,
+    pilot_boarding_clear:
+      effectiveWaveM !== null && effectiveWaveM < 2.5 && checkGust !== null && checkGust < 38,
     flags,
     sea_state: {
       significant_wave_height_m: effectiveWaveM !== null ? roundTo(effectiveWaveM, 2) : null,
       max_wave_height_24h_m: maxWave24hM !== null ? roundTo(maxWave24hM, 2) : null,
       swell_period_sec:
-        (buoy?.dominantWavePeriodSec ?? marine.swellMeanPeriodSec) !== null
-          ? roundTo((buoy?.dominantWavePeriodSec ?? marine.swellMeanPeriodSec)!, 1)
+        (freshBuoy?.dominantWavePeriodSec ?? marine.swellMeanPeriodSec) !== null
+          ? roundTo((freshBuoy?.dominantWavePeriodSec ?? marine.swellMeanPeriodSec)!, 1)
           : null,
       wave_from_direction_deg:
         marine.waveFromDirectionDeg !== null ? roundTo(marine.waveFromDirectionDeg, 0) : null,
@@ -273,8 +293,8 @@ export function computePortConditions(
       current_to_direction_deg:
         marine.currentToDirectionDeg !== null ? roundTo(marine.currentToDirectionDeg, 0) : null,
       sea_surface_temp_c:
-        (buoy?.waterTempC ?? marine.seaTemperatureC) !== null
-          ? roundTo((buoy?.waterTempC ?? marine.seaTemperatureC)!, 1)
+        (freshBuoy?.waterTempC ?? marine.seaTemperatureC) !== null
+          ? roundTo((freshBuoy?.waterTempC ?? marine.seaTemperatureC)!, 1)
           : null,
     },
     wind_and_visibility: {
@@ -285,29 +305,29 @@ export function computePortConditions(
         marine.windFromDirectionDeg !== null ? roundTo(marine.windFromDirectionDeg, 0) : null,
       beaufort_number: beaufort,
       sea_level_pressure_hpa:
-        (buoy?.pressureHpa ?? marine.airPressureHpa) !== null
-          ? roundTo((buoy?.pressureHpa ?? marine.airPressureHpa)!, 1)
+        (freshBuoy?.pressureHpa ?? marine.airPressureHpa) !== null
+          ? roundTo((freshBuoy?.pressureHpa ?? marine.airPressureHpa)!, 1)
           : null,
       fog_area_fraction_pct:
         marine.fogAreaFractionPct !== null ? roundTo(marine.fogAreaFractionPct, 1) : null,
     },
     us_noaa_harbor_telemetry:
-      tide !== null || buoy !== null
+      freshTide !== null || freshBuoy !== null
         ? {
-            coops_tide: tide
+            coops_tide: freshTide
               ? {
-                  station_id: tide.stationId,
-                  station_name: tide.stationName,
-                  observed_at: tide.observedAtUtc,
-                  water_level_mllw_m: tide.waterLevelMllwMeters,
+                  station_id: freshTide.stationId,
+                  station_name: freshTide.stationName,
+                  observed_at: freshTide.observedAtUtc,
+                  water_level_mllw_m: freshTide.waterLevelMllwMeters,
                 }
               : null,
-            ndbc_buoy: buoy
+            ndbc_buoy: freshBuoy
               ? {
-                  buoy_id: buoy.buoyId,
-                  observed_at: buoy.observedAtUtc,
-                  wave_height_m: buoy.waveHeightM,
-                  dominant_period_sec: buoy.dominantWavePeriodSec,
+                  buoy_id: freshBuoy.buoyId,
+                  observed_at: freshBuoy.observedAtUtc,
+                  wave_height_m: freshBuoy.waveHeightM,
+                  dominant_period_sec: freshBuoy.dominantWavePeriodSec,
                 }
               : null,
           }

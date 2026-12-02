@@ -18,7 +18,35 @@ export type InflationRegime =
   | "HIGH_STRESS"
   | "UNREPORTED";
 
-const RESERVE_ISSUER_CURRENCIES = new Set(["USD", "EUR", "JPY", "GBP", "CHF"]);
+// Sovereign central-bank issuers of global reserve currencies (US, JP, GB, CH + Eurozone member states);
+// excludes dollarized/EUR-adopting territories (e.g., EC, SV, ME, XK) that cannot print their anchor currency.
+const RESERVE_ISSUER_ALPHA2 = new Set([
+  "US",
+  "JP",
+  "GB",
+  "CH",
+  "AT",
+  "BE",
+  "BG",
+  "CY",
+  "DE",
+  "EE",
+  "ES",
+  "FI",
+  "FR",
+  "GR",
+  "HR",
+  "IE",
+  "IT",
+  "LT",
+  "LU",
+  "LV",
+  "MT",
+  "NL",
+  "PT",
+  "SI",
+  "SK",
+]);
 
 export function parseCountryRiskInput(raw: string | undefined): ValidationResult<StaticCountry> {
   if (!raw?.trim()) {
@@ -125,7 +153,7 @@ export function computeCountryRisk(
     flags.push("WIDE_CURRENT_ACCOUNT_DEFICIT");
   }
 
-  const isReserveIssuer = RESERVE_ISSUER_CURRENCIES.has(country.currencyCode);
+  const isReserveIssuer = RESERVE_ISSUER_ALPHA2.has(country.alpha2);
   let bufferAdequacy: ExternalBufferAdequacy = "UNREPORTED";
   if (isReserveIssuer) {
     bufferAdequacy = "RESERVE_CURRENCY_ISSUER";
