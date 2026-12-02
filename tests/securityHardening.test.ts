@@ -12,6 +12,7 @@ import { EVM_CHAINS } from "../src/lib/validation";
 import {
   clearServiceControlCache,
   getServiceControlState,
+  MAX_UNPAUSED_STALE_MS,
   setServicePaused,
 } from "../src/middleware/serviceControl";
 import {
@@ -400,48 +401,112 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
     expect(readCalls).toBe(1);
 
     // Once cache expires and D1 recovers, isolate resumes cleanly without stale paused lock-in
+    const t0 = 1_760_000_000_000;
     failReads = false;
     cache.delete("service_control:state");
-    const recovered = await getServiceControlState(coldDb, cache, false);
+    const recovered = await getServiceControlState(coldDb, cache, { nowMs: t0 });
     expect(recovered.paused).toBe(false);
     expect(recovered.unavailable).toBeUndefined();
     expect(readCalls).toBe(2);
 
-    // Mainnet without DB binding fails closed with 503 SERVICE_CONTROL_UNAVAILABLE
+    // Transient D1 blip within MAX_UNPAUSED_STALE_MS preserves recent unpaused state
+    failReads = true;
+    const transientBlip = await getServiceControlState(coldDb, cache, { nowMs: t0 + 20_000 });
+    expect(transientBlip.paused).toBe(false);
+    expect(transientBlip.unavailable).toBeUndefined();
+    expect(readCalls).toBe(3);
+
+    // Prolonged D1 outage past MAX_UNPAUSED_STALE_MS fails closed into unavailable state
+    const expiredFallback = await getServiceControlState(coldDb, cache, {
+      nowMs: t0 + MAX_UNPAUSED_STALE_MS + 1,
+    });
+    expect(expiredFallback.paused).toBe(true);
+    expect(expiredFallback.unavailable).toBe(true);
+    expect(readCalls).toBe(4);
+
+    // Active operator pause remains fail-closed indefinitely even past MAX_UNPAUSED_STALE_MS
+    const pausedDb = {
+      prepare() {
+        return {
+          bind() {
+            return this;
+          },
+          async run() {
+            return { meta: { changes: 1 } };
+          },
+          async first() {
+            throw new Error("D1 unreachable");
+          },
+        };
+      },
+    } as unknown as D1Database;
+    const pausedCache = new BoundedTtlCache(10);
+    await setServicePaused(pausedDb, true, pausedCache, t0);
+    const longOutagePaused = await getServiceControlState(pausedDb, pausedCache, {
+      nowMs: t0 + MAX_UNPAUSED_STALE_MS * 5,
+    });
+    expect(longOutagePaused.paused).toBe(true);
+    expect(longOutagePaused.unavailable).toBeUndefined();
+
+    // Mainnet without DB binding fails closed with 503 SERVICE_CONTROL_UNAVAILABLE on /v1/* and 503 degraded on /health
     clearServiceControlCache();
+    const mainnetNoDbEnv = {
+      APP_ENV: "mainnet",
+      X402_NETWORK: "eip155:8453",
+      X402_PAY_TO: "0x1111111111111111111111111111111111111111",
+      PUBLIC_BASE_URL: "https://exactjson.com",
+    } as Env;
     const mainnetNoDbRes = await app.request(
       "http://localhost:8787/v1/perps/snapshot?coin=BTC",
       {},
-      {
-        APP_ENV: "mainnet",
-        X402_NETWORK: "eip155:8453",
-        X402_PAY_TO: "0x1111111111111111111111111111111111111111",
-        PUBLIC_BASE_URL: "https://exactjson.com",
-      } as Env,
+      mainnetNoDbEnv,
     );
     expect(mainnetNoDbRes.status).toBe(503);
     expect(((await mainnetNoDbRes.json()) as { error: string }).error).toBe(
       "SERVICE_CONTROL_UNAVAILABLE",
     );
 
-    // Cold-isolate D1 failure on /v1/* returns 503 SERVICE_CONTROL_UNAVAILABLE
+    const mainnetHealthNoDb = await app.request(
+      "http://localhost:8787/health",
+      {},
+      mainnetNoDbEnv,
+    );
+    expect(mainnetHealthNoDb.status).toBe(503);
+    expect(mainnetHealthNoDb.headers.get("cache-control")).toBe("no-store");
+    expect(await mainnetHealthNoDb.json()).toMatchObject({
+      status: "degraded",
+      paused: true,
+      unavailable: true,
+    });
+
+    // Cold-isolate D1 failure returns 503 SERVICE_CONTROL_UNAVAILABLE on /v1/* and 503 degraded on /health
     clearServiceControlCache();
     failReads = true;
+    const coldEnv = {
+      APP_ENV: "testnet",
+      X402_NETWORK: "eip155:84532",
+      X402_PAY_TO: "0x1111111111111111111111111111111111111111",
+      PUBLIC_BASE_URL: "https://exactjson.com",
+      DB: coldDb,
+    } as Env;
     const coldRouteRes = await app.request(
       "http://localhost:8787/v1/perps/snapshot?coin=BTC",
       {},
-      {
-        APP_ENV: "testnet",
-        X402_NETWORK: "eip155:84532",
-        X402_PAY_TO: "0x1111111111111111111111111111111111111111",
-        PUBLIC_BASE_URL: "https://exactjson.com",
-        DB: coldDb,
-      } as Env,
+      coldEnv,
     );
     expect(coldRouteRes.status).toBe(503);
     expect(((await coldRouteRes.json()) as { error: string }).error).toBe(
       "SERVICE_CONTROL_UNAVAILABLE",
     );
+
+    clearServiceControlCache();
+    const coldHealthRes = await app.request("http://localhost:8787/health", {}, coldEnv);
+    expect(coldHealthRes.status).toBe(503);
+    expect(await coldHealthRes.json()).toMatchObject({
+      status: "degraded",
+      paused: true,
+      unavailable: true,
+    });
     clearServiceControlCache();
   });
 
@@ -530,8 +595,11 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
     ).rejects.toMatchObject({ code: "WORLDBANK_BAD_SCHEMA" });
     expect(riskCache.size).toBe(0);
 
-    // GeckoTerminal: empty HTTP 200 object without data throws GECKOTERMINAL_BAD_PAYLOAD
+    // GeckoTerminal: empty HTTP 200 object without data or attributes throws GECKOTERMINAL_BAD_PAYLOAD
     expect(() => parseGeckoTerminalToken({})).toThrow(UpstreamError);
+    expect(() => parseGeckoTerminalToken({ data: {} })).toThrow(UpstreamError);
+    expect(() => parseGeckoTerminalToken({ data: { attributes: null } })).toThrow(UpstreamError);
+    expect(() => parseGeckoTerminalToken({ data: { attributes: [] } })).toThrow(UpstreamError);
   });
 
   it("emits baseline security headers, no-store on 404, escaped markdown 404, and strips at most one trailing slash", async () => {

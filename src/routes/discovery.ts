@@ -127,16 +127,24 @@ export async function indexHandler(c: Context<AppBindings>) {
 }
 
 export async function healthHandler(c: Context<AppBindings>) {
-  const control = await getServiceControlState(c.env.DB);
+  const mainnetMissingDb = c.env.APP_ENV === "mainnet" && !c.env.DB;
+  const control = mainnetMissingDb
+    ? { paused: true, updated_at: null, unavailable: true }
+    : await getServiceControlState(c.env.DB);
+  const isUnavailable = Boolean(control.unavailable);
   c.header("Cache-Control", "no-store");
-  return c.json({
-    status: "ok",
-    service: SERVICE_NAME,
-    env: c.env.APP_ENV || "testnet",
-    network: c.env.X402_NETWORK || "eip155:84532",
-    version: SERVICE_VERSION,
-    paused: control.paused,
-  });
+  return c.json(
+    {
+      status: isUnavailable ? "degraded" : "ok",
+      service: SERVICE_NAME,
+      env: c.env.APP_ENV || "testnet",
+      network: c.env.X402_NETWORK || "eip155:84532",
+      version: SERVICE_VERSION,
+      paused: control.paused,
+      ...(isUnavailable ? { unavailable: true } : {}),
+    },
+    isUnavailable ? 503 : 200,
+  );
 }
 
 export function wellKnownX402Handler(c: Context<AppBindings>) {

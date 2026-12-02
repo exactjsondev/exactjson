@@ -4,6 +4,7 @@ import { type BoundedTtlCache, isolateCache, TTL_MS } from "../lib/cache";
 import type { AppBindings } from "../types";
 
 const PAUSE_CACHE_KEY = "service_control:state";
+export const MAX_UNPAUSED_STALE_MS = 60_000;
 
 export interface ServiceControlState {
   paused: boolean;
@@ -14,10 +15,30 @@ export interface ServiceControlState {
 export interface GetServiceControlOptions {
   bypassCache?: boolean;
   throwOnError?: boolean;
+  nowMs?: number;
 }
 
-const lastKnownStateByCache = new WeakMap<BoundedTtlCache, ServiceControlState>();
+interface LastKnownControlEntry {
+  state: ServiceControlState;
+  recordedAtMs: number;
+}
+
+const lastKnownStateByCache = new WeakMap<BoundedTtlCache, LastKnownControlEntry>();
 const inFlightControlReads = new WeakMap<BoundedTtlCache, Promise<ServiceControlState>>();
+
+function resolveFallbackControlState(
+  cache: BoundedTtlCache,
+  nowMs: number,
+): ServiceControlState {
+  const lastKnown = lastKnownStateByCache.get(cache);
+  if (lastKnown) {
+    // Keep active operator pauses fail-closed indefinitely; cap unpaused fallback to MAX_UNPAUSED_STALE_MS
+    if (lastKnown.state.paused || nowMs - lastKnown.recordedAtMs <= MAX_UNPAUSED_STALE_MS) {
+      return lastKnown.state;
+    }
+  }
+  return { paused: true, updated_at: null, unavailable: true };
+}
 
 export async function getServiceControlState(
   db: D1Database | undefined,
@@ -32,9 +53,13 @@ export async function getServiceControlState(
     typeof bypassCacheOrOptions === "boolean"
       ? false
       : Boolean(bypassCacheOrOptions.throwOnError);
+  const nowMs =
+    typeof bypassCacheOrOptions === "object" && bypassCacheOrOptions.nowMs !== undefined
+      ? bypassCacheOrOptions.nowMs
+      : Date.now();
 
   if (!bypassCache) {
-    const cached = cache.get<ServiceControlState>(PAUSE_CACHE_KEY);
+    const cached = cache.get<ServiceControlState>(PAUSE_CACHE_KEY, nowMs);
     if (cached.hit) {
       return cached.value;
     }
@@ -51,11 +76,7 @@ export async function getServiceControlState(
         return await existingFlight;
       } catch (err) {
         if (throwOnError) throw err;
-        const lastKnown = lastKnownStateByCache.get(cache);
-        if (lastKnown) {
-          return lastKnown;
-        }
-        return { paused: true, updated_at: null, unavailable: true };
+        return resolveFallbackControlState(cache, nowMs);
       }
     }
   }
@@ -71,8 +92,8 @@ export async function getServiceControlState(
       updated_at: row?.updated_at ?? null,
     };
 
-    cache.set(PAUSE_CACHE_KEY, state, TTL_MS.PAUSE_STATE);
-    lastKnownStateByCache.set(cache, state);
+    cache.set(PAUSE_CACHE_KEY, state, TTL_MS.PAUSE_STATE, nowMs);
+    lastKnownStateByCache.set(cache, { state, recordedAtMs: nowMs });
     return state;
   })();
 
@@ -86,19 +107,10 @@ export async function getServiceControlState(
     if (throwOnError) {
       throw err;
     }
-    // Preserve last known state on transient D1 blips; fail closed on cold isolates where pause state is unknown
-    const lastKnown = lastKnownStateByCache.get(cache);
-    if (lastKnown) {
-      cache.set(PAUSE_CACHE_KEY, lastKnown, TTL_MS.PAUSE_STATE);
-      return lastKnown;
-    }
-    const unavailableState: ServiceControlState = {
-      paused: true,
-      updated_at: null,
-      unavailable: true,
-    };
-    cache.set(PAUSE_CACHE_KEY, unavailableState, TTL_MS.PAUSE_STATE);
-    return unavailableState;
+    // Preserve recent last-known state on transient D1 blips; fail closed once stale or on cold isolates
+    const fallbackState = resolveFallbackControlState(cache, nowMs);
+    cache.set(PAUSE_CACHE_KEY, fallbackState, TTL_MS.PAUSE_STATE, nowMs);
+    return fallbackState;
   } finally {
     if (!bypassCache && inFlightControlReads.get(cache) === readPromise) {
       inFlightControlReads.delete(cache);
@@ -110,8 +122,9 @@ export async function setServicePaused(
   db: D1Database,
   paused: boolean,
   cache: BoundedTtlCache = isolateCache,
+  nowMs: number = Date.now(),
 ): Promise<ServiceControlState> {
-  const updatedAt = new Date().toISOString();
+  const updatedAt = new Date(nowMs).toISOString();
   const pausedInt = paused ? 1 : 0;
 
   await db
@@ -124,8 +137,8 @@ export async function setServicePaused(
     .run();
 
   const nextState: ServiceControlState = { paused, updated_at: updatedAt };
-  cache.set(PAUSE_CACHE_KEY, nextState, TTL_MS.PAUSE_STATE);
-  lastKnownStateByCache.set(cache, nextState);
+  cache.set(PAUSE_CACHE_KEY, nextState, TTL_MS.PAUSE_STATE, nowMs);
+  lastKnownStateByCache.set(cache, { state: nextState, recordedAtMs: nowMs });
   return nextState;
 }
 
