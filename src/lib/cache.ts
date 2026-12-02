@@ -17,9 +17,7 @@ export const TTL_MS = {
   DERIBIT_OPTIONS: 30_000,
   MACRO_TREASURY: 1_800_000, // 30 min (daily official US Treasury release)
   MACRO_NYFED: 1_800_000, // 30 min (daily official NY Fed release)
-  PAUSE_STATE: 15_000, // 15s (immediately invalidated on Start/Stop toggle)
-  DASHBOARD_OVERVIEW: 60_000, // 60s overview aggregate cache to protect D1 free-tier read quota
-  DASHBOARD_REQUESTS: 60_000, // 60s recent requests cache to protect D1 free-tier read quota
+  PAUSE_STATE: 15_000, // 15s (service_control.paused cache across edge isolates)
   OSS_PACKAGE_AUDIT: 600_000, // 10 min
   OSS_RUNTIME_EOL: 43_200_000, // 12 hr
   SEC_CVE_DETAIL: 1_800_000, // 30 min

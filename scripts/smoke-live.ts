@@ -218,20 +218,17 @@ async function main() {
   );
 
   results.push(
-    await runCheck("Dashboard auth boundary & strict CSP", async () => {
+    await runCheck("Retired dashboard routes return 404", async () => {
       const apiRes = await fetch(`${baseUrl}/dashboard/api/overview`, {
         signal: AbortSignal.timeout(10_000),
       });
-      assert(apiRes.status === 401, `Expected 401 on unauth /dashboard/api/overview, got ${apiRes.status}`);
+      assert(apiRes.status === 404, `Expected 404 on /dashboard/api/overview, got ${apiRes.status}`);
 
       const htmlRes = await fetch(`${baseUrl}/dashboard`, {
         signal: AbortSignal.timeout(10_000),
       });
-      assert(htmlRes.status === 200, `Expected 200 on /dashboard, got ${htmlRes.status}`);
-      const csp = htmlRes.headers.get("content-security-policy") ?? "";
-      assert(csp.includes("script-src 'self'"), `Expected strict script-src 'self', got: ${csp}`);
-      assert(!csp.includes("script-src 'self' 'unsafe-inline'"), "Dashboard CSP still allows unsafe-inline scripts");
-      return "401 auth gate + strict script-src 'self' ok";
+      assert(htmlRes.status === 404, `Expected 404 on /dashboard, got ${htmlRes.status}`);
+      return "404 on /dashboard and /dashboard/api/overview ok";
     })
   );
 

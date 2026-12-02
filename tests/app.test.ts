@@ -4,7 +4,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { DISCLAIMER, getEndpointById, getEndpointByPath } from "../src/config/catalog";
 import app, { pruneOldChallengedRequests } from "../src/index";
 import { isolateCache } from "../src/lib/cache";
-import { clearServiceControlCache } from "../src/middleware/serviceControl";
+import {
+  clearServiceControlCache,
+  getServiceControlState,
+  setServicePaused,
+} from "../src/middleware/serviceControl";
 import { classifyOutcome, extractTelemetryError } from "../src/middleware/telemetry";
 import { classifyFacilitatorInitError } from "../src/middleware/x402";
 import { renderNotFoundHtml, renderPaywallHtml } from "../src/routes/landingHtml";
@@ -64,7 +68,6 @@ function makeEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
     X402_NETWORK: "eip155:84532",
     X402_PAY_TO: "0x1111111111111111111111111111111111111111",
     PUBLIC_BASE_URL: "",
-    DASHBOARD_TOKEN: "test-secret-dashboard-token-1234567890",
     DB: db,
     ...overrides,
   };
@@ -353,8 +356,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     const robotsTxt = await robotsRes.text();
     expect(robotsTxt).toContain("Content-Signal: search=yes, ai-input=yes");
     expect(robotsTxt).toContain("Sitemap: http://localhost:8787/sitemap.xml");
-    expect(robotsTxt).toContain("Disallow: /dashboard");
-    expect(robotsTxt).toContain("Disallow: /dashboard/");
+    expect(robotsTxt).not.toContain("/dashboard");
 
     // RFC 9116 /.well-known/security.txt
     const securityTxtRes = await app.request(
@@ -828,63 +830,23 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(signedHeadRes.headers.get("allow")).toBe("GET, HEAD, OPTIONS");
   });
 
-  it("keeps /dashboard/api/* strictly same-origin and toggles 503 pause gate before x402", async () => {
+  it("returns 404 on retired /dashboard routes and enforces 503 pause gate before x402", async () => {
     const { db, insertedRows } = createMockDb(false);
     const env = makeEnv(db);
 
-    const unauth = await app.request("http://localhost:8787/dashboard/api/overview", {}, env);
-    expect(unauth.status).toBe(401);
-    expect(unauth.headers.get("access-control-allow-origin")).toBeNull();
-    expect(unauth.headers.get("cache-control")).toBe("no-store");
-    expect(unauth.headers.get("x-content-type-options")).toBe("nosniff");
+    const retiredHtml = await app.request("http://localhost:8787/dashboard", {}, env);
+    expect(retiredHtml.status).toBe(404);
+    expect(retiredHtml.headers.get("cache-control")).toBe("no-store");
+    expect(retiredHtml.headers.get("x-content-type-options")).toBe("nosniff");
 
-    const pauseRes = await app.request(
-      "http://localhost:8787/dashboard/api/control",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${env.DASHBOARD_TOKEN}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ paused: true }),
-      },
-      env,
-    );
-    expect(pauseRes.status).toBe(200);
-    expect(((await pauseRes.json()) as { paused: boolean }).paused).toBe(true);
+    const retiredApi = await app.request("http://localhost:8787/dashboard/api/overview", {}, env);
+    expect(retiredApi.status).toBe(404);
+    expect(retiredApi.headers.get("access-control-allow-origin")).toBeNull();
+    expect(retiredApi.headers.get("cache-control")).toBe("no-store");
+    expect(retiredApi.headers.get("x-content-type-options")).toBe("nosniff");
 
-    // JSON null / array body must return 400 INVALID_PAYLOAD (never crash with 500)
-    const nullBodyRes = await app.request(
-      "http://localhost:8787/dashboard/api/control",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${env.DASHBOARD_TOKEN}`,
-          "Content-Type": "application/json",
-        },
-        body: "null",
-      },
-      env,
-    );
-    expect(nullBodyRes.status).toBe(400);
-    expect(((await nullBodyRes.json()) as { error: string }).error).toBe("INVALID_PAYLOAD");
-
-    // Oversized JSON body on /dashboard/api/control must return 413 PAYLOAD_TOO_LARGE
-    const hugeControlBody = JSON.stringify({ paused: false, pad: "x".repeat(5000) });
-    const hugeControlRes = await app.request(
-      "http://localhost:8787/dashboard/api/control",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${env.DASHBOARD_TOKEN}`,
-          "Content-Type": "application/json",
-        },
-        body: hugeControlBody,
-      },
-      env,
-    );
-    expect(hugeControlRes.status).toBe(413);
-    expect(((await hugeControlRes.json()) as { error: string }).error).toBe("PAYLOAD_TOO_LARGE");
+    const pausedState = await setServicePaused(db, true);
+    expect(pausedState.paused).toBe(true);
 
     const blocked = await app.request("http://localhost:8787/v1/perps/snapshot?coin=BTC", {}, env);
     expect(blocked.status).toBe(503);
@@ -907,18 +869,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(insertedRows.length).toBe(0);
 
     // Signed HEAD /v1/* while live returns 405 HEAD_PAYMENT_NOT_ALLOWED without writing to D1
-    await app.request(
-      "http://localhost:8787/dashboard/api/control",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${env.DASHBOARD_TOKEN}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ paused: false }),
-      },
-      env,
-    );
+    await setServicePaused(db, false);
     const signedHead = await app.request(
       "http://localhost:8787/v1/perps/snapshot?coin=BTC",
       {
@@ -932,18 +883,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(insertedRows.length).toBe(0);
 
     // Re-pause for the remaining health & trailing-slash checks below
-    await app.request(
-      "http://localhost:8787/dashboard/api/control",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${env.DASHBOARD_TOKEN}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ paused: true }),
-      },
-      env,
-    );
+    await setServicePaused(db, true);
 
     const healthPaused = await app.request("http://localhost:8787/health", {}, env);
     expect(healthPaused.status).toBe(200);
@@ -1036,10 +976,10 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     ).toBe("FACILITATOR_INIT_TIMEOUT");
   });
 
-  it("includes verify_failed_count in /dashboard/api/overview and bypasses stale service_control cache on refresh=1 and /control", async () => {
+  it("bypasses stale service_control cache when bypassCache is requested", async () => {
     isolateCache.clear();
     let dbPaused = 0;
-    const overviewDb = {
+    const controlDb = {
       prepare(sql: string) {
         return {
           bind() {
@@ -1051,73 +991,23 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
             }
             return null as T;
           },
-          async all<T>() {
-            return {
-              results: [
-                {
-                  endpoint: "/v1/perps/snapshot",
-                  total_requests: 5,
-                  settled_count: 1,
-                  revenue_usd: 0.005,
-                  challenged_count: 2,
-                  verify_failed_count: 1,
-                  error_count: 1,
-                  sum_latency_ms: 500,
-                  avg_latency_ms: 100,
-                  total_requests_24h: 5,
-                  settled_count_24h: 1,
-                  revenue_usd_24h: 0.005,
-                  challenged_count_24h: 2,
-                  verify_failed_count_24h: 1,
-                  error_count_24h: 1,
-                  mcp_requests: 0,
-                  mcp_settled: 0,
-                  mcp_requests_24h: 0,
-                  mcp_settled_24h: 0,
-                },
-              ] as T[],
-            };
-          },
         };
       },
     } as unknown as D1Database;
 
-    const env = makeEnv(overviewDb);
-    const firstOverview = await app.request(
-      "http://localhost:8787/dashboard/api/overview",
-      { headers: { Authorization: `Bearer ${env.DASHBOARD_TOKEN}` } },
-      env,
-    );
-    expect(firstOverview.status).toBe(200);
-    const firstBody = (await firstOverview.json()) as {
-      control: { paused: boolean };
-      by_endpoint: Array<{ endpoint: string; verify_failed_count: number }>;
-    };
-    expect(firstBody.control.paused).toBe(false);
-    expect(firstBody.by_endpoint[0]?.verify_failed_count).toBe(1);
+    const initial = await getServiceControlState(controlDb, isolateCache, false);
+    expect(initial.paused).toBe(false);
 
-    // Simulate another isolate flipping service_control in D1 while this isolate's cache still has paused=false
+    // Simulate external D1 update while this isolate's 15s cache still holds paused=false
     dbPaused = 1;
+    const cached = await getServiceControlState(controlDb, isolateCache, false);
+    expect(cached.paused).toBe(false);
 
-    const controlRes = await app.request(
-      "http://localhost:8787/dashboard/api/control",
-      { headers: { Authorization: `Bearer ${env.DASHBOARD_TOKEN}` } },
-      env,
-    );
-    expect(controlRes.status).toBe(200);
-    expect(((await controlRes.json()) as { paused: boolean }).paused).toBe(true);
-
-    // Reset cache back to stale false and verify ?refresh=1 bypasses both overview and pause caches
-    isolateCache.set("service_control:state", { paused: false, updated_at: null }, 60_000);
-    const refreshedOverview = await app.request(
-      "http://localhost:8787/dashboard/api/overview?refresh=1",
-      { headers: { Authorization: `Bearer ${env.DASHBOARD_TOKEN}` } },
-      env,
-    );
-    expect(refreshedOverview.status).toBe(200);
-    expect(
-      ((await refreshedOverview.json()) as { control: { paused: boolean } }).control.paused,
-    ).toBe(true);
+    const refreshed = await getServiceControlState(controlDb, isolateCache, {
+      bypassCache: true,
+      throwOnError: true,
+    });
+    expect(refreshed.paused).toBe(true);
   });
 
   it("prunes CHALLENGED_402, VERIFY_FAILED, and non-revenue UNSETTLED_ERROR rows without touching SETTLED", async () => {
@@ -1153,15 +1043,9 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     ]);
   });
 
-  it("sets Cache-Control: no-cache and strict script-src 'self' CSP on /dashboard, caches apple-touch-icon.png, and uses external app.js", () => {
+  it("sets strict static security headers on public/_headers and omits retired /dashboard assets", () => {
     const headersFile = readFileSync(resolve(process.cwd(), "public/_headers"), "utf8");
-    expect(headersFile).toMatch(/\/dashboard\r?\n\s+Cache-Control:\s*no-cache/);
-    expect(headersFile).toMatch(/\/dashboard\/\r?\n\s+Cache-Control:\s*no-cache/);
-    expect(headersFile).toMatch(/\/dashboard\/index\.html\r?\n\s+Cache-Control:\s*no-cache/);
-    expect(headersFile).toMatch(/\/dashboard\/app\.js\r?\n\s+Cache-Control:\s*no-cache/);
-    expect(headersFile).not.toMatch(/\/dashboard\/\*\r?\n/);
-    expect(headersFile).toContain("default-src 'none'; script-src 'self'; style-src");
-    expect(headersFile).not.toContain("script-src 'self' 'unsafe-inline'");
+    expect(headersFile).not.toContain("/dashboard");
     expect(headersFile).toContain("Strict-Transport-Security: max-age=31536000; includeSubDomains");
     expect(headersFile).toContain("Content-Security-Policy: default-src 'none'; sandbox");
     expect(headersFile).toMatch(
@@ -1170,17 +1054,5 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
 
     const appleIcon = readFileSync(resolve(process.cwd(), "public/apple-touch-icon.png"));
     expect(Array.from(appleIcon.subarray(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
-
-    const dashboardHtml = readFileSync(
-      resolve(process.cwd(), "public/dashboard/index.html"),
-      "utf8",
-    );
-    expect(dashboardHtml).toContain("<th>Verify Failed</th>");
-    expect(dashboardHtml).toContain('<script src="/dashboard/app.js" defer></script>');
-    expect(dashboardHtml).not.toContain("<script>");
-
-    const dashboardAppJs = readFileSync(resolve(process.cwd(), "public/dashboard/app.js"), "utf8");
-    expect(dashboardAppJs).toContain("verify_failed_count");
-    expect(dashboardAppJs).toContain("loadRequestsOnly");
   });
 });

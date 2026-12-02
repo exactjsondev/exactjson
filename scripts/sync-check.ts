@@ -153,15 +153,6 @@ function main() {
     }
   }
 
-  const dashboardHtml = readText("public/dashboard/index.html");
-  const filterSelectMatch = dashboardHtml.match(/<select id="filter-endpoint"[\s\S]*?<\/select>/);
-  const filterSelectHtml = filterSelectMatch?.[0] ?? "";
-  for (const entry of CATALOG) {
-    if (!filterSelectHtml.includes(`value="${entry.path}"`)) {
-      failures.push(`public/dashboard/index.html #filter-endpoint missing '${entry.path}'`);
-    }
-  }
-
   const skillMd = readText("skills/exactjson/SKILL.md");
   for (const entry of CATALOG) {
     if (!skillMd.includes(entry.path)) {

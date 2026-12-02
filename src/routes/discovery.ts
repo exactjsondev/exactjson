@@ -740,8 +740,6 @@ export function robotsTxtHandler(c: Context<AppBindings>) {
     "Allow: /openapi.json",
     "Allow: /llms.txt",
     "Allow: /sitemap.xml",
-    "Disallow: /dashboard",
-    "Disallow: /dashboard/",
     "",
     `Sitemap: ${baseUrl}/sitemap.xml`,
     `# Agent discovery: ${baseUrl}/.well-known/x402 | ${baseUrl}/.well-known/x402.json | ${baseUrl}/.well-known/api-catalog | ${baseUrl}/.well-known/mcp/server-card.json | ${baseUrl}/.well-known/agent-card.json | ${baseUrl}/openapi.json`,

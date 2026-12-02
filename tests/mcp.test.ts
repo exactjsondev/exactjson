@@ -59,7 +59,6 @@ function makeEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
     X402_NETWORK: "eip155:84532",
     X402_PAY_TO: "0x1111111111111111111111111111111111111111",
     PUBLIC_BASE_URL: "",
-    DASHBOARD_TOKEN: "test-secret-dashboard-token-1234567890",
     DB: db,
     ...overrides,
   };

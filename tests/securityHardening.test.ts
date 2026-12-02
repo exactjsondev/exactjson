@@ -288,7 +288,6 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
       X402_NETWORK: "eip155:84532",
       X402_PAY_TO: "0x1111111111111111111111111111111111111111",
       PUBLIC_BASE_URL: "https://exactjson.com",
-      DASHBOARD_TOKEN: "test-token",
     } as Env;
 
     const md404 = await app.request(
@@ -306,10 +305,9 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
     expect(mdBody).toContain("\\`\\[link\\]\\`");
 
     const dashApi = await app.request("http://localhost:8787/dashboard/api/overview", {}, baseEnv);
-    expect(dashApi.status).toBe(401);
-    expect(dashApi.headers.get("x-frame-options")).toBe("DENY");
-    expect(dashApi.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(dashApi.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(dashApi.status).toBe(404);
+    expect(dashApi.headers.get("cache-control")).toBe("no-store");
+    expect(dashApi.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
   it("returns JSON-RPC -32602 for malformed _meta['x402/payment'] instead of 500", async () => {

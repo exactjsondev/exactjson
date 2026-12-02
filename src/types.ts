@@ -21,7 +21,6 @@ export interface Env {
   PUBLIC_BASE_URL?: string;
   CDP_API_KEY_ID?: string;
   CDP_API_KEY_SECRET?: string;
-  DASHBOARD_TOKEN?: string;
   DB: D1Database;
 }
 

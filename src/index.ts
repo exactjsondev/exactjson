@@ -3,7 +3,6 @@ import { cors } from "hono/cors";
 import { getEndpointByPath } from "./config/catalog";
 import { negotiateContentType } from "./lib/contentNegotiation";
 import { applyHtmlSecurityHeaders, HSTS_HEADER } from "./lib/securityHeaders";
-import { adminAuthMiddleware } from "./middleware/adminAuth";
 import { serviceControlMiddleware } from "./middleware/serviceControl";
 import { telemetryMiddleware } from "./middleware/telemetry";
 import { x402PaywallMiddleware } from "./middleware/x402";
@@ -12,12 +11,6 @@ import { registerMarketsPackRoutes } from "./packs/markets";
 import { registerResearchPackRoutes } from "./packs/research";
 import { registerSecurityPackRoutes } from "./packs/security";
 import { registerWorldPackRoutes } from "./packs/world";
-import {
-  dashboardGetControlHandler,
-  dashboardOverviewHandler,
-  dashboardRequestsHandler,
-  dashboardSetControlHandler,
-} from "./routes/dashboardApi";
 import {
   aboutPageHandler,
   agentCardHandler,
@@ -89,7 +82,7 @@ const mcpCors = cors({
   maxAge: 86400,
 });
 
-// CORS strictly on paid, MCP, and discovery routes (never wildcard on /dashboard/api/*)
+// CORS strictly on paid, MCP, and discovery routes
 app.use("/", x402Cors);
 app.use("/health", x402Cors);
 app.use("/v1/*", x402Cors);
@@ -163,21 +156,6 @@ app.all("/v1/*", (c, next) => {
   }
   return next();
 });
-
-// Same-origin private operator dashboard API (never cached, hardened headers)
-app.use("/dashboard/api/*", async (c, next) => {
-  await next();
-  c.header("Cache-Control", "no-store");
-  c.header("X-Content-Type-Options", "nosniff");
-  c.header("X-Frame-Options", "DENY");
-  c.header("Referrer-Policy", "no-referrer");
-  c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
-});
-app.use("/dashboard/api/*", adminAuthMiddleware);
-app.get("/dashboard/api/overview", dashboardOverviewHandler);
-app.get("/dashboard/api/requests", dashboardRequestsHandler);
-app.get("/dashboard/api/control", dashboardGetControlHandler);
-app.post("/dashboard/api/control", dashboardSetControlHandler);
 
 // Branded HTML/Markdown/JSON 404 with discovery links for browsers and agents
 app.notFound((c) => {
