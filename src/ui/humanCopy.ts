@@ -61,7 +61,7 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
     label: "Markets",
     plainTitle: "Crypto, Trading & Macro",
     plainSummary:
-      "Audit EVM and Solana tokens, measure real swap slippage, and track perpetuals, prediction odds, and central bank rates.",
+      "Audit EVM/Solana tokens and wallets, monitor stablecoin pegs, measure swap slippage, and track perps, prediction odds, and central bank rates.",
     exampleQuestion: "Is this token a honeypot or high-tax trap?",
     exampleAnswer: "Dual-engine safety score, hidden buy/sell taxes, and live liquidity.",
     examplePrice: "$0.01",
@@ -72,9 +72,9 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
   security: {
     id: "security",
     label: "Security",
-    plainTitle: "Code, Domain & Cloud Safety",
+    plainTitle: "Code, Web & Cloud Safety",
     plainSummary:
-      "Vet npm, PyPI, and Rust packages before install, verify domains and active CVEs, and check live cloud status.",
+      "Vet npm, PyPI, and Rust packages, audit domains, live web headers/TLS, CVEs, AI models, and check cloud outages.",
     exampleQuestion: "Is this npm or Python package safe to install?",
     exampleAnswer: "Known vulnerabilities, package age, typosquat flags, and OpenSSF score.",
     examplePrice: "$0.01",
@@ -85,9 +85,9 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
   world: {
     id: "world",
     label: "World",
-    plainTitle: "Flights, Weather & Hazards",
+    plainTitle: "Transport, Energy & Hazards",
     plainSummary:
-      "Live airport delays, travel advisories, seismic and disaster briefs, drone GNSS space weather, and solar windows.",
+      "Live airport delays, maritime port conditions, seismic and travel briefs, drone GNSS weather, solar windows, and UK/EU grid carbon.",
     exampleQuestion: "Are flights delayed at JFK right now?",
     exampleAnswer: "Decoded airport weather, flight category, and active FAA ground stops.",
     examplePrice: "$0.01",
@@ -98,9 +98,9 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
   commerce: {
     id: "commerce",
     label: "Commerce",
-    plainTitle: "Invoices, Entities & Recalls",
+    plainTitle: "Invoices, Entities & Policy",
     plainSummary:
-      "Verify EU VAT IDs and IBANs, inspect corporate registries, calculate banking settlement dates, and screen product recalls.",
+      "Verify EU VAT IDs, IBANs, and corporate registries, score sovereign country risk, track Federal Register rules, and screen recalls.",
     exampleQuestion: "Is this EU VAT number valid before we pay?",
     exampleAnswer: "Live EU VIES registration check plus IBAN and country-mismatch flags.",
     examplePrice: "$0.01",
@@ -111,9 +111,9 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
   research: {
     id: "research",
     label: "Research",
-    plainTitle: "Papers, Chemistry & Trials",
+    plainTitle: "Papers, Archives & Trials",
     plainSummary:
-      "Verify DOIs and catch retractions, pull GHS chemical hazard profiles, and track Phase 2/3 clinical trial catalysts.",
+      "Verify DOIs and catch retractions, prove Wayback URL archive history, pull PubChem GHS hazards, and track Phase 2/3 clinical trials.",
     exampleQuestion: "Was this paper retracted or mis-cited?",
     exampleAnswer: "Live Crossref/DataCite verification plus Retraction Watch flags.",
     examplePrice: "$0.005",

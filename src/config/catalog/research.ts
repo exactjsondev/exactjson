@@ -1,7 +1,7 @@
 import type { EndpointCatalogEntry, PackDefinition } from "./types";
 
 export const RESEARCH_DISCLAIMER =
-  "Informational scientific/clinical metadata only; not medical or safety advice." as const;
+  "Informational research, archive, and scientific metadata only; not medical, legal, or safety advice." as const;
 
 export const RESEARCH_PACK: PackDefinition = {
   id: "research",

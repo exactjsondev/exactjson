@@ -81,7 +81,7 @@ export function renderDocsHtml(baseUrl: string, network: string): string {
         <div class="docs-rail-sticky">
           <span class="coord" style="margin-bottom: 0.25rem;">On this page</span>
           <a class="toc-link" href="#auth-flow">How payment works</a>
-          <a class="toc-link" href="#mcp-packs">MCP &amp; Vibe Coding</a>
+          <a class="toc-link" href="#mcp-packs">MCP &amp; Agent Prompt</a>
           ${tocPackLinks}
           <a class="toc-link" href="#errors">Errors &amp; retries</a>
           <a class="toc-link" href="#versioning">Versioning</a>
@@ -398,7 +398,7 @@ export function renderAboutHtml(baseUrl: string, network: string): string {
           <span class="coord ok">Markets</span>
           <h3>${escapeHtml(HUMAN_PACK_META.markets.plainTitle)}</h3>
           <ul class="clean-list">
-            <li><strong>Token &amp; swap safety:</strong> GoPlus, Honeypot.is, KyberSwap, DEX Screener, RugCheck</li>
+            <li><strong>Token, wallet &amp; stablecoin safety:</strong> GoPlus, Honeypot.is, EVM JSON-RPC, DeFiLlama, KyberSwap, DEX Screener, RugCheck</li>
             <li><strong>Perps, options &amp; odds:</strong> Hyperliquid, dYdX, Kraken, Deribit, Polymarket, Kalshi</li>
             <li><strong>Macro &amp; central banks:</strong> US Treasury, NY Fed, BIS (38 countries), ECB, Bank of Canada</li>
           </ul>
@@ -408,7 +408,7 @@ export function renderAboutHtml(baseUrl: string, network: string): string {
           <h3>${escapeHtml(HUMAN_PACK_META.security.plainTitle)}</h3>
           <ul class="clean-list">
             <li><strong>Packages &amp; CVEs:</strong> deps.dev, OSV.dev, npm, PyPI, crates.io, CISA KEV, FIRST EPSS, MITRE CVE</li>
-            <li><strong>Domains &amp; networks:</strong> Cloudflare DoH, IANA RDAP, OONI censorship measurements</li>
+            <li><strong>Domains, web &amp; networks:</strong> Mozilla HTTP Observatory v2, Cloudflare DoH, IANA RDAP, OONI censorship measurements</li>
             <li><strong>Cloud, runtimes &amp; AI:</strong> Statuspage feeds, endoflife.date, Hugging Face Hub</li>
           </ul>
         </article>
@@ -416,8 +416,8 @@ export function renderAboutHtml(baseUrl: string, network: string): string {
           <span class="coord ok">World</span>
           <h3>${escapeHtml(HUMAN_PACK_META.world.plainTitle)}</h3>
           <ul class="clean-list">
-            <li><strong>Aviation &amp; space:</strong> NOAA AviationWeather, FAA NAS, NOAA SWPC, CelesTrak</li>
-            <li><strong>Hazards &amp; solar:</strong> UN/EU GDACS, USGS Seismic, NASA EONET, NASA POWER, MET Norway, US Census &amp; EPA TRI</li>
+            <li><strong>Aviation, maritime &amp; space:</strong> NOAA AviationWeather, FAA NAS, MET Norway Oceanforecast, NOAA WaveWatch III / CO-OPS / NDBC, NOAA SWPC, CelesTrak</li>
+            <li><strong>Hazards, solar &amp; grid carbon:</strong> UN/EU GDACS, USGS Seismic, NASA EONET, NASA POWER, MET Norway, UK NESO, Fraunhofer Energy-Charts, US Census &amp; EPA TRI</li>
             <li><strong>Travel:</strong> GOV.UK FCDO advisories, Nager.Date holidays</li>
           </ul>
         </article>
@@ -425,8 +425,8 @@ export function renderAboutHtml(baseUrl: string, network: string): string {
           <span class="coord ok">Commerce</span>
           <h3>${escapeHtml(HUMAN_PACK_META.commerce.plainTitle)}</h3>
           <ul class="clean-list">
-            <li><strong>VAT &amp; FX:</strong> EU Commission VIES, Frankfurter (ECB FX), World Bank</li>
-            <li><strong>Companies:</strong> GLEIF LEI, Wikidata, SEC EDGAR, USAspending</li>
+            <li><strong>VAT, FX &amp; sovereign risk:</strong> EU Commission VIES, Frankfurter (ECB FX), World Bank WDI &amp; WGI</li>
+            <li><strong>Companies &amp; regulation:</strong> GLEIF LEI, Wikidata, SEC EDGAR, USAspending, US Federal Register</li>
             <li><strong>Product safety:</strong> US CPSC, openFDA</li>
           </ul>
         </article>
@@ -434,7 +434,7 @@ export function renderAboutHtml(baseUrl: string, network: string): string {
           <span class="coord ok">Research</span>
           <h3>${escapeHtml(HUMAN_PACK_META.research.plainTitle)}</h3>
           <ul class="clean-list">
-            <li><strong>Citations:</strong> Crossref Polite Pool, DataCite, Retraction Watch</li>
+            <li><strong>Citations &amp; web archives:</strong> Crossref Polite Pool, DataCite, Retraction Watch, Internet Archive Wayback &amp; CDX</li>
             <li><strong>Chemistry:</strong> NIH PubChem (PUG-REST, GHS, NFPA)</li>
             <li><strong>Clinical &amp; drugs:</strong> ClinicalTrials.gov v2, NIH RxNav / RxNorm</li>
           </ul>

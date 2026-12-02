@@ -99,20 +99,20 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(wkBody).toEqual({
       version: 1,
       resources: [
+        "GET http://localhost:8787/v1/evm/safety",
+        "GET http://localhost:8787/v1/evm/address-risk",
+        "GET http://localhost:8787/v1/defi/stablecoins-health",
+        "GET http://localhost:8787/v1/execution/quote-check",
         "GET http://localhost:8787/v1/solana/safety",
         "GET http://localhost:8787/v1/solana/trending",
         "GET http://localhost:8787/v1/perps/snapshot",
         "GET http://localhost:8787/v1/perps/screener",
         "GET http://localhost:8787/v1/perps/funding-arb",
+        "GET http://localhost:8787/v1/predictions/arb",
         "GET http://localhost:8787/v1/predictions/scanner",
         "GET http://localhost:8787/v1/options/surface",
         "GET http://localhost:8787/v1/macro/liquidity",
-        "GET http://localhost:8787/v1/evm/safety",
-        "GET http://localhost:8787/v1/predictions/arb",
-        "GET http://localhost:8787/v1/execution/quote-check",
         "GET http://localhost:8787/v1/macro/global-rates",
-        "GET http://localhost:8787/v1/defi/stablecoins-health",
-        "GET http://localhost:8787/v1/evm/address-risk",
         "GET http://localhost:8787/v1/oss/package-audit",
         "GET http://localhost:8787/v1/net/domain-trust",
         "GET http://localhost:8787/v1/sec/cve-triage",
@@ -326,7 +326,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     ]);
     expect(mcpCard.tools.length).toBe(15);
     expect(mcpCard.tools[0]?.name).toBe("exactjson_health");
-    expect(mcpCard.tools[1]?.name).toBe("exactjson_solana_safety");
+    expect(mcpCard.tools[1]?.name).toBe("exactjson_evm_safety");
     // MCP server-card numeric parameter types match mcp/index.mjs Zod schemas
     const screenerTool = mcpCard.tools.find((t) => t.name === "exactjson_perps_screener");
     expect(screenerTool?.inputSchema.properties.limit?.type).toBe("integer");

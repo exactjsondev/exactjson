@@ -53,7 +53,20 @@
     "crossref",
     "pubchem",
     "clinical-trials",
-    "central-banks"
+    "central-banks",
+    "stablecoins",
+    "defillama",
+    "wallet-risk",
+    "web-security",
+    "observatory",
+    "maritime",
+    "ports",
+    "grid-carbon",
+    "federal-register",
+    "country-risk",
+    "worldbank",
+    "wayback",
+    "archive"
   ],
   "repository": {
     "type": "git",

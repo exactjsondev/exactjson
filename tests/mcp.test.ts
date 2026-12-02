@@ -1,6 +1,12 @@
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CATALOG, type EndpointCatalogEntry, getPackEndpoints, PACKS } from "../src/config/catalog";
+import {
+  CATALOG,
+  type EndpointCatalogEntry,
+  getEndpointById,
+  getPackEndpoints,
+  PACKS,
+} from "../src/config/catalog";
 import app from "../src/index";
 import { decodeBase64Json, encodeBase64Json } from "../src/lib/headers";
 import { detectRequestTransport } from "../src/lib/transport";
@@ -703,14 +709,14 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
 
     // 3. Multi-pack synthetic fixture verifies pack isolation, ?pack=a,b union, and cross-pack tools/call hint
     const mockSecurityEntry: EndpointCatalogEntry = {
-      ...CATALOG[0]!,
+      ...getEndpointById("solana_safety"),
       id: "solana_safety",
       pack: "security",
       path: "/v1/solana/safety",
       description: `Synthetic security pack fixture. Do NOT use for other things. ${PACKS.security.disclaimer}`,
     };
     const multiCatalog: readonly EndpointCatalogEntry[] = [
-      CATALOG[2]!, // perps_snapshot (markets)
+      getEndpointById("perps_snapshot"), // markets
       mockSecurityEntry, // security
     ];
 

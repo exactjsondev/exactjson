@@ -46,7 +46,7 @@ export const PACKS = {
   "research": {
     "id": "research",
     "title": "Scientific Citations, Web Archive Proof, Chemical Hazards & Clinical Trials",
-    "disclaimer": "Informational scientific/clinical metadata only; not medical or safety advice.",
+    "disclaimer": "Informational research, archive, and scientific metadata only; not medical, legal, or safety advice.",
     "workflows": [
       "Before citing academic papers, arXiv preprints, or historical web URLs, call exactjson_science_citation_verify ($0.005) and exactjson_web_archive_proof ($0.005).",
       "Before evaluating biotech/pharma catalysts or laboratory chemical handling, call exactjson_bio_drug_trial_brief ($0.015) or exactjson_chem_hazard_profile ($0.01)."
@@ -54,6 +54,189 @@ export const PACKS = {
   }
 };
 export const ENDPOINTS = [
+  {
+    "id": "evm_safety",
+    "pack": "markets",
+    "path": "/v1/evm/safety",
+    "priceFormatted": "$0.01",
+    "description": "Audit an ERC-20 token on Base, Ethereum, Arbitrum, Optimism, Polygon, or BSC before swapping: GoPlus + Honeypot.is simulation, buy/sell/transfer taxes, engine disagreement flags, and DEX liquidity. Do NOT use for Solana mints (use exactjson_solana_safety) or multi-size slippage quotes (use exactjson_execution_quote_check). Informational market/security data only; not financial advice.",
+    "inputSchema": {
+      "properties": {
+        "address": {
+          "type": "string",
+          "description": "EVM ERC-20 token contract address (0x followed by 40 hex characters).",
+          "pattern": "^0x[0-9a-fA-F]{40}$",
+          "example": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        },
+        "chain": {
+          "type": "string",
+          "description": "Optional EVM chain: base (default), ethereum, arbitrum, optimism, polygon, or bsc.",
+          "enum": [
+            "base",
+            "ethereum",
+            "arbitrum",
+            "optimism",
+            "polygon",
+            "bsc"
+          ],
+          "example": "base"
+        }
+      },
+      "required": [
+        "address"
+      ]
+    }
+  },
+  {
+    "id": "evm_address_risk",
+    "pack": "markets",
+    "path": "/v1/evm/address-risk",
+    "priceFormatted": "$0.01",
+    "description": "Screen an EVM wallet or contract address before sending funds or approving allowances: GoPlus sanctions/phishing/drainer/mixer threat intel plus RPC bytecode, nonce, EIP-7702 delegation, and EIP-1167 proxy detection. Do NOT use for ERC-20 token liquidity/tax audits (use exactjson_evm_safety). Informational market/security data only; not financial advice.",
+    "inputSchema": {
+      "properties": {
+        "address": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]{40}$",
+          "minLength": 42,
+          "maxLength": 42,
+          "description": "0x-prefixed 40-hex-character EVM wallet or contract address.",
+          "example": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
+        },
+        "chain": {
+          "type": "string",
+          "enum": [
+            "base",
+            "ethereum",
+            "arbitrum",
+            "optimism",
+            "polygon",
+            "bsc"
+          ],
+          "description": "Target EVM chain: base (default), ethereum, arbitrum, optimism, polygon, or bsc.",
+          "example": "base"
+        }
+      },
+      "required": [
+        "address"
+      ]
+    }
+  },
+  {
+    "id": "defi_stablecoins_health",
+    "pack": "markets",
+    "path": "/v1/defi/stablecoins-health",
+    "priceFormatted": "$0.01",
+    "description": "Screen stablecoin peg deviations in basis points, 1d/7d/30d supply redemption velocity, backing design, and multi-chain HHI concentration via DeFiLlama. Do NOT use for general ERC-20 honeypot checks (use exactjson_evm_safety) or wallet screening (use exactjson_evm_address_risk). Informational market/security data only; not financial advice.",
+    "inputSchema": {
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "description": "Optional stablecoin symbol or slug (e.g., USDC, USDT, USDe, DAI, PYUSD, EURC). Omit to screen the top stablecoins by market cap.",
+          "example": "USDC"
+        },
+        "peg": {
+          "type": "string",
+          "enum": [
+            "USD",
+            "EUR",
+            "ALL"
+          ],
+          "description": "Peg currency filter when screening (USD default, EUR, or ALL).",
+          "example": "USD"
+        },
+        "limit": {
+          "type": "string",
+          "mcpType": "integer",
+          "minimum": 1,
+          "maximum": 25,
+          "description": "Maximum number of stablecoins returned when screening (1-25, default 10).",
+          "example": "10"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "id": "execution_quote_check",
+    "pack": "markets",
+    "path": "/v1/execution/quote-check",
+    "priceFormatted": "$0.01",
+    "description": "Simulate pre-trade execution slippage across USD size tiers ($1k/$10k/$50k+) for EVM DEX swaps (KyberSwap) or Hyperliquid perp L2 books: price_impact_bps, max_size_under_100bps_usd, and liquidity_grade. Do NOT use for honeypot/rug checks (pair with exactjson_evm_safety first) or order execution. Informational market/security data only; not financial advice.",
+    "inputSchema": {
+      "properties": {
+        "mode": {
+          "type": "string",
+          "description": "Required mode: 'perps' (Hyperliquid L2 orderbook) or 'evm' (KyberSwap DEX aggregator).",
+          "enum": [
+            "perps",
+            "evm"
+          ],
+          "example": "perps"
+        },
+        "coin": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9]{1,16}(?:-[Pp][Ee][Rr][Pp])?$",
+          "description": "Required when mode=perps: Hyperliquid ticker symbol (e.g., BTC, ETH, SOL).",
+          "example": "BTC"
+        },
+        "side": {
+          "type": "string",
+          "description": "Optional when mode=perps: 'buy', 'sell', or 'both' (default 'both').",
+          "enum": [
+            "buy",
+            "sell",
+            "both"
+          ],
+          "example": "both"
+        },
+        "chain": {
+          "type": "string",
+          "description": "Optional when mode=evm: base (default), ethereum, arbitrum, optimism, polygon, or bsc.",
+          "enum": [
+            "base",
+            "ethereum",
+            "arbitrum",
+            "optimism",
+            "polygon",
+            "bsc"
+          ],
+          "example": "base"
+        },
+        "token_out": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]{40}$",
+          "description": "Required when mode=evm: destination ERC-20 token address (0x...).",
+          "example": "0x4200000000000000000000000000000000000006"
+        },
+        "token_in": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]{40}$",
+          "description": "Optional when mode=evm: source ERC-20 token address (defaults to native USDC on chain).",
+          "example": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        },
+        "token_in_decimals": {
+          "type": "string",
+          "mcpType": "integer",
+          "minimum": 0,
+          "maximum": 18,
+          "description": "Optional when mode=evm: decimals (0-18) required only for custom non-registry token_in.",
+          "example": "6"
+        },
+        "sizes_usd": {
+          "type": "string",
+          "description": "Optional comma-separated USD tiers (up to 3 for evm, 4 for perps; e.g. '1000,10000,50000').",
+          "example": "1000,10000,50000"
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    }
+  },
   {
     "id": "solana_safety",
     "pack": "markets",
@@ -189,6 +372,49 @@ export const ENDPOINTS = [
     }
   },
   {
+    "id": "predictions_arb",
+    "pack": "markets",
+    "path": "/v1/predictions/arb",
+    "priceFormatted": "$0.02",
+    "description": "Detect overlapping Polymarket vs Kalshi prediction markets (72h expiry window) with cross-venue arbitrage spreads, fee-adjusted net edge (bps), APY, and resolution_risk_warning flags. Always verify venue rules before acting. Do NOT use for general topic browsing (use exactjson_predictions_scanner). Informational market/security data only; not financial advice.",
+    "inputSchema": {
+      "properties": {
+        "min_spread_bps": {
+          "type": "string",
+          "mcpType": "number",
+          "minimum": 0,
+          "maximum": 5000,
+          "description": "Optional minimum fee-adjusted net edge in basis points (0-5000, default 150).",
+          "example": "150"
+        },
+        "min_liquidity_usd": {
+          "type": "string",
+          "mcpType": "number",
+          "minimum": 0,
+          "maximum": 1000000000000,
+          "description": "Optional minimum per-venue liquidity USD filter (default 5000).",
+          "example": "5000"
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional keyword search across matched market titles/categories (1-64 chars).",
+          "example": "bitcoin"
+        },
+        "limit": {
+          "type": "string",
+          "mcpType": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "description": "Optional maximum opportunities to return (1-30, default 15).",
+          "example": "15"
+        }
+      },
+      "required": []
+    }
+  },
+  {
     "id": "predictions_scanner",
     "pack": "markets",
     "path": "/v1/predictions/scanner",
@@ -275,160 +501,6 @@ export const ENDPOINTS = [
     }
   },
   {
-    "id": "evm_safety",
-    "pack": "markets",
-    "path": "/v1/evm/safety",
-    "priceFormatted": "$0.01",
-    "description": "Audit an ERC-20 token on Base, Ethereum, Arbitrum, Optimism, Polygon, or BSC before swapping: GoPlus + Honeypot.is simulation, buy/sell/transfer taxes, engine disagreement flags, and DEX liquidity. Do NOT use for Solana mints (use exactjson_solana_safety) or multi-size slippage quotes (use exactjson_execution_quote_check). Informational market/security data only; not financial advice.",
-    "inputSchema": {
-      "properties": {
-        "address": {
-          "type": "string",
-          "description": "EVM ERC-20 token contract address (0x followed by 40 hex characters).",
-          "pattern": "^0x[0-9a-fA-F]{40}$",
-          "example": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-        },
-        "chain": {
-          "type": "string",
-          "description": "Optional EVM chain: base (default), ethereum, arbitrum, optimism, polygon, or bsc.",
-          "enum": [
-            "base",
-            "ethereum",
-            "arbitrum",
-            "optimism",
-            "polygon",
-            "bsc"
-          ],
-          "example": "base"
-        }
-      },
-      "required": [
-        "address"
-      ]
-    }
-  },
-  {
-    "id": "predictions_arb",
-    "pack": "markets",
-    "path": "/v1/predictions/arb",
-    "priceFormatted": "$0.02",
-    "description": "Detect overlapping Polymarket vs Kalshi prediction markets (72h expiry window) with cross-venue arbitrage spreads, fee-adjusted net edge (bps), APY, and resolution_risk_warning flags. Always verify venue rules before acting. Do NOT use for general topic browsing (use exactjson_predictions_scanner). Informational market/security data only; not financial advice.",
-    "inputSchema": {
-      "properties": {
-        "min_spread_bps": {
-          "type": "string",
-          "mcpType": "number",
-          "minimum": 0,
-          "maximum": 5000,
-          "description": "Optional minimum fee-adjusted net edge in basis points (0-5000, default 150).",
-          "example": "150"
-        },
-        "min_liquidity_usd": {
-          "type": "string",
-          "mcpType": "number",
-          "minimum": 0,
-          "maximum": 1000000000000,
-          "description": "Optional minimum per-venue liquidity USD filter (default 5000).",
-          "example": "5000"
-        },
-        "query": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "description": "Optional keyword search across matched market titles/categories (1-64 chars).",
-          "example": "bitcoin"
-        },
-        "limit": {
-          "type": "string",
-          "mcpType": "integer",
-          "minimum": 1,
-          "maximum": 30,
-          "description": "Optional maximum opportunities to return (1-30, default 15).",
-          "example": "15"
-        }
-      },
-      "required": []
-    }
-  },
-  {
-    "id": "execution_quote_check",
-    "pack": "markets",
-    "path": "/v1/execution/quote-check",
-    "priceFormatted": "$0.01",
-    "description": "Simulate pre-trade execution slippage across USD size tiers ($1k/$10k/$50k+) for EVM DEX swaps (KyberSwap) or Hyperliquid perp L2 books: price_impact_bps, max_size_under_100bps_usd, and liquidity_grade. Do NOT use for honeypot/rug checks (pair with exactjson_evm_safety first) or order execution. Informational market/security data only; not financial advice.",
-    "inputSchema": {
-      "properties": {
-        "mode": {
-          "type": "string",
-          "description": "Required mode: 'perps' (Hyperliquid L2 orderbook) or 'evm' (KyberSwap DEX aggregator).",
-          "enum": [
-            "perps",
-            "evm"
-          ],
-          "example": "perps"
-        },
-        "coin": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9]{1,16}(?:-[Pp][Ee][Rr][Pp])?$",
-          "description": "Required when mode=perps: Hyperliquid ticker symbol (e.g., BTC, ETH, SOL).",
-          "example": "BTC"
-        },
-        "side": {
-          "type": "string",
-          "description": "Optional when mode=perps: 'buy', 'sell', or 'both' (default 'both').",
-          "enum": [
-            "buy",
-            "sell",
-            "both"
-          ],
-          "example": "both"
-        },
-        "chain": {
-          "type": "string",
-          "description": "Optional when mode=evm: base (default), ethereum, arbitrum, optimism, polygon, or bsc.",
-          "enum": [
-            "base",
-            "ethereum",
-            "arbitrum",
-            "optimism",
-            "polygon",
-            "bsc"
-          ],
-          "example": "base"
-        },
-        "token_out": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{40}$",
-          "description": "Required when mode=evm: destination ERC-20 token address (0x...).",
-          "example": "0x4200000000000000000000000000000000000006"
-        },
-        "token_in": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{40}$",
-          "description": "Optional when mode=evm: source ERC-20 token address (defaults to native USDC on chain).",
-          "example": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-        },
-        "token_in_decimals": {
-          "type": "string",
-          "mcpType": "integer",
-          "minimum": 0,
-          "maximum": 18,
-          "description": "Optional when mode=evm: decimals (0-18) required only for custom non-registry token_in.",
-          "example": "6"
-        },
-        "sizes_usd": {
-          "type": "string",
-          "description": "Optional comma-separated USD tiers (up to 3 for evm, 4 for perps; e.g. '1000,10000,50000').",
-          "example": "1000,10000,50000"
-        }
-      },
-      "required": [
-        "mode"
-      ]
-    }
-  },
-  {
     "id": "macro_global_rates",
     "pack": "markets",
     "path": "/v1/macro/global-rates",
@@ -464,78 +536,6 @@ export const ENDPOINTS = [
         }
       },
       "required": []
-    }
-  },
-  {
-    "id": "defi_stablecoins_health",
-    "pack": "markets",
-    "path": "/v1/defi/stablecoins-health",
-    "priceFormatted": "$0.01",
-    "description": "Screen stablecoin peg deviations in basis points, 1d/7d/30d supply redemption velocity, backing design, and multi-chain HHI concentration via DeFiLlama. Do NOT use for general ERC-20 honeypot checks (use exactjson_evm_safety) or wallet screening (use exactjson_evm_address_risk). Informational market/security data only; not financial advice.",
-    "inputSchema": {
-      "properties": {
-        "symbol": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 24,
-          "description": "Optional stablecoin symbol or slug (e.g., USDC, USDT, USDe, DAI, PYUSD, EURC). Omit to screen the top stablecoins by market cap.",
-          "example": "USDC"
-        },
-        "peg": {
-          "type": "string",
-          "enum": [
-            "USD",
-            "EUR",
-            "ALL"
-          ],
-          "description": "Peg currency filter when screening (USD default, EUR, or ALL).",
-          "example": "USD"
-        },
-        "limit": {
-          "type": "string",
-          "mcpType": "integer",
-          "minimum": 1,
-          "maximum": 25,
-          "description": "Maximum number of stablecoins returned when screening (1-25, default 10).",
-          "example": "10"
-        }
-      },
-      "required": []
-    }
-  },
-  {
-    "id": "evm_address_risk",
-    "pack": "markets",
-    "path": "/v1/evm/address-risk",
-    "priceFormatted": "$0.01",
-    "description": "Screen an EVM wallet or contract address before sending funds or approving allowances: GoPlus sanctions/phishing/drainer/mixer threat intel plus RPC bytecode, nonce, EIP-7702 delegation, and EIP-1167 proxy detection. Do NOT use for ERC-20 token liquidity/tax audits (use exactjson_evm_safety). Informational market/security data only; not financial advice.",
-    "inputSchema": {
-      "properties": {
-        "address": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{40}$",
-          "minLength": 42,
-          "maxLength": 42,
-          "description": "0x-prefixed 40-hex-character EVM wallet or contract address.",
-          "example": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
-        },
-        "chain": {
-          "type": "string",
-          "enum": [
-            "base",
-            "ethereum",
-            "arbitrum",
-            "optimism",
-            "polygon",
-            "bsc"
-          ],
-          "description": "Target EVM chain: base (default), ethereum, arbitrum, optimism, polygon, or bsc.",
-          "example": "base"
-        }
-      },
-      "required": [
-        "address"
-      ]
     }
   },
   {
@@ -1263,7 +1263,7 @@ export const ENDPOINTS = [
     "pack": "research",
     "path": "/v1/science/citation-verify",
     "priceFormatted": "$0.005",
-    "description": "Verify academic DOIs, arXiv preprints, and bibliographic citations via Crossref Polite Pool, DataCite, and embedded Retraction Watch updates: existence, retractions, expressions of concern, citation counts, and title/author/year mismatch flags. Do NOT use for full-text paper scraping or clinical trial status (use exactjson_bio_drug_trial_brief). Informational scientific/clinical metadata only; not medical or safety advice.",
+    "description": "Verify academic DOIs, arXiv preprints, and bibliographic citations via Crossref Polite Pool, DataCite, and embedded Retraction Watch updates: existence, retractions, expressions of concern, citation counts, and title/author/year mismatch flags. Do NOT use for full-text paper scraping or clinical trial status (use exactjson_bio_drug_trial_brief). Informational research, archive, and scientific metadata only; not medical, legal, or safety advice.",
     "inputSchema": {
       "properties": {
         "doi": {
@@ -1311,7 +1311,7 @@ export const ENDPOINTS = [
     "pack": "research",
     "path": "/v1/chem/hazard-profile",
     "priceFormatted": "$0.01",
-    "description": "Distill NIH PubChem compound properties, GHS hazard classifications, signal words, H/P-codes, pictograms, CAS Registry Numbers, and NFPA 704 ratings into a compact chemical safety and CMR/flammability/aquatic risk gate. Do NOT use for consumer product recalls (use exactjson_consumer_safety_recall) or clinical drug trials (use exactjson_bio_drug_trial_brief). Informational scientific/clinical metadata only; not medical or safety advice.",
+    "description": "Distill NIH PubChem compound properties, GHS hazard classifications, signal words, H/P-codes, pictograms, CAS Registry Numbers, and NFPA 704 ratings into a compact chemical safety and CMR/flammability/aquatic risk gate. Do NOT use for consumer product recalls (use exactjson_consumer_safety_recall) or clinical drug trials (use exactjson_bio_drug_trial_brief). Informational research, archive, and scientific metadata only; not medical, legal, or safety advice.",
     "inputSchema": {
       "properties": {
         "query": {
@@ -1332,7 +1332,7 @@ export const ENDPOINTS = [
     "pack": "research",
     "path": "/v1/bio/drug-trial-brief",
     "priceFormatted": "$0.015",
-    "description": "Track active Phase 2/3 clinical trial primary completion catalysts, sponsor classes, enrollment, and endpoints via ClinicalTrials.gov v2 paired with NIH RxNav/RxNorm normalized drug ingredients and ATC/SNOMED classes. Do NOT use for FDA product recalls (use exactjson_consumer_safety_recall) or academic DOI retraction checks (use exactjson_science_citation_verify). Informational scientific/clinical metadata only; not medical or safety advice.",
+    "description": "Track active Phase 2/3 clinical trial primary completion catalysts, sponsor classes, enrollment, and endpoints via ClinicalTrials.gov v2 paired with NIH RxNav/RxNorm normalized drug ingredients and ATC/SNOMED classes. Do NOT use for FDA product recalls (use exactjson_consumer_safety_recall) or academic DOI retraction checks (use exactjson_science_citation_verify). Informational research, archive, and scientific metadata only; not medical, legal, or safety advice.",
     "inputSchema": {
       "properties": {
         "drug": {
@@ -1385,7 +1385,7 @@ export const ENDPOINTS = [
     "pack": "research",
     "path": "/v1/web/archive-proof",
     "priceFormatted": "$0.005",
-    "description": "Verify a URL's historical Internet Archive Wayback Machine and CDX record: earliest capture age, snapshot continuity, multi-year drop-catch dormancy gaps, and SHA-1 digest drift. Do NOT use for live HTTP security headers (use exactjson_net_web_security) or full-page scraping. Informational scientific/clinical metadata only; not medical or safety advice.",
+    "description": "Verify a URL's historical Internet Archive Wayback Machine and CDX record: earliest capture age, snapshot continuity, multi-year drop-catch dormancy gaps, and SHA-1 digest drift. Do NOT use for live HTTP security headers (use exactjson_net_web_security) or full-page scraping. Informational research, archive, and scientific metadata only; not medical, legal, or safety advice.",
     "inputSchema": {
       "properties": {
         "url": {
