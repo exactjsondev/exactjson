@@ -77,6 +77,8 @@ export function createSolanaTrendingHandler(deps: SolanaTrendingDeps = {}) {
       );
     }
 
+    c.set("upstream_source", `${poolsResult.source},rugcheck`);
+
     // Fetch RugCheck reports in parallel for top candidate tokens (capped at 8 to stay fast & polite)
     const scanCount = Math.min(poolsResult.pools.length, maxRiskScore !== null ? 8 : limit);
     const candidates = poolsResult.pools.slice(0, scanCount);
@@ -132,7 +134,11 @@ export function createSolanaTrendingHandler(deps: SolanaTrendingDeps = {}) {
           : "MISS";
     c.set("cache_status", cacheStatus);
 
-    const payload = computeSolanaTrending(candidates, rugByMint, { limit, maxRiskScore });
+    const payload = computeSolanaTrending(candidates, rugByMint, {
+      limit,
+      maxRiskScore,
+      marketSource: poolsResult.source,
+    });
     return c.json(payload, 200);
   };
 }

@@ -59,7 +59,7 @@ export interface RugCheckSummary {
 export interface DexScreenerAggregated {
   pairCount: number;
   totalLiquidityUsd: number;
-  volume24hUsd: number;
+  volume24hUsd: number | null;
   priceUsd: number | null;
   priceChange24hPct: number | null;
   fdvUsd: number | null;
@@ -666,6 +666,10 @@ export interface GoPlusTokenSecurity {
   holderCount: number | null;
   top10HolderPct: number | null;
   lpLockedPct: number | null;
+  dexPoolCount?: number;
+  dexTotalLiquidityUsd?: number | null;
+  primaryDex?: string | null;
+  primaryPairAddress?: string | null;
 }
 
 export interface HoneypotIsResult {
@@ -683,6 +687,10 @@ export interface HoneypotIsResult {
   openSource: boolean | null;
   isProxy: boolean | null;
   holderCount: number | null;
+  pairLiquidityUsd?: number | null;
+  primaryDex?: string | null;
+  primaryPairAddress?: string | null;
+  pairCreatedAt?: string | null;
 }
 
 export interface EvmSafetyResponse {
@@ -725,7 +733,7 @@ export interface EvmSafetyResponse {
   market: {
     price_usd: number | null;
     liquidity_usd: number;
-    volume_24h_usd: number;
+    volume_24h_usd: number | null;
     volume_to_liquidity_ratio: number | null;
     fdv_usd: number | null;
     fdv_to_liquidity_ratio: number | null;

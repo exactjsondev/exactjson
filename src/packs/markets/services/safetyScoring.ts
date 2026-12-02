@@ -43,7 +43,7 @@ export function computeSolanaSafety(
   rugcheck: RugCheckSummary,
   dex: DexScreenerAggregated,
   fetchedAtIso: string = new Date().toISOString(),
-  marketSource: "dexscreener" | "geckoterminal" = "dexscreener"
+  marketSource: "dexscreener" | "geckoterminal" | "jupiter" = "dexscreener"
 ): SolanaSafetyResponse {
   const flags: string[] = [];
   let score = 0;
@@ -117,9 +117,10 @@ export function computeSolanaSafety(
   const liquidity = Number.isFinite(dex.totalLiquidityUsd)
     ? Math.max(0, dex.totalLiquidityUsd)
     : 0;
-  const volume24h = Number.isFinite(dex.volume24hUsd)
-    ? Math.max(0, dex.volume24hUsd)
-    : 0;
+  const volume24h =
+    dex.volume24hUsd !== null && Number.isFinite(dex.volume24hUsd)
+      ? Math.max(0, dex.volume24hUsd)
+      : 0;
 
   if (dex.pairCount === 0) {
     score += 25;

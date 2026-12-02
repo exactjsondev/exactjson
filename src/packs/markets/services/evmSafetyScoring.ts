@@ -11,7 +11,8 @@ import { classifyRiskTier } from "./safetyScoring";
 
 export interface EvmSafetyScoringOptions {
   fetchedAtIso?: string;
-  marketSource?: "dexscreener" | "geckoterminal";
+  marketSource?: "dexscreener" | "geckoterminal" | "honeypot_is" | "goplus" | "defillama";
+  extraMarketSources?: string[];
   goplusStatus?: EvmEngineStatus;
   honeypotStatus?: EvmEngineStatus;
 }
@@ -173,9 +174,10 @@ export function computeEvmSafety(
   const liquidity = Number.isFinite(dex.totalLiquidityUsd)
     ? Math.max(0, dex.totalLiquidityUsd)
     : 0;
-  const volume24h = Number.isFinite(dex.volume24hUsd)
-    ? Math.max(0, dex.volume24hUsd)
-    : 0;
+  const volume24h =
+    dex.volume24hUsd !== null && Number.isFinite(dex.volume24hUsd)
+      ? Math.max(0, dex.volume24hUsd)
+      : null;
 
   if (dex.pairCount === 0) {
     score += 25;
@@ -220,7 +222,7 @@ export function computeEvmSafety(
     }
   }
 
-  const volToLiq = safePositiveRatio(volume24h, liquidity);
+  const volToLiq = volume24h !== null ? safePositiveRatio(volume24h, liquidity) : null;
   const volToLiqRounded = volToLiq !== null ? Math.round(volToLiq * 10_000) / 10_000 : null;
   const fdvToLiq = dex.fdvUsd !== null ? safePositiveRatio(dex.fdvUsd, liquidity) : null;
   const fdvToLiqRounded = fdvToLiq !== null ? Math.round(fdvToLiq * 100) / 100 : null;
@@ -259,10 +261,14 @@ export function computeEvmSafety(
   const finalScore = goplus === null ? Math.max(25, rawScore) : rawScore;
   const riskTier = classifyRiskTier(finalScore);
 
-  const sources: string[] = [];
-  if (goplus !== null) sources.push("goplus");
-  if (honeypot !== null) sources.push("honeypot_is");
-  sources.push(marketSource);
+  const sourceSet = new Set<string>();
+  if (goplus !== null) sourceSet.add("goplus");
+  if (honeypot !== null) sourceSet.add("honeypot_is");
+  sourceSet.add(marketSource);
+  for (const extra of options.extraMarketSources ?? []) {
+    sourceSet.add(extra);
+  }
+  const sources = Array.from(sourceSet);
 
   return {
     address: address.toLowerCase(),

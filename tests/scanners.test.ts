@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import { DISCLAIMER } from "../src/config/catalog";
 import { BoundedTtlCache } from "../src/lib/cache";
 import { normalizeBaseAsset, parseDydxMarkets } from "../src/packs/markets/providers/dydx";
-import { parseTrendingSolanaPools } from "../src/packs/markets/providers/geckoTrending";
+import {
+  parseJupiterTrendingSolanaPools,
+  parseTrendingSolanaPools,
+} from "../src/packs/markets/providers/geckoTrending";
 import { parseKrakenPerpTickers } from "../src/packs/markets/providers/krakenFutures";
 import { createFundingArbHandler } from "../src/packs/markets/routes/fundingArb";
 import { createPerpsScreenerHandler } from "../src/packs/markets/routes/perpsScreener";
@@ -542,5 +545,109 @@ describe("solanaTrending", () => {
     );
     const res2 = await errApp.request("/v1/solana/trending?limit=3");
     expect(res2.status).toBe(502);
+  });
+
+  it("falls back to Jupiter trending v2 when GeckoTerminal returns 429 and fails closed when both fail", async () => {
+    const jupPools = parseJupiterTrendingSolanaPools([
+      {
+        id: "So11111111111111111111111111111111111111112",
+        symbol: "SOL",
+        name: "Wrapped SOL",
+        usdPrice: 72,
+        liquidity: 500_000_000,
+      },
+      {
+        id: MINT_A,
+        symbol: "TOKA",
+        name: "Token Alpha",
+        usdPrice: 0.25,
+        liquidity: 2_500_000,
+        fdv: 25_000_000,
+        firstPool: { id: "jupPoolA", createdAt: "2026-09-27T00:54:01Z" },
+        stats24h: {
+          priceChange: 14.2,
+          buyVolume: 1_200_000,
+          sellVolume: 800_000,
+          numBuys: 400,
+          numSells: 200,
+          numTraders: 275,
+        },
+      },
+    ]);
+    expect(jupPools.length).toBe(1);
+    expect(jupPools[0]?.mint).toBe(MINT_A);
+    expect(jupPools[0]?.volume24hUsd).toBe(2_000_000);
+    expect(jupPools[0]?.poolAddress).toBe("jupPoolA");
+
+    const jupApp = new Hono<AppBindings>();
+    jupApp.get(
+      "/v1/solana/trending",
+      createSolanaTrendingHandler({
+        cache: new BoundedTtlCache(),
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.includes("geckoterminal")) {
+            return new Response("Rate limited", { status: 429 });
+          }
+          if (url.includes("api.jup.ag/tokens/v2/toptrending")) {
+            return new Response(
+              JSON.stringify([
+                {
+                  id: MINT_A,
+                  symbol: "TOKA",
+                  name: "Token Alpha",
+                  usdPrice: 0.25,
+                  liquidity: 2_500_000,
+                  fdv: 25_000_000,
+                  firstPool: { id: "jupPoolA", createdAt: "2026-09-27T00:54:01Z" },
+                  stats24h: {
+                    priceChange: 14.2,
+                    buyVolume: 1_200_000,
+                    sellVolume: 800_000,
+                    numBuys: 400,
+                    numSells: 200,
+                    numTraders: 275,
+                  },
+                },
+              ]),
+              { status: 200 }
+            );
+          }
+          if (url.includes("rugcheck")) {
+            return new Response(
+              JSON.stringify({ score: 20, score_normalised: 2, lpLockedPct: 90, risks: [] }),
+              { status: 200 }
+            );
+          }
+          return new Response("unexpected", { status: 500 });
+        },
+      })
+    );
+
+    const okRes = await jupApp.request("/v1/solana/trending?limit=5");
+    expect(okRes.status).toBe(200);
+    const okBody = (await okRes.json()) as {
+      returned_count: number;
+      tokens: Array<{ mint: string; safety: { verified: boolean } }>;
+      metadata: { sources: string[] };
+    };
+    expect(okBody.returned_count).toBe(1);
+    expect(okBody.tokens[0]?.mint).toBe(MINT_A);
+    expect(okBody.tokens[0]?.safety.verified).toBe(true);
+    expect(okBody.metadata.sources).toEqual(["jupiter", "rugcheck"]);
+
+    const both429App = new Hono<AppBindings>();
+    both429App.get(
+      "/v1/solana/trending",
+      createSolanaTrendingHandler({
+        cache: new BoundedTtlCache(),
+        fetchImpl: async () => new Response("Rate limited", { status: 429 }),
+      })
+    );
+    const failRes = await both429App.request("/v1/solana/trending?limit=5");
+    expect(failRes.status).toBe(502);
+    expect(((await failRes.json()) as { upstream_error: string }).upstream_error).toBe(
+      "GECKOTERMINAL_429"
+    );
   });
 });

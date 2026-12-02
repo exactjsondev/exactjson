@@ -24,6 +24,12 @@ interface RawGoPlusHolder {
   tag?: unknown;
 }
 
+interface RawGoPlusDexPool {
+  name?: unknown;
+  liquidity?: unknown;
+  pair?: unknown;
+}
+
 interface RawGoPlusTokenEntry {
   token_name?: unknown;
   token_symbol?: unknown;
@@ -46,6 +52,7 @@ interface RawGoPlusTokenEntry {
   holder_count?: unknown;
   holders?: unknown;
   lp_holders?: unknown;
+  dex?: unknown;
 }
 
 interface RawGoPlusResponse {
@@ -135,6 +142,50 @@ function parseOwnerRenounced(ownerAddress: unknown): boolean | null {
   return null;
 }
 
+function parseGoPlusDexSummary(dexRaw: unknown): {
+  dexPoolCount: number;
+  dexTotalLiquidityUsd: number | null;
+  primaryDex: string | null;
+  primaryPairAddress: string | null;
+} {
+  if (!Array.isArray(dexRaw) || dexRaw.length === 0) {
+    return {
+      dexPoolCount: 0,
+      dexTotalLiquidityUsd: null,
+      primaryDex: null,
+      primaryPairAddress: null,
+    };
+  }
+
+  let poolCount = 0;
+  let totalLiquidity = 0;
+  let hasLiquidity = false;
+  let bestLiquidity = -1;
+  let primaryDex: string | null = null;
+  let primaryPairAddress: string | null = null;
+
+  for (const item of dexRaw as RawGoPlusDexPool[]) {
+    if (!item || typeof item !== "object") continue;
+    const liq = toFiniteNumber(item.liquidity);
+    if (liq === null || liq < 0) continue;
+    poolCount += 1;
+    hasLiquidity = true;
+    totalLiquidity += liq;
+    if (liq > bestLiquidity) {
+      bestLiquidity = liq;
+      primaryDex = toNonEmptyString(item.name);
+      primaryPairAddress = toNonEmptyString(item.pair);
+    }
+  }
+
+  return {
+    dexPoolCount: poolCount,
+    dexTotalLiquidityUsd: hasLiquidity ? roundTo(totalLiquidity, 2) : null,
+    primaryDex,
+    primaryPairAddress,
+  };
+}
+
 export function parseGoPlusTokenSecurity(
   chainId: number,
   address: string,
@@ -181,6 +232,7 @@ export function parseGoPlusTokenSecurity(
   }
 
   const holderCountRaw = toFiniteNumber(entry.holder_count);
+  const dexSummary = parseGoPlusDexSummary(entry.dex);
 
   return {
     status: "ok",
@@ -208,6 +260,10 @@ export function parseGoPlusTokenSecurity(
       holderCount: holderCountRaw !== null && holderCountRaw >= 0 ? Math.round(holderCountRaw) : null,
       top10HolderPct: parseTop10HolderPct(entry.holders),
       lpLockedPct: parseLpLockedPct(entry.lp_holders),
+      dexPoolCount: dexSummary.dexPoolCount,
+      dexTotalLiquidityUsd: dexSummary.dexTotalLiquidityUsd,
+      primaryDex: dexSummary.primaryDex,
+      primaryPairAddress: dexSummary.primaryPairAddress,
     },
   };
 }
@@ -224,7 +280,7 @@ export async function fetchGoPlusTokenSecurity(
   waitUntil?: (promise: Promise<unknown>) => void
 ): Promise<GoPlusProviderResult> {
   const normalizedAddr = address.toLowerCase();
-  const cacheKey = `goplus:security:${chainId}:${normalizedAddr}`;
+  const cacheKey = `goplus:security:v2:${chainId}:${normalizedAddr}`;
   type CachedVal = { status: "ok"; data: GoPlusTokenSecurity } | { status: "not_found" };
 
   const { value, cacheHit } = await withTwoTierCache<CachedVal, GoPlusTokenSecurity>({

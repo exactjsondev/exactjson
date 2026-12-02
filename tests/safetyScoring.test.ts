@@ -2,7 +2,10 @@ import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { DISCLAIMER } from "../src/config/catalog";
 import { BoundedTtlCache } from "../src/lib/cache";
-import { aggregateDexScreenerPairs } from "../src/packs/markets/providers/dexscreener";
+import {
+  aggregateDexScreenerPairs,
+  parseJupiterSolanaToken,
+} from "../src/packs/markets/providers/dexscreener";
 import { parseRugCheckSummary } from "../src/packs/markets/providers/rugcheck";
 import { createSolanaSafetyHandler } from "../src/packs/markets/routes/solanaSafety";
 import { computeSolanaSafety } from "../src/packs/markets/services/safetyScoring";
@@ -487,5 +490,84 @@ describe("solanaSafetyHandler", () => {
       "rugcheck",
       "geckoterminal",
     ]);
+  });
+
+  it("falls back to Jupiter Token API v2 when DEX Screener and GeckoTerminal both return 429", async () => {
+    const parsed = parseJupiterSolanaToken(SOL_MINT, [
+      {
+        id: SOL_MINT,
+        symbol: "SOL",
+        name: "Wrapped SOL",
+        usdPrice: 72.32,
+        liquidity: 763_413_570.53,
+        fdv: 46_044_398_062.65,
+        firstPool: { id: "poolJup1", createdAt: "2024-01-01T00:00:00Z" },
+        stats24h: { priceChange: 1.5, buyVolume: 120_000_000, sellVolume: 80_000_000 },
+      },
+    ]);
+    expect(parsed.pairCount).toBe(1);
+    expect(parsed.totalLiquidityUsd).toBe(763_413_570.53);
+    expect(parsed.volume24hUsd).toBe(200_000_000);
+    expect(parsed.priceUsd).toBe(72.32);
+    expect(parsed.primaryPairAddress).toBe("poolJup1");
+
+    const jupFallbackApp = buildApp(async (input) => {
+      const url = String(input);
+      if (url.includes("rugcheck")) {
+        return new Response(
+          JSON.stringify({ score: 1, score_normalised: 1, lpLockedPct: 0, risks: [] }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("dexscreener") || url.includes("geckoterminal")) {
+        return new Response("Rate limited", { status: 429 });
+      }
+      if (url.includes("api.jup.ag/tokens/v2/search")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: SOL_MINT,
+              symbol: "SOL",
+              name: "Wrapped SOL",
+              usdPrice: 72.32,
+              liquidity: 763_413_570.53,
+              fdv: 46_044_398_062.65,
+              firstPool: { id: "poolJup1", createdAt: "2024-01-01T00:00:00Z" },
+              stats24h: { priceChange: 1.5, buyVolume: 120_000_000, sellVolume: 80_000_000 },
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      return new Response("unexpected", { status: 500 });
+    });
+
+    const res = await jupFallbackApp.request(`/v1/solana/safety?mint=${SOL_MINT}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      symbol: string;
+      market: { liquidity_usd: number; volume_24h_usd: number; price_usd: number };
+      metadata: { sources: string[] };
+    };
+    expect(body.symbol).toBe("SOL");
+    expect(body.market.liquidity_usd).toBe(763_413_570.53);
+    expect(body.market.volume_24h_usd).toBe(200_000_000);
+    expect(body.market.price_usd).toBe(72.32);
+    expect(body.metadata.sources).toEqual(["rugcheck", "jupiter"]);
+
+    // Unknown mint returning [] from Jupiter + 404 from RugCheck resolves cleanly to 404 TOKEN_NOT_FOUND
+    const notFoundApp = buildApp(async (input) => {
+      const url = String(input);
+      if (url.includes("rugcheck")) return new Response("not found", { status: 404 });
+      if (url.includes("dexscreener") || url.includes("geckoterminal")) {
+        return new Response("Rate limited", { status: 429 });
+      }
+      if (url.includes("api.jup.ag/tokens/v2/search")) {
+        return new Response("[]", { status: 200 });
+      }
+      return new Response("unexpected", { status: 500 });
+    });
+    const nfRes = await notFoundApp.request(`/v1/solana/safety?mint=${SOL_MINT}`);
+    expect(nfRes.status).toBe(404);
   });
 });

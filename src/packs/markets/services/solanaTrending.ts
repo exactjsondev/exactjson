@@ -27,6 +27,7 @@ function safeRatio(num: number | null, den: number | null, decimals = 4): number
 export interface SolanaTrendingOptions {
   limit: number;
   maxRiskScore: number | null;
+  marketSource?: "geckoterminal" | "jupiter";
 }
 
 export function computeSolanaTrending(
@@ -35,6 +36,7 @@ export function computeSolanaTrending(
   options: SolanaTrendingOptions,
   fetchedAtIso: string = new Date().toISOString()
 ): SolanaTrendingResponse {
+  const marketSource = options.marketSource ?? "geckoterminal";
   const limit = Math.min(8, Math.max(1, Math.floor(options.limit)));
   const maxRisk =
     options.maxRiskScore !== null && Number.isFinite(options.maxRiskScore)
@@ -68,7 +70,7 @@ export function computeSolanaTrending(
         rug,
         dexEquivalent,
         fetchedAtIso,
-        "geckoterminal"
+        marketSource
       );
 
       if (maxRisk !== null && safetyResult.risk_score > maxRisk) {
@@ -161,7 +163,7 @@ export function computeSolanaTrending(
     tokens: scored,
     metadata: {
       fetched_at: fetchedAtIso,
-      sources: ["geckoterminal", "rugcheck"],
+      sources: [marketSource, "rugcheck"],
       disclaimer: DISCLAIMER,
     },
   };

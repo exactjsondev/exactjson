@@ -227,6 +227,8 @@ export type UpstreamProviderId =
   | "HONEYPOT_IS"
   | "DEXSCREENER"
   | "GECKOTERMINAL"
+  | "JUPITER"
+  | "DEFILLAMA_COINS"
   | "KYBERSWAP"
   | "HYPERLIQUID"
   | "DYDX"

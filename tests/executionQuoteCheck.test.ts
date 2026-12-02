@@ -723,5 +723,60 @@ describe("execution quote-check engine & route", () => {
     );
     expect(microRes.token_in.price_usd).toBeCloseTo(4.2e-9, 12);
     expect(microRes.tiers[0]!.effective_price_usd).toBeGreaterThan(4.2e-9);
+
+    // 10. Custom token_in falls back to DeFiLlama Coins when DEX Screener and GeckoTerminal both 429
+    const llamaInApp = new Hono<AppBindings>();
+    llamaInApp.get(
+      "/v1/execution/quote-check",
+      createExecutionQuoteCheckHandler({
+        cache: new BoundedTtlCache(),
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.includes("dexscreener") || url.includes("geckoterminal")) {
+            return new Response("Rate limited", { status: 429 });
+          }
+          if (url.includes("coins.llama.fi/prices/current/")) {
+            return new Response(
+              JSON.stringify({
+                coins: {
+                  [`base:${BASE_WETH}`]: { decimals: 18, symbol: "WETH", price: 2500 },
+                },
+              }),
+              { status: 200 }
+            );
+          }
+          if (url.includes("aggregator-api.kyberswap.com")) {
+            return new Response(
+              JSON.stringify({
+                code: 0,
+                data: {
+                  routeSummary: {
+                    amountIn: "400000000000000000",
+                    amountOut: "1000000000",
+                    amountInUsd: "1000",
+                    amountOutUsd: "996",
+                    gas: "150000",
+                    gasUsd: "0.04",
+                    route: [[{ exchange: "uniswap-v3" }]],
+                  },
+                  routerAddress: "0x6131b5fae19ea4f9d964eac0408e4408b66337b5",
+                },
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response("unexpected", { status: 500 });
+        },
+      })
+    );
+
+    const llamaInRes = await llamaInApp.request(
+      `http://localhost/v1/execution/quote-check?mode=evm&chain=base&token_in=${BASE_WETH}&token_out=${SAMPLE_TOKEN}&sizes_usd=1000`
+    );
+    expect(llamaInRes.status).toBe(200);
+    const llamaInBody = (await llamaInRes.json()) as ExecutionQuoteCheckEvmResponse;
+    expect(llamaInBody.token_in.price_usd).toBe(2500);
+    expect(llamaInBody.metadata.sources).toContain("defillama");
+    expect(llamaInBody.metadata.sources).toContain("kyberswap");
   });
 });

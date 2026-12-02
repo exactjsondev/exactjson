@@ -32,6 +32,27 @@ interface RawHoneypotResponse {
     openSource?: unknown;
     isProxy?: unknown;
   };
+  pair?: {
+    pair?: {
+      name?: unknown;
+      address?: unknown;
+      type?: unknown;
+    };
+    liquidity?: unknown;
+    createdAtTimestamp?: unknown;
+  };
+  pairAddress?: unknown;
+}
+
+const MIN_VALID_EPOCH_SEC = 1_000_000_000; // 2001-09-09
+const MAX_VALID_EPOCH_SEC = 4_102_444_800; // 2100-01-01
+
+function parseUnixSecToIso(value: unknown): string | null {
+  const sec = toFiniteNumber(value);
+  if (sec === null || sec < MIN_VALID_EPOCH_SEC || sec > MAX_VALID_EPOCH_SEC) {
+    return null;
+  }
+  return new Date(Math.round(sec * 1000)).toISOString();
 }
 
 function toNonEmptyString(value: unknown): string | null {
@@ -96,6 +117,13 @@ export function parseHoneypotIsResult(
 
   const simulationSuccess = obj.simulationSuccess === true;
   const holderCountRaw = toFiniteNumber(obj.token?.totalHolders);
+  const pairLiquidityRaw = toFiniteNumber(obj.pair?.liquidity);
+  const pairLiquidityUsd =
+    pairLiquidityRaw !== null && pairLiquidityRaw >= 0 ? roundTo(pairLiquidityRaw, 2) : null;
+  const primaryDex = toNonEmptyString(obj.pair?.pair?.type);
+  const primaryPairAddress =
+    toNonEmptyString(obj.pair?.pair?.address) ?? toNonEmptyString(obj.pairAddress);
+  const pairCreatedAt = parseUnixSecToIso(obj.pair?.createdAtTimestamp);
 
   return {
     status: "ok",
@@ -114,6 +142,10 @@ export function parseHoneypotIsResult(
       openSource: toOptionalBool(obj.contractCode?.openSource),
       isProxy: toOptionalBool(obj.contractCode?.isProxy),
       holderCount: holderCountRaw !== null && holderCountRaw >= 0 ? Math.round(holderCountRaw) : null,
+      pairLiquidityUsd,
+      primaryDex,
+      primaryPairAddress,
+      pairCreatedAt,
     },
   };
 }
@@ -130,7 +162,7 @@ export async function fetchHoneypotIsResult(
   waitUntil?: (promise: Promise<unknown>) => void
 ): Promise<HoneypotIsProviderResult> {
   const normalizedAddr = address.toLowerCase();
-  const cacheKey = `honeypotis:v2:${chainId}:${normalizedAddr}`;
+  const cacheKey = `honeypotis:v3:${chainId}:${normalizedAddr}`;
   type CachedVal = { status: "ok"; data: HoneypotIsResult } | { status: "not_found" };
 
   const { value, cacheHit } = await withTwoTierCache<CachedVal, HoneypotIsResult>({

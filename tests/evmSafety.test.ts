@@ -618,4 +618,160 @@ describe("evmSafetyHandler", () => {
     expect(second.status).toBe(200);
     expect(calls).toBe(5); // All 3 served from cache
   });
+
+  it("falls back to Honeypot.is/GoPlus liquidity + DeFiLlama price when DEX Screener & GeckoTerminal both 429", async () => {
+    // 1. Base token: Honeypot.is pair liquidity + DeFiLlama spot price (GoPlus has no dex[] on USDC)
+    const baseApp = buildApp(async (input) => {
+      const url = String(input);
+      if (url.includes("gopluslabs")) {
+        return new Response(
+          JSON.stringify({
+            code: 1,
+            result: {
+              [BASE_USDC_LOWER]: {
+                token_name: "USD Coin",
+                token_symbol: "USDC",
+                is_honeypot: "0",
+                is_open_source: "1",
+                is_proxy: "1",
+                buy_tax: "0",
+                sell_tax: "0",
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("honeypot.is")) {
+        return new Response(
+          JSON.stringify({
+            token: { name: "USD Coin", symbol: "USDC", totalHolders: 12_900_000 },
+            simulationSuccess: true,
+            honeypotResult: { isHoneypot: false },
+            simulationResult: { buyTax: 0, sellTax: 0, transferTax: 0 },
+            contractCode: { openSource: true, isProxy: true },
+            pair: {
+              pair: { address: "0x6c561B446416E1A00E8E93E221854d6eA4171372", type: "UniswapV3" },
+              liquidity: 102_104_615.47,
+              createdAtTimestamp: "1700287149",
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("coins.llama.fi/prices/current/")) {
+        return new Response(
+          JSON.stringify({
+            coins: {
+              [`base:${BASE_USDC_LOWER}`]: { decimals: 6, symbol: "USDC", price: 0.9999 },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Rate limited", { status: 429 });
+    });
+
+    const baseRes = await baseApp.request(`/v1/evm/safety?address=${BASE_USDC_CHECKSUM}&chain=base`);
+    expect(baseRes.status).toBe(200);
+    const baseBody = (await baseRes.json()) as {
+      market: {
+        price_usd: number | null;
+        liquidity_usd: number;
+        volume_24h_usd: number | null;
+        volume_to_liquidity_ratio: number | null;
+        primary_dex: string | null;
+        pair_count: number;
+        pair_age_hours: number | null;
+      };
+      metadata: { sources: string[] };
+    };
+    expect(baseBody.market.liquidity_usd).toBe(102_104_615.47);
+    expect(baseBody.market.price_usd).toBe(0.9999);
+    expect(baseBody.market.volume_24h_usd).toBeNull();
+    expect(baseBody.market.volume_to_liquidity_ratio).toBeNull();
+    expect(baseBody.market.primary_dex).toBe("UniswapV3");
+    expect(baseBody.market.pair_count).toBe(1);
+    expect(baseBody.market.pair_age_hours).toBeGreaterThan(100);
+    expect(baseBody.metadata.sources).toEqual(["goplus", "honeypot_is", "defillama"]);
+
+    // 2. Arbitrum token (Honeypot unsupported): falls back to GoPlus dex[] liquidity + DeFiLlama price
+    const arbApp = buildApp(async (input) => {
+      const url = String(input);
+      if (url.includes("gopluslabs")) {
+        return new Response(
+          JSON.stringify({
+            code: 1,
+            result: {
+              [BASE_WETH_CHECKSUM]: {
+                token_name: "Wrapped Ether",
+                token_symbol: "WETH",
+                is_honeypot: "0",
+                is_open_source: "1",
+                buy_tax: "0",
+                sell_tax: "0",
+                dex: [
+                  { name: "UniswapV3", liquidity: "184604.94", pair: "0xpairA" },
+                  { name: "Camelot", liquidity: "50000.00", pair: "0xpairB" },
+                ],
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("coins.llama.fi/prices/current/")) {
+        return new Response(
+          JSON.stringify({
+            coins: {
+              [`arbitrum:${BASE_WETH_CHECKSUM}`]: { decimals: 18, symbol: "WETH", price: 3210.5 },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Rate limited", { status: 429 });
+    });
+
+    const arbRes = await arbApp.request(`/v1/evm/safety?address=${BASE_WETH_CHECKSUM}&chain=arbitrum`);
+    expect(arbRes.status).toBe(200);
+    const arbBody = (await arbRes.json()) as {
+      market: { liquidity_usd: number; pair_count: number; primary_dex: string | null; price_usd: number | null };
+      metadata: { sources: string[] };
+    };
+    expect(arbBody.market.liquidity_usd).toBe(234_604.94);
+    expect(arbBody.market.pair_count).toBe(2);
+    expect(arbBody.market.primary_dex).toBe("UniswapV3");
+    expect(arbBody.market.price_usd).toBe(3210.5);
+    expect(arbBody.metadata.sources).toEqual(["goplus", "defillama"]);
+
+    // 3. Fail closed (502 DEXSCREENER_429) if DEX Screener & GeckoTerminal 429 AND neither security engine has DEX liquidity
+    const failApp = buildApp(async (input) => {
+      const url = String(input);
+      if (url.includes("gopluslabs")) {
+        return new Response(
+          JSON.stringify({
+            code: 1,
+            result: {
+              [BASE_USDC_LOWER]: { token_name: "NoDex", token_symbol: "NODEX", is_honeypot: "0" },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("honeypot.is")) {
+        return new Response(
+          JSON.stringify({ simulationSuccess: true, honeypotResult: { isHoneypot: false } }),
+          { status: 200 }
+        );
+      }
+      return new Response("Rate limited", { status: 429 });
+    });
+
+    const failRes = await failApp.request(`/v1/evm/safety?address=${BASE_USDC_CHECKSUM}&chain=base`);
+    expect(failRes.status).toBe(502);
+    expect(((await failRes.json()) as { upstream_error: string }).upstream_error).toBe(
+      "DEXSCREENER_429"
+    );
+  });
 });

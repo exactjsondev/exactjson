@@ -7,6 +7,7 @@ import {
   parsePerpCoin,
   type ValidationResult,
 } from "../../../lib/validation";
+import { fetchDefiLlamaCoinPrice } from "../providers/defillamaCoins";
 import { fetchDexScreenerEvmPairs } from "../providers/dexscreener";
 import {
   fetchHyperliquidL2Book,
@@ -339,17 +340,37 @@ export function createExecutionQuoteCheckHandler(deps: ExecutionQuoteCheckDeps =
         tokenInSymbol = tokenInSymbol ?? inSpot.data.symbol;
       } catch (err) {
         const code = err instanceof UpstreamError ? err.code : "DEXSCREENER_ERROR";
-        c.set("cache_status", "MISS");
-        c.set("upstream_error", code);
-        return c.json(
-          {
-            error: "UPSTREAM_UNAVAILABLE",
-            upstream_error: code,
-            message:
-              "DEX spot pricing for custom token_in is temporarily unavailable. Payment was not settled.",
-          },
-          502
-        );
+        try {
+          const llamaIn = await fetchDefiLlamaCoinPrice(chain, tokenIn, cache, fetchImpl, waitUntil);
+          if (llamaIn.data) {
+            cacheHits.push(llamaIn.cacheHit);
+            activeSources.add("defillama");
+            tokenInPriceUsd = llamaIn.data.priceUsd;
+            tokenInSymbol = tokenInSymbol ?? llamaIn.data.symbol;
+          } else {
+            c.set("cache_status", llamaIn.cacheHit ? "HIT" : "MISS");
+            c.set("upstream_error", "TOKEN_IN_PRICE_NOT_FOUND");
+            return c.json(
+              {
+                error: "TOKEN_NOT_FOUND",
+                message: `Could not resolve spot USD price for custom token_in ${tokenIn} on ${chain.key}. Payment was not settled.`,
+              },
+              404
+            );
+          }
+        } catch {
+          c.set("cache_status", "MISS");
+          c.set("upstream_error", code);
+          return c.json(
+            {
+              error: "UPSTREAM_UNAVAILABLE",
+              upstream_error: code,
+              message:
+                "DEX spot pricing for custom token_in is temporarily unavailable. Payment was not settled.",
+            },
+            502
+          );
+        }
       }
     }
 

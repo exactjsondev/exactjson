@@ -11,6 +11,7 @@ import type { DexScreenerAggregated, EvmChainConfig } from "../../../types";
 const DEXSCREENER_V1_BASE = "https://api.dexscreener.com/token-pairs/v1";
 const DEXSCREENER_LATEST_URL = "https://api.dexscreener.com/latest/dex/tokens";
 const GECKOTERMINAL_NETWORKS_BASE = "https://api.geckoterminal.com/api/v2/networks";
+const JUPITER_TOKENS_SEARCH_URL = "https://api.jup.ag/tokens/v2/search";
 
 const MIN_VALID_EPOCH_MS = 1_000_000_000_000; // 2001-09-09
 const MAX_VALID_EPOCH_MS = 4_102_444_800_000; // 2100-01-01
@@ -330,15 +331,109 @@ export function parseGeckoTerminalToken(raw: unknown): DexScreenerAggregated {
   };
 }
 
+interface RawJupiterToken {
+  id?: unknown;
+  name?: unknown;
+  symbol?: unknown;
+  usdPrice?: unknown;
+  liquidity?: unknown;
+  fdv?: unknown;
+  firstPool?: {
+    id?: unknown;
+    createdAt?: unknown;
+  };
+  stats24h?: {
+    priceChange?: unknown;
+    buyVolume?: unknown;
+    sellVolume?: unknown;
+  };
+}
+
+export function parseJupiterSolanaToken(
+  mint: string,
+  raw: unknown
+): DexScreenerAggregated {
+  if (!Array.isArray(raw)) {
+    throw new UpstreamError(
+      "JUPITER",
+      "JUPITER_BAD_PAYLOAD",
+      "Unexpected Jupiter token search payload shape"
+    );
+  }
+
+  let matched: RawJupiterToken | null = null;
+  for (const item of raw as RawJupiterToken[]) {
+    if (item && typeof item === "object" && item.id === mint) {
+      matched = item;
+      break;
+    }
+  }
+
+  if (!matched) {
+    return {
+      pairCount: 0,
+      totalLiquidityUsd: 0,
+      volume24hUsd: 0,
+      priceUsd: null,
+      priceChange24hPct: null,
+      fdvUsd: null,
+      primaryDex: null,
+      primaryPairAddress: null,
+      symbol: null,
+      name: null,
+      earliestPairCreatedAt: null,
+    };
+  }
+
+  const liquidityRaw = toFiniteNumber(matched.liquidity);
+  const totalLiquidityUsd = liquidityRaw !== null && liquidityRaw > 0 ? roundTo(liquidityRaw, 2) : 0;
+  const buyVol = toFiniteNumber(matched.stats24h?.buyVolume);
+  const sellVol = toFiniteNumber(matched.stats24h?.sellVolume);
+  const volume24hUsd = roundTo(
+    (buyVol !== null && buyVol > 0 ? buyVol : 0) +
+      (sellVol !== null && sellVol > 0 ? sellVol : 0),
+    2
+  );
+  const priceRaw = toFiniteNumber(matched.usdPrice);
+  const fdvRaw = toFiniteNumber(matched.fdv);
+  const firstPoolId =
+    typeof matched.firstPool?.id === "string" && matched.firstPool.id.trim().length > 0
+      ? matched.firstPool.id.trim()
+      : null;
+  const createdMs = toValidEpochMs(matched.firstPool?.createdAt);
+
+  return {
+    pairCount: totalLiquidityUsd > 0 || firstPoolId !== null ? 1 : 0,
+    totalLiquidityUsd,
+    volume24hUsd,
+    priceUsd: priceRaw !== null && priceRaw >= 0 ? roundPriceUsd(priceRaw, 8) : null,
+    priceChange24hPct: toFiniteNumber(matched.stats24h?.priceChange),
+    fdvUsd: fdvRaw !== null && fdvRaw >= 0 ? roundTo(fdvRaw, 2) : null,
+    primaryDex: null,
+    primaryPairAddress: firstPoolId,
+    symbol:
+      typeof matched.symbol === "string" && matched.symbol.trim().length > 0
+        ? matched.symbol.trim()
+        : null,
+    name:
+      typeof matched.name === "string" && matched.name.trim().length > 0
+        ? matched.name.trim()
+        : null,
+    earliestPairCreatedAt: createdMs !== null ? new Date(createdMs).toISOString() : null,
+  };
+}
+
+export type DexMarketSource = "dexscreener" | "geckoterminal" | "jupiter";
+
 export interface DexScreenerProviderResult {
   data: DexScreenerAggregated;
-  source: "dexscreener" | "geckoterminal";
+  source: DexMarketSource;
   cacheHit: boolean;
 }
 
 interface CachedMarketEntry {
   data: DexScreenerAggregated;
-  source: "dexscreener" | "geckoterminal";
+  source: DexMarketSource;
 }
 
 function isRateLimitOrBlocked(err: unknown): boolean {
@@ -382,6 +477,28 @@ async function fetchDexScreenerWithFallback(params: {
 
   const encodedAddr = encodeURIComponent(tokenAddress);
 
+  const fetchJupiterSolanaFallback = async (primaryErr: unknown): Promise<CachedMarketEntry> => {
+    try {
+      const jup = await fetchJsonWithTimeout<unknown>(
+        `${JUPITER_TOKENS_SEARCH_URL}?query=${encodedAddr}`,
+        {
+          provider: "JUPITER",
+          method: "GET",
+          allow404: true,
+          fetchImpl,
+        }
+      );
+      const aggregated =
+        jup.status === "not_found"
+          ? parseJupiterSolanaToken(tokenAddress, [])
+          : parseJupiterSolanaToken(tokenAddress, jup.data);
+
+      return { data: aggregated, source: "jupiter" };
+    } catch {
+      throw primaryErr;
+    }
+  };
+
   const fetchGeckoFallback = async (primaryErr: unknown): Promise<CachedMarketEntry> => {
     try {
       const gecko = await fetchJsonWithTimeout<unknown>(
@@ -405,6 +522,10 @@ async function fetchDexScreenerWithFallback(params: {
 
       return { data: aggregated, source: "geckoterminal" };
     } catch {
+      // Fallback 3 (Solana): Jupiter Token API v2 (AWS CloudFront — unaffected by CF shared-IP 429s)
+      if (dexScreenerChainId === "solana") {
+        return fetchJupiterSolanaFallback(primaryErr);
+      }
       throw primaryErr;
     }
   };
