@@ -175,6 +175,20 @@ function checkWorldBankErrorEnvelope(data: unknown): "ok" | "unsupported_economy
   return "ok";
 }
 
+function isWorldBankEmptyResult(data: unknown[]): boolean {
+  if (data.length < 2 || data[1] !== null) {
+    return false;
+  }
+  const header = data[0];
+  return (
+    header !== null &&
+    typeof header === "object" &&
+    !Array.isArray(header) &&
+    typeof (header as { total?: unknown }).total === "number" &&
+    (header as { total: number }).total === 0
+  );
+}
+
 export interface WorldBankCountryMeta {
   incomeLevel: string | null;
 }
@@ -207,8 +221,15 @@ export async function fetchWorldBankCountryMeta(
       if (checkWorldBankErrorEnvelope(res.data) === "unsupported_economy") {
         return { incomeLevel: null };
       }
-      if (!Array.isArray(res.data[1])) {
+      if (isWorldBankEmptyResult(res.data)) {
         return { incomeLevel: null };
+      }
+      if (!Array.isArray(res.data[1])) {
+        throw new UpstreamError(
+          "WORLDBANK",
+          "WORLDBANK_BAD_SCHEMA",
+          "World Bank country response missing records array",
+        );
       }
 
       const first = res.data[1][0] as { incomeLevel?: { value?: unknown } } | undefined;
@@ -261,8 +282,15 @@ export async function fetchWorldBankUsdFxFallback(
       if (checkWorldBankErrorEnvelope(res.data) === "unsupported_economy") {
         return { lcuPerUsd: null, year: null };
       }
-      if (!Array.isArray(res.data[1])) {
+      if (isWorldBankEmptyResult(res.data)) {
         return { lcuPerUsd: null, year: null };
+      }
+      if (!Array.isArray(res.data[1])) {
+        throw new UpstreamError(
+          "WORLDBANK",
+          "WORLDBANK_BAD_SCHEMA",
+          "World Bank FX indicator response missing records array",
+        );
       }
 
       for (const item of res.data[1] as Array<{ value?: unknown; date?: unknown }>) {

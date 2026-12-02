@@ -20,6 +20,9 @@ export function classifyOutcome(
   if (httpStatus === 402) {
     return hadPaymentHeader ? "VERIFY_FAILED" : "CHALLENGED_402";
   }
+  if (httpStatus === 412 && hadPaymentHeader) {
+    return "VERIFY_FAILED";
+  }
   if (httpStatus === 200 && paymentResponse !== null) {
     return "SETTLED";
   }
@@ -103,9 +106,16 @@ const CHALLENGED_402_MAX_PER_WINDOW = 60;
 let challenged402WindowStartMs = 0;
 let challenged402WindowCount = 0;
 
+const VERIFY_FAILED_WINDOW_MS = 60_000;
+const VERIFY_FAILED_MAX_PER_WINDOW = 30;
+let verifyFailedWindowStartMs = 0;
+let verifyFailedWindowCount = 0;
+
 export function resetTelemetryRateLimits(): void {
   challenged402WindowStartMs = 0;
   challenged402WindowCount = 0;
+  verifyFailedWindowStartMs = 0;
+  verifyFailedWindowCount = 0;
 }
 
 function allowChallenged402Write(nowMs: number = Date.now()): boolean {
@@ -118,6 +128,19 @@ function allowChallenged402Write(nowMs: number = Date.now()): boolean {
     return false;
   }
   challenged402WindowCount += 1;
+  return true;
+}
+
+function allowVerifyFailedWrite(nowMs: number = Date.now()): boolean {
+  if (nowMs - verifyFailedWindowStartMs >= VERIFY_FAILED_WINDOW_MS) {
+    verifyFailedWindowStartMs = nowMs;
+    verifyFailedWindowCount = 1;
+    return true;
+  }
+  if (verifyFailedWindowCount >= VERIFY_FAILED_MAX_PER_WINDOW) {
+    return false;
+  }
+  verifyFailedWindowCount += 1;
   return true;
 }
 
@@ -151,16 +174,21 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
   const outcome = classifyOutcome(httpStatus, hadPaymentHeader, paymentResponse);
   const explicitError = c.get("upstream_error");
 
-  // Skip D1 writes for unauthenticated rejected probes (paused 503 / signed HEAD 405)
+  // Skip D1 writes for unauthenticated rejected probes (paused/unavailable 503, signed HEAD 405, oversized payment header 400)
   if (
     httpStatus === 405 ||
-    (httpStatus === 503 && explicitError === "SERVICE_PAUSED")
+    explicitError === "PAYMENT_HEADER_TOO_LARGE" ||
+    (httpStatus === 503 &&
+      (explicitError === "SERVICE_PAUSED" || explicitError === "SERVICE_CONTROL_UNAVAILABLE"))
   ) {
     return;
   }
 
-  // Bound unpaid 402 challenge writes per isolate window without throttling revenue or outage telemetry
+  // Bound unpaid 402 and verification-failure writes per isolate window without throttling revenue or outage telemetry
   if (outcome === "CHALLENGED_402" && !allowChallenged402Write()) {
+    return;
+  }
+  if (outcome === "VERIFY_FAILED" && !allowVerifyFailedWrite()) {
     return;
   }
 

@@ -68,10 +68,35 @@ function checkWorldBankErrorEnvelope(raw: unknown): "ok" | "not_found" {
   return "ok";
 }
 
+function isWorldBankEmptyResult(raw: unknown[]): boolean {
+  if (raw.length < 2 || raw[1] !== null) {
+    return false;
+  }
+  const header = raw[0];
+  return (
+    isPlainObject(header) &&
+    typeof header.total === "number" &&
+    header.total === 0
+  );
+}
+
 export function parseWorldBankIndicatorSeries(raw: unknown): Record<string, IndicatorPoint> {
   const status = checkWorldBankErrorEnvelope(raw);
-  if (status === "not_found" || !Array.isArray(raw) || !Array.isArray(raw[1])) {
+  if (status === "not_found") {
     return {};
+  }
+  if (!Array.isArray(raw)) {
+    throw new UpstreamError("WORLDBANK", "WORLDBANK_BAD_SCHEMA", "World Bank returned non-array JSON");
+  }
+  if (isWorldBankEmptyResult(raw)) {
+    return {};
+  }
+  if (!Array.isArray(raw[1])) {
+    throw new UpstreamError(
+      "WORLDBANK",
+      "WORLDBANK_BAD_SCHEMA",
+      "World Bank indicator response missing records array",
+    );
   }
 
   const bestById: Record<string, IndicatorPoint> = {};
@@ -102,7 +127,35 @@ function parseWorldBankCountryMeta(raw: unknown): {
   capitalCity: string | null;
 } {
   const status = checkWorldBankErrorEnvelope(raw);
-  if (status === "not_found" || !Array.isArray(raw) || !Array.isArray(raw[1]) || raw[1].length === 0) {
+  if (status === "not_found") {
+    return {
+      found: false,
+      region: null,
+      incomeLevel: null,
+      lendingType: null,
+      capitalCity: null,
+    };
+  }
+  if (!Array.isArray(raw)) {
+    throw new UpstreamError("WORLDBANK", "WORLDBANK_BAD_SCHEMA", "World Bank returned non-array JSON");
+  }
+  if (isWorldBankEmptyResult(raw)) {
+    return {
+      found: false,
+      region: null,
+      incomeLevel: null,
+      lendingType: null,
+      capitalCity: null,
+    };
+  }
+  if (!Array.isArray(raw[1])) {
+    throw new UpstreamError(
+      "WORLDBANK",
+      "WORLDBANK_BAD_SCHEMA",
+      "World Bank country metadata response missing records array",
+    );
+  }
+  if (raw[1].length === 0) {
     return {
       found: false,
       region: null,

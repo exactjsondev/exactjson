@@ -15,6 +15,7 @@ interface MemoizedX402Instance {
 }
 
 const MAX_ISOLATE_INSTANCES = 4;
+export const MAX_PAYMENT_HEADER_BYTES = 16_384;
 const EVM_NETWORK_RE = /^eip155:\d+$/;
 const isolateInstances = new Map<string, MemoizedX402Instance>();
 const isolateCreationPromises = new Map<string, Promise<MemoizedX402Instance>>();
@@ -260,6 +261,24 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
           "Signed x402 payment requires HTTP GET so the paid JSON body is delivered; unpaid HEAD is for 402 header discovery only. Payment was not settled.",
       },
       405,
+    );
+  }
+
+  // Reject oversized payment headers before loading x402 parsers or touching the facilitator
+  const rawPaymentSig = c.req.raw.headers.get("PAYMENT-SIGNATURE");
+  const rawLegacyPayment = c.req.raw.headers.get("X-PAYMENT");
+  if (
+    (rawPaymentSig !== null && rawPaymentSig.length > MAX_PAYMENT_HEADER_BYTES) ||
+    (rawLegacyPayment !== null && rawLegacyPayment.length > MAX_PAYMENT_HEADER_BYTES)
+  ) {
+    c.set("cache_status", "NONE");
+    c.set("upstream_error", "PAYMENT_HEADER_TOO_LARGE");
+    return c.json(
+      {
+        error: "INVALID_PAYMENT_HEADER",
+        message: `Payment header exceeds maximum allowed size of ${MAX_PAYMENT_HEADER_BYTES} bytes. Payment was not settled.`,
+      },
+      400,
     );
   }
 

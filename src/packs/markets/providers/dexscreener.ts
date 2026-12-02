@@ -271,7 +271,14 @@ export function parseGeckoTerminalToken(raw: unknown): DexScreenerAggregated {
     );
   }
   const payload = obj;
-  const attrs = payload.data?.attributes;
+  if (!payload.data || typeof payload.data !== "object" || Array.isArray(payload.data)) {
+    throw new UpstreamError(
+      "GECKOTERMINAL",
+      "GECKOTERMINAL_BAD_PAYLOAD",
+      "GeckoTerminal payload missing token data object",
+    );
+  }
+  const attrs = payload.data.attributes;
   const included = Array.isArray(payload.included) ? (payload.included as RawGeckoPool[]) : [];
   const pools = included.filter((item) => item && item.type === "pool");
 

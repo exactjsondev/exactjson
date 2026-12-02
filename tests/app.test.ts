@@ -1023,7 +1023,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
           },
           async run() {
             expect(sql).toContain("DELETE FROM api_requests");
-            if (args[0] === "UNSETTLED_ERROR") {
+            if (sql.includes("outcome = 'UNSETTLED_ERROR'")) {
               expect(sql).toContain("http_status IN (400, 404, 405, 503)");
               return { meta: { changes: 5 } };
             }
@@ -1036,7 +1036,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
 
     const totalDeleted = await pruneOldChallengedRequests(mockDb);
     expect(totalDeleted).toBe(54);
-    expect(boundCalls.map((c) => c.params[0])).toEqual([
+    expect(boundCalls.map((c) => (c.sql.includes("outcome = 'UNSETTLED_ERROR'") ? "UNSETTLED_ERROR" : c.params[0]))).toEqual([
       "CHALLENGED_402",
       "VERIFY_FAILED",
       "UNSETTLED_ERROR",

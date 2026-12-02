@@ -250,10 +250,11 @@ export async function pruneOldChallengedRequests(db: Env["DB"]): Promise<number>
          LIMIT ?
        )`;
 
+  // Uses partial covering index idx_api_requests_unsettled_prune without scanning retained 500/502 rows
   const deleteNonRevenueErrorSql = `DELETE FROM api_requests
        WHERE rowid IN (
          SELECT rowid FROM api_requests
-         WHERE outcome = ? AND http_status IN (400, 404, 405, 503) AND created_at < ?
+         WHERE outcome = 'UNSETTLED_ERROR' AND http_status IN (400, 404, 405, 503) AND created_at < ?
          ORDER BY created_at ASC
          LIMIT ?
        )`;
@@ -265,7 +266,7 @@ export async function pruneOldChallengedRequests(db: Env["DB"]): Promise<number>
       db.prepare(deleteOutcomeSql).bind("VERIFY_FAILED", cutoffVerifyFailed, PRUNE_BATCH_LIMIT).run(),
       db
         .prepare(deleteNonRevenueErrorSql)
-        .bind("UNSETTLED_ERROR", cutoffNonRevenueError, PRUNE_BATCH_LIMIT)
+        .bind(cutoffNonRevenueError, PRUNE_BATCH_LIMIT)
         .run(),
     ]);
     const c402 = Number(res402.meta?.changes ?? 0);

@@ -1,5 +1,5 @@
 import { type BoundedTtlCache, TTL_MS, isolateCache, withTwoTierCache } from "../../../lib/cache";
-import { fetchJsonWithTimeout } from "../../../lib/http";
+import { fetchJsonWithTimeout, UpstreamError } from "../../../lib/http";
 import { validateLeiChecksum } from "../validation";
 
 export interface WikidataCorporateMeta {
@@ -207,11 +207,29 @@ export async function fetchSecEdgarSubmissions(
         }
       );
 
-      if (res.status === "not_found" || !res.data || typeof res.data !== "object") {
+      if (res.status === "not_found") {
         return null;
+      }
+      if (!res.data || typeof res.data !== "object" || Array.isArray(res.data)) {
+        throw new UpstreamError(
+          "SEC_EDGAR",
+          "SEC_EDGAR_BAD_SCHEMA",
+          "SEC EDGAR returned an invalid submissions payload",
+        );
       }
 
       const d = res.data;
+      const hasSubmissionFields =
+        (typeof d.cik === "string" && d.cik.trim().length > 0) ||
+        (typeof d.name === "string" && d.name.trim().length > 0) ||
+        (d.filings !== null && typeof d.filings === "object" && !Array.isArray(d.filings));
+      if (!hasSubmissionFields) {
+        throw new UpstreamError(
+          "SEC_EDGAR",
+          "SEC_EDGAR_BAD_SCHEMA",
+          "SEC EDGAR submissions payload missing expected entity fields",
+        );
+      }
       const filingsObj =
         d.filings && typeof d.filings === "object"
           ? ((d.filings as Record<string, unknown>).recent as Record<string, unknown> | undefined)
@@ -340,8 +358,15 @@ export async function fetchUsaSpendingAwards(
         }
       );
 
-      if (res.status === "not_found" || !Array.isArray(res.data?.results)) {
+      if (res.status === "not_found") {
         return { matched_awards_returned: 0, top_awards_total_usd: 0, top_awards: [] };
+      }
+      if (!Array.isArray(res.data?.results)) {
+        throw new UpstreamError(
+          "USASPENDING",
+          "USASPENDING_BAD_SCHEMA",
+          "USAspending returned an invalid award search payload",
+        );
       }
 
       const items: FederalAwardSummaryItem[] = [];

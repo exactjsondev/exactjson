@@ -444,6 +444,7 @@ const SAFE_RDAP_HOST_RE =
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,58}[a-z0-9])$/i;
 const BLOCKED_RDAP_TLDS = [
   "local",
+  "localdomain",
   "internal",
   "localhost",
   "arpa",

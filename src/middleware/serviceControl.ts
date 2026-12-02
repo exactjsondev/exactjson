@@ -8,6 +8,7 @@ const PAUSE_CACHE_KEY = "service_control:state";
 export interface ServiceControlState {
   paused: boolean;
   updated_at: string | null;
+  unavailable?: boolean;
 }
 
 export interface GetServiceControlOptions {
@@ -51,7 +52,10 @@ export async function getServiceControlState(
       } catch (err) {
         if (throwOnError) throw err;
         const lastKnown = lastKnownStateByCache.get(cache);
-        return lastKnown?.paused ? lastKnown : { paused: false, updated_at: null };
+        if (lastKnown) {
+          return lastKnown;
+        }
+        return { paused: true, updated_at: null, unavailable: true };
       }
     }
   }
@@ -82,13 +86,19 @@ export async function getServiceControlState(
     if (throwOnError) {
       throw err;
     }
-    // Preserve fail-closed paused state if D1 refresh fails while operator kill switch was active
+    // Preserve last known state on transient D1 blips; fail closed on cold isolates where pause state is unknown
     const lastKnown = lastKnownStateByCache.get(cache);
-    if (lastKnown?.paused) {
+    if (lastKnown) {
       cache.set(PAUSE_CACHE_KEY, lastKnown, TTL_MS.PAUSE_STATE);
       return lastKnown;
     }
-    return { paused: false, updated_at: null };
+    const unavailableState: ServiceControlState = {
+      paused: true,
+      updated_at: null,
+      unavailable: true,
+    };
+    cache.set(PAUSE_CACHE_KEY, unavailableState, TTL_MS.PAUSE_STATE);
+    return unavailableState;
   } finally {
     if (!bypassCache && inFlightControlReads.get(cache) === readPromise) {
       inFlightControlReads.delete(cache);
@@ -137,7 +147,33 @@ export const serviceControlMiddleware: MiddlewareHandler<AppBindings> = async (c
     return next();
   }
 
+  if (c.env.APP_ENV === "mainnet" && !c.env.DB) {
+    c.set("cache_status", "NONE");
+    c.set("upstream_error", "SERVICE_CONTROL_UNAVAILABLE");
+    return c.json(
+      {
+        error: "SERVICE_CONTROL_UNAVAILABLE",
+        message:
+          "Service control database is temporarily unavailable. Refusing to settle payment while pause state cannot be verified.",
+      },
+      503,
+    );
+  }
+
   const state = await getServiceControlState(c.env.DB);
+  if (state.unavailable) {
+    c.set("cache_status", "NONE");
+    c.set("upstream_error", "SERVICE_CONTROL_UNAVAILABLE");
+    return c.json(
+      {
+        error: "SERVICE_CONTROL_UNAVAILABLE",
+        message:
+          "Service control state is temporarily unavailable. No payment was charged.",
+      },
+      503,
+    );
+  }
+
   if (state.paused) {
     c.set("cache_status", "NONE");
     c.set("upstream_error", "SERVICE_PAUSED");
