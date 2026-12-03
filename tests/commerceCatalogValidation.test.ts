@@ -18,8 +18,8 @@ import {
 } from "../src/packs/commerce/validation";
 
 describe("commerce pack — catalog contract, ISO financial checksums, and input validation", () => {
-  it("defines 5 commerce endpoints at v2.0.0 within MCP tool-per-pack and Bazaar 500-char limits", () => {
-    expect(SERVICE_VERSION).toBe("2.0.0");
+  it("defines 5 commerce endpoints at v2.0.1 within MCP tool-per-pack and Bazaar 500-char limits", () => {
+    expect(SERVICE_VERSION).toBe("2.0.1");
     expect(COMMERCE_CATALOG.length).toBe(5);
     expect(1 + getPackEndpoints(["commerce"]).length).toBe(6);
     expect(1 + getPackEndpoints(["commerce"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);

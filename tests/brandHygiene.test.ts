@@ -205,7 +205,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     expect(mcpSource).toContain("https://exactjson.com");
     expect(mcpSource).toContain("AbortSignal.timeout(");
     expect(mcpSource).toContain("/^0x/i.test(rawKey)");
-    expect(generatedSource).toContain('export const SERVICE_VERSION = "2.0.0";');
+    expect(generatedSource).toContain('export const SERVICE_VERSION = "2.0.1";');
     expect(generatedSource).toContain("Hyperliquid");
     expect(generatedSource).not.toContain("/v1/evm/safety");
 
@@ -223,7 +223,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       devDependencies?: Record<string, string>;
     };
     expect(mcpPkg.name).toBe("exactjson-mcp");
-    expect(mcpPkg.version).toBe("2.0.0");
+    expect(mcpPkg.version).toBe("2.0.1");
     expect(mcpPkg.mcpName).toBe("io.github.exactjsondev/exactjson");
     expect(mcpPkg.author).toContain("ExactJSON");
     expect(mcpPkg.bugs.url).toBe("https://github.com/exactjsondev/exactjson/issues");
@@ -246,7 +246,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       version: string;
       packages?: Record<string, { dependencies?: Record<string, string>; link?: boolean }>;
     };
-    expect(mcpLock.version).toBe("2.0.0");
+    expect(mcpLock.version).toBe("2.0.1");
     expect(Object.hasOwn(mcpLock.packages ?? {}, "..")).toBe(false);
     expect(Object.hasOwn(mcpLock.packages ?? {}, "node_modules/exactjson")).toBe(false);
     expect(Object.hasOwn(mcpLock.packages?.[""]?.dependencies ?? {}, "exactjson")).toBe(false);
@@ -265,14 +265,14 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     };
     expect(serverJson.name).toBe("io.github.exactjsondev/exactjson");
     expect(serverJson.description.length).toBeLessThanOrEqual(100);
-    expect(serverJson.version).toBe("2.0.0");
+    expect(serverJson.version).toBe("2.0.1");
     expect(serverJson.websiteUrl).toBe("https://exactjson.com");
     expect(serverJson.remotes[0]).toEqual({
       type: "streamable-http",
       url: "https://exactjson.com/mcp",
     });
     expect(serverJson.packages[0]?.identifier).toBe("exactjson-mcp");
-    expect(serverJson.packages[0]?.version).toBe("2.0.0");
+    expect(serverJson.packages[0]?.version).toBe("2.0.1");
     const envVarNames = serverJson.packages[0]?.environmentVariables?.map((v) => v.name) ?? [];
     expect(envVarNames).toContain("EXACTJSON_PACK");
     expect(envVarNames).toContain("MAX_SESSION_SPEND_USD");

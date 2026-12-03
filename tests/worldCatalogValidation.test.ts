@@ -16,8 +16,8 @@ import {
 } from "../src/packs/world/validation";
 
 describe("world pack — catalog contract, static IATA/ISO tables, and input validation", () => {
-  it("defines 7 world endpoints at v2.0.0 within MCP tool-per-pack and Bazaar 500-char limits", () => {
-    expect(SERVICE_VERSION).toBe("2.0.0");
+  it("defines 7 world endpoints at v2.0.1 within MCP tool-per-pack and Bazaar 500-char limits", () => {
+    expect(SERVICE_VERSION).toBe("2.0.1");
     expect(WORLD_CATALOG.length).toBe(7);
     expect(1 + getPackEndpoints(["world"]).length).toBe(8);
     expect(1 + getPackEndpoints(["world"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);

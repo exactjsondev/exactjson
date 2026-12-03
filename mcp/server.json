@@ -9,7 +9,7 @@
     "source": "github",
     "subfolder": "mcp"
   },
-  "version": "2.0.0",
+  "version": "2.0.1",
   "remotes": [
     {
       "type": "streamable-http",
@@ -44,7 +44,7 @@
     {
       "registryType": "npm",
       "identifier": "exactjson-mcp",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "transport": {
         "type": "stdio"
       },
