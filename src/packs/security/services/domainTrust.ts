@@ -184,6 +184,7 @@ export function computeDomainTrust(
         present: dns.caa.present,
         inherited_from_registrable_domain: dns.caa.inheritedFromRegistrableDomain,
         restricts_issuance: dns.caa.restrictsIssuance,
+        restricts_wildcard_only: dns.caa.restrictsWildcardOnly,
         blocks_all_issuance: dns.caa.blocksAllIssuance,
         wildcard_issuance_blocked: dns.caa.wildcardIssuanceBlocked,
         critical_flag: dns.caa.criticalFlagPresent,

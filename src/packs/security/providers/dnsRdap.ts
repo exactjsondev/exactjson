@@ -30,6 +30,7 @@ export interface ParsedCaaPosture {
   inheritedFromRegistrableDomain: boolean;
   criticalFlagPresent: boolean;
   restrictsIssuance: boolean;
+  restrictsWildcardOnly: boolean;
   blocksAllIssuance: boolean;
   wildcardIssuanceBlocked: boolean;
   authorizedCas: readonly string[];
@@ -198,6 +199,7 @@ export function parseCaaAnswers(
       inheritedFromRegistrableDomain: false,
       criticalFlagPresent: false,
       restrictsIssuance: false,
+      restrictsWildcardOnly: false,
       blocksAllIssuance: false,
       wildcardIssuanceBlocked: false,
       authorizedCas: [],
@@ -207,6 +209,7 @@ export function parseCaaAnswers(
   }
 
   let criticalFlagPresent = false;
+  let hasCriticalUnknownTag = false;
   let hasIssueTag = false;
   let hasIssueWildTag = false;
   let hasIodefReporting = false;
@@ -214,7 +217,8 @@ export function parseCaaAnswers(
   const issueWildCas = new Set<string>();
 
   for (const entry of caaEntries) {
-    if ((entry.flags & 128) !== 0) {
+    const isCritical = (entry.flags & 128) !== 0;
+    if (isCritical) {
       criticalFlagPresent = true;
     }
     if (entry.tag === "issue") {
@@ -229,8 +233,12 @@ export function parseCaaAnswers(
       if (caDomain.length > 0) {
         issueWildCas.add(caDomain);
       }
-    } else if (entry.tag === "iodef" && entry.value.length > 0) {
-      hasIodefReporting = true;
+    } else if (entry.tag === "iodef") {
+      if (entry.value.length > 0) {
+        hasIodefReporting = true;
+      }
+    } else if (isCritical) {
+      hasCriticalUnknownTag = true;
     }
   }
 
@@ -241,13 +249,15 @@ export function parseCaaAnswers(
   const wildcardIssuanceBlocked =
     (hasIssueWildTag && issueWildCas.size === 0) ||
     (!hasIssueWildTag && hasIssueTag && issueCas.size === 0);
-  const restrictsIssuance = hasIssueTag || hasIssueWildTag;
+  const restrictsIssuance = hasIssueTag || hasIssueWildTag || hasCriticalUnknownTag;
+  const restrictsWildcardOnly = hasIssueWildTag && !hasIssueTag && !hasCriticalUnknownTag;
 
   return {
     present: true,
     inheritedFromRegistrableDomain,
     criticalFlagPresent,
     restrictsIssuance,
+    restrictsWildcardOnly,
     blocksAllIssuance,
     wildcardIssuanceBlocked,
     authorizedCas,
@@ -303,6 +313,8 @@ export function parseHttpsSvcbAnswers(answers: readonly DohAnswer[]): ParsedHttp
   };
 }
 
+const MAX_CAA_PARENT_CLIMB_HOPS = 8;
+
 function buildCaaParentCandidates(domain: string, registrableDomain: string): string[] {
   if (domain === registrableDomain) return [];
   if (!domain.endsWith(`.${registrableDomain}`)) {
@@ -310,14 +322,25 @@ function buildCaaParentCandidates(domain: string, registrableDomain: string): st
   }
   const intermediates: string[] = [];
   let cur = domain;
-  while (true) {
+  let reachedRegistrable = false;
+  while (intermediates.length < MAX_CAA_PARENT_CLIMB_HOPS) {
     const dotIdx = cur.indexOf(".");
     if (dotIdx === -1) break;
     cur = cur.slice(dotIdx + 1);
-    if (cur === registrableDomain || !cur.endsWith(`.${registrableDomain}`)) break;
+    if (cur === registrableDomain) {
+      reachedRegistrable = true;
+      break;
+    }
+    if (!cur.endsWith(`.${registrableDomain}`)) break;
     intermediates.push(cur);
   }
-  return [...intermediates.slice(0, 2), registrableDomain];
+  if (!reachedRegistrable) {
+    const dotIdx = cur.indexOf(".");
+    if (dotIdx !== -1 && cur.slice(dotIdx + 1) === registrableDomain) {
+      reachedRegistrable = true;
+    }
+  }
+  return reachedRegistrable ? [...intermediates, registrableDomain] : intermediates;
 }
 
 const SPF_RECORD_RE = /^v\s*=\s*spf1(?:\s|$)/i;
@@ -521,7 +544,7 @@ export async function fetchDomainDnsBundle(
   const { value, cacheHit } = await withTwoTierCache<
     { status: "not_found" } | { status: "ok"; data: DomainDnsBundle }
   >({
-    key: `doh:trust:v3:${domain}`,
+    key: `doh:trust:v4:${domain}`,
     ttlMs: TTL_MS.NET_DOMAIN_DOH,
     cache,
     waitUntil,
@@ -625,16 +648,16 @@ export async function fetchDomainDnsBundle(
         : [];
       let caa = parseCaaAnswers(directCaaAnswers, false);
 
-      if (!caa.present && domain !== registrableDomain) {
+      if (chkCaa.usable && !caa.present && domain !== registrableDomain) {
         for (const parentZone of buildCaaParentCandidates(domain, registrableDomain)) {
           const resParentCaa = await queryDoh(CF_DOH_URL, "CF_DOH", parentZone, "257", fetchImpl);
           const chkParentCaa = checkOptionalTransportDohStatus(resParentCaa);
           dnssecBogus = dnssecBogus || chkParentCaa.dnssecBogus;
-          if (!chkParentCaa.usable) continue;
+          if (!chkParentCaa.usable) break;
           const parentAnswers = (
             Array.isArray(resParentCaa.Answer) ? resParentCaa.Answer : []
           ).filter((a) => a.type === 257);
-          const parentParsed = parseCaaAnswers(parentAnswers, true);
+          const parentParsed = parseCaaAnswers(parentAnswers, parentZone === registrableDomain);
           if (parentParsed.present) {
             caa = parentParsed;
             break;
@@ -657,7 +680,7 @@ export async function fetchDomainDnsBundle(
           )
         : [];
       const tlsaPresent = tlsaAnswers.length > 0;
-      const tlsaDnssecBacked = chkTlsa.usable ? Boolean(resTlsa.AD) : false;
+      const tlsaDnssecBacked = chkTlsa.usable && !dnssecBogus ? Boolean(resTlsa.AD) : false;
 
       return {
         status: "ok",

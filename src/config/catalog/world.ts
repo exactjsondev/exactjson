@@ -1,5 +1,9 @@
 import { getAttributionsForSources } from "../attributions";
-import type { EndpointCatalogEntry, PackDefinition } from "./types";
+import {
+  type EndpointCatalogEntry,
+  PAID_METADATA_OUTPUT_SCHEMA,
+  type PackDefinition,
+} from "./types";
 
 export const WORLD_DISCLAIMER =
   "Informational weather/hazard data only; never use as sole life-safety, maritime, or flight-navigation source." as const;
@@ -174,7 +178,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         },
         faa_nas: { type: "object" },
         nearby_sigmets: { type: "array", items: { type: "object" } },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -298,7 +302,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         sea_state: { type: "object" },
         wind_and_visibility: { type: "object" },
         us_noaa_harbor_telemetry: { type: ["object", "null"] },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -372,8 +376,8 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
       recent_alerts: [],
       metadata: {
         fetched_at: "2026-12-02T12:00:00.000Z",
-        sources: ["noaa_swpc"],
-        attributions: getAttributionsForSources(["noaa_swpc"]),
+        sources: ["noaa_swpc", "noaa_swpc_10cm"],
+        attributions: getAttributionsForSources(["noaa_swpc", "noaa_swpc_10cm"]),
         disclaimer: WORLD_DISCLAIMER,
       },
     },
@@ -399,7 +403,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         geomagnetic_and_solar_wind: { type: "object" },
         thermosphere_drag: { type: "object" },
         recent_alerts: { type: "array", items: { type: "object" } },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -550,7 +554,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         eonet_open_events: { type: "array", items: { type: "object" } },
         weather_24h: { type: "object" },
         epa_tri: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -648,7 +652,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         flags: { type: "array", items: { type: "string" } },
         fcdo_advisory: { type: "object" },
         active_gdacs_disasters: { type: "array", items: { type: "object" } },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -833,7 +837,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
           },
         },
         operating_window_7d: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -935,7 +939,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         flags: { type: "array", items: { type: "string" } },
         current: { type: "object" },
         optimal_window: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },

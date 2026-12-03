@@ -71,6 +71,8 @@ export async function indexHandler(c: Context<AppBindings>) {
   }
 
   if (format === "markdown") {
+    c.header("X-Frame-Options", "DENY");
+    c.header("Content-Security-Policy", "default-src 'none'; sandbox");
     return c.text(buildLlmsTxt(baseUrl, network), 200, {
       "Content-Type": "text/markdown; charset=utf-8",
     });
@@ -626,6 +628,8 @@ function respondHtmlOrMarkdown(c: Context<AppBindings>, htmlBody: string, markdo
   c.header("X-Content-Type-Options", "nosniff");
 
   if (negotiateContentType(c.req.header("accept")) === "markdown") {
+    c.header("X-Frame-Options", "DENY");
+    c.header("Content-Security-Policy", "default-src 'none'; sandbox");
     return c.text(markdownBody, 200, {
       "Content-Type": "text/markdown; charset=utf-8",
     });
@@ -747,6 +751,8 @@ export function termsMarkdownFileHandler(c: Context<AppBindings>) {
   const imprint = resolveOperatorImprint(c.env);
   c.header("Cache-Control", "public, max-age=300");
   c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Frame-Options", "DENY");
+  c.header("Content-Security-Policy", "default-src 'none'; sandbox");
   c.header(
     "Content-Disposition",
     `attachment; filename="exactjson-terms-v${SERVICE_VERSION}.md"`,

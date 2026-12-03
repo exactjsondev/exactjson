@@ -27,7 +27,10 @@ export function createChemHazardProfileHandler(deps: ChemHazardDeps = {}) {
     }
 
     const input = parsed.value;
-    c.set("query_target", `${input.kind}:${input.normalizedValue}`.slice(0, 64));
+    c.set(
+      "query_target",
+      input.kind === "name" ? "chem:name" : `${input.kind}:${input.normalizedValue}`.slice(0, 64),
+    );
 
     const waitUntil = createWaitUntil(c);
     try {
@@ -45,6 +48,9 @@ export function createChemHazardProfileHandler(deps: ChemHazardDeps = {}) {
         );
       }
 
+      if (input.kind === "name") {
+        c.set("query_target", `cid:${res.data.props.cid}`);
+      }
       const body = computeChemHazardProfile({
         bundle: res.data,
         nowMs: nowProvider(),

@@ -122,6 +122,25 @@ export interface EndpointCatalogEntry {
   outputSchema: Record<string, unknown>;
 }
 
+export function buildMetadataOutputSchema(
+  extraProperties: Record<string, Record<string, unknown>> = {},
+  extraRequired: readonly string[] = [],
+): Record<string, unknown> {
+  return {
+    type: "object",
+    required: ["fetched_at", "sources", "attributions", "disclaimer", ...extraRequired],
+    properties: {
+      fetched_at: { type: "string" },
+      sources: { type: "array", items: { type: "string" } },
+      attributions: { type: "array", items: { type: "string" } },
+      disclaimer: { type: "string" },
+      ...extraProperties,
+    },
+  };
+}
+
+export const PAID_METADATA_OUTPUT_SCHEMA: Record<string, unknown> = buildMetadataOutputSchema();
+
 /**
  * Emits pure standard JSON Schema for HTTP query parameters (OpenAPI 3.1 & x402 Bazaar),
  * stripping internal MCP-only hints such as `mcpType`, `minimum`, and `maximum` on string query params.

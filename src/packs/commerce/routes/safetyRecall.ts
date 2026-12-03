@@ -36,7 +36,7 @@ export function createSafetyRecallHandler(deps: SafetyRecallDeps = {}) {
     }
 
     const input = parsed.value;
-    c.set("query_target", `${input.category}:${input.query.slice(0, 32)}`);
+    c.set("query_target", `recall:${input.category}`);
     const waitUntil = createWaitUntil(c);
 
     const runConsumer = input.category === "all" || input.category === "consumer";

@@ -1,5 +1,9 @@
 import { getAttributionsForSources } from "../attributions";
-import type { EndpointCatalogEntry, PackDefinition } from "./types";
+import {
+  type EndpointCatalogEntry,
+  PAID_METADATA_OUTPUT_SCHEMA,
+  type PackDefinition,
+} from "./types";
 
 export const COMMERCE_DISCLAIMER =
   "Informational entity/compliance data only; not legal, tax, or accounting advice." as const;
@@ -144,7 +148,7 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
         bic: { type: ["object", "null"] },
         lei: { type: ["object", "null"] },
         country_consistency: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -309,7 +313,7 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
         ownership: { type: "object" },
         sec_edgar: { type: ["object", "null"] },
         us_federal_contracts: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -430,7 +434,7 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
         flags: { type: "array", items: { type: "string" } },
         counts: { type: "object" },
         recalls: { type: "array", items: { type: "object" } },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -555,7 +559,7 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
         flags: { type: "array", items: { type: "string" } },
         summary: { type: "object" },
         documents: { type: "array", items: { type: "object" } },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -650,7 +654,7 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
         flags: { type: "array", items: { type: "string" } },
         governance_wgi_0_100: { type: "object" },
         macro_fundamentals: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },

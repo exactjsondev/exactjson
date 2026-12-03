@@ -36,10 +36,13 @@ export function createRegulatoryPulseHandler(deps: RegulatoryPulseDeps = {}) {
     }
 
     const input = parsed.value;
-    c.set(
-      "query_target",
-      [input.agencySlug ?? "all-agencies", input.query ?? "all-terms"].join(":"),
-    );
+    const initialAgencyTarget = input.agencySlug
+      ? input.agencyIsKnownAlias
+        ? input.agencySlug
+        : "custom-agency"
+      : "all-agencies";
+    const termTag = input.query ? "filtered" : "all-terms";
+    c.set("query_target", `${initialAgencyTarget}:${termTag}`);
     const waitUntil = createWaitUntil(c);
 
     try {
@@ -50,12 +53,16 @@ export function createRegulatoryPulseHandler(deps: RegulatoryPulseDeps = {}) {
         waitUntil,
       );
       c.set("cache_status", cacheHit ? "HIT" : "MISS");
+      if (input.agencySlug && !input.agencyIsKnownAlias && data.totalCount > 0) {
+        c.set("query_target", `${input.agencySlug}:${termTag}`);
+      }
       const body = computeRegulatoryPulse(input, data, nowProvider());
       c.set("upstream_source", "us_federal_register");
       return c.json(body, 200);
     } catch (err) {
       if (err instanceof UpstreamError && err.code === "FEDERAL_REGISTER_400") {
         c.set("cache_status", "NONE");
+        c.set("query_target", undefined);
         if (input.agencySlug !== null && !input.agencyIsKnownAlias && input.query === null) {
           c.set("upstream_error", "INVALID_AGENCY_SLUG");
           return c.json(

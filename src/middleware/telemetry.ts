@@ -274,8 +274,12 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
           transport
         )
         .run();
-    } catch {
-      // Never let D1 logging errors impact API responses
+    } catch (err) {
+      // Never let D1 logging errors impact API responses, while surfacing sanitized diagnostics
+      console.error(
+        `D1 telemetry write failed (${outcome}, status=${httpStatus}):`,
+        err instanceof Error ? err.message : "unknown D1 error",
+      );
     }
   })();
 

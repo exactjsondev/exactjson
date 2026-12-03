@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { AsyncLocalStorage } from "node:async_hooks";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -200,6 +201,7 @@ let paidFetchPromise = null;
 let sessionSpentMicroUsdc = 0n;
 let sessionPendingMicroUsdc = 0n;
 const pendingReservations = new WeakMap();
+const callSpendContext = new AsyncLocalStorage();
 
 function extractAtomicRequirementAmount(requirements) {
   const raw = requirements?.amount ?? requirements?.maxAmountRequired;
@@ -295,6 +297,10 @@ async function getPaidFetch() {
             reqs.filter((r) => typeof r?.network === "string" && ALLOWED_NETWORKS.has(r.network)),
           )
           .onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
+            const ctx = callSpendContext.getStore();
+            if (ctx) {
+              ctx.paymentSigned = false;
+            }
             const network = selectedRequirements?.network;
             if (typeof network !== "string" || !ALLOWED_NETWORKS.has(network)) {
               return {
@@ -315,44 +321,51 @@ async function getPaidFetch() {
                 reason: `Payment ${formatMicroUsdc(amountMicro)} exceeds MAX_PAYMENT_USD (${MAX_PAYMENT_LIMIT.formatted}).`,
               };
             }
-            const projectedMicro = sessionSpentMicroUsdc + sessionPendingMicroUsdc + amountMicro;
+            const priorCallReserved = ctx ? ctx.reservedMicroUsdc : 0n;
+            const basePending =
+              sessionPendingMicroUsdc >= priorCallReserved
+                ? sessionPendingMicroUsdc - priorCallReserved
+                : 0n;
+            const projectedMicro = sessionSpentMicroUsdc + basePending + amountMicro;
             if (projectedMicro > MAX_SESSION_SPEND_LIMIT.microUsdc) {
               return {
                 abort: true,
                 reason: `Cumulative session spend (${formatMicroUsdc(projectedMicro)}) would exceed MAX_SESSION_SPEND_USD (${MAX_SESSION_SPEND_LIMIT.formatted}).`,
               };
             }
+            sessionPendingMicroUsdc = basePending + amountMicro;
+            if (ctx) {
+              ctx.reservedMicroUsdc = amountMicro;
+            }
             if (paymentRequired && typeof paymentRequired === "object") {
               pendingReservations.set(paymentRequired, amountMicro);
             }
-            sessionPendingMicroUsdc += amountMicro;
           })
-          .onAfterPaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
-            const reserved =
-              paymentRequired && typeof paymentRequired === "object"
-                ? pendingReservations.get(paymentRequired)
-                : undefined;
-            if (reserved !== undefined) {
-              pendingReservations.delete(paymentRequired);
-              sessionPendingMicroUsdc =
-                sessionPendingMicroUsdc >= reserved ? sessionPendingMicroUsdc - reserved : 0n;
-              sessionSpentMicroUsdc += reserved;
-            } else {
-              const fallback = extractAtomicRequirementAmount(selectedRequirements);
-              if (fallback !== null) {
-                sessionSpentMicroUsdc += fallback;
-              }
+          .onAfterPaymentCreation(async () => {
+            const ctx = callSpendContext.getStore();
+            if (ctx && ctx.reservedMicroUsdc > 0n) {
+              ctx.paymentSigned = true;
             }
           })
           .onPaymentCreationFailure(async ({ paymentRequired }) => {
+            const ctx = callSpendContext.getStore();
             const reserved =
-              paymentRequired && typeof paymentRequired === "object"
+              (paymentRequired && typeof paymentRequired === "object"
                 ? pendingReservations.get(paymentRequired)
-                : undefined;
-            if (reserved !== undefined) {
+                : undefined) ??
+              (ctx && ctx.reservedMicroUsdc > 0n ? ctx.reservedMicroUsdc : undefined);
+            if (paymentRequired && typeof paymentRequired === "object") {
               pendingReservations.delete(paymentRequired);
+            }
+            if (reserved !== undefined && reserved > 0n) {
               sessionPendingMicroUsdc =
                 sessionPendingMicroUsdc >= reserved ? sessionPendingMicroUsdc - reserved : 0n;
+              if (ctx && ctx.reservedMicroUsdc >= reserved) {
+                ctx.reservedMicroUsdc -= reserved;
+              }
+            }
+            if (ctx) {
+              ctx.paymentSigned = false;
             }
           });
         registerExactEvmScheme(client, { signer: account });
@@ -392,51 +405,75 @@ function decodeBase64JsonHeader(raw) {
 }
 
 async function callPaidEndpoint(path, params = {}) {
-  try {
-    const fetchWithPay = await getPaidFetch();
-    const res = await fetchWithPay(buildUrl(path, params), {
-      headers: { Accept: "application/json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    const text = await readResponseTextLimited(res, MAX_PAID_RESPONSE_BYTES);
-    if (!res.ok) {
-      let detail = text;
-      if (res.status === 402 && (!detail || detail.trim() === "{}")) {
-        const payResp = decodeBase64JsonHeader(
-          res.headers.get("PAYMENT-RESPONSE") ?? res.headers.get("X-PAYMENT-RESPONSE"),
-        );
-        if (payResp?.errorReason) {
-          detail = JSON.stringify({
-            error: payResp.errorReason,
-            payment_response: payResp,
-          });
-        }
+  const spendCtx = { reservedMicroUsdc: 0n, paymentSigned: false };
+  let receivedHttpResponse = false;
+  let settled = false;
+  return callSpendContext.run(spendCtx, async () => {
+    try {
+      const fetchWithPay = await getPaidFetch();
+      const res = await fetchWithPay(buildUrl(path, params), {
+        headers: { Accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      receivedHttpResponse = true;
+      const payResp = decodeBase64JsonHeader(
+        res.headers.get("PAYMENT-RESPONSE") ?? res.headers.get("X-PAYMENT-RESPONSE"),
+      );
+      if (payResp?.success === true || (res.status === 200 && payResp?.success !== false)) {
+        settled = true;
       }
+      const text = await readResponseTextLimited(res, MAX_PAID_RESPONSE_BYTES);
+      if (!res.ok) {
+        let detail = text;
+        if (res.status === 402 && (!detail || detail.trim() === "{}")) {
+          if (payResp?.errorReason) {
+            detail = JSON.stringify({
+              error: payResp.errorReason,
+              payment_response: payResp,
+            });
+          }
+        }
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `ExactJSON returned HTTP ${res.status} (${settled ? "settled" : "unsettled"}): ${detail}`,
+            },
+          ],
+        };
+      }
+      return {
+        content: [{ type: "text", text }],
+      };
+    } catch (err) {
+      const suffix =
+        !receivedHttpResponse && spendCtx.paymentSigned
+          ? " (signed payment was transmitted before the transport error and is conservatively counted toward MAX_SESSION_SPEND_USD)"
+          : "";
       return {
         isError: true,
         content: [
           {
             type: "text",
-            text: `ExactJSON returned HTTP ${res.status} (unsettled): ${detail}`,
+            text: `ExactJSON request failed${suffix}: ${err instanceof Error ? err.message : String(err)}`,
           },
         ],
       };
+    } finally {
+      const reserved = spendCtx.reservedMicroUsdc;
+      if (reserved > 0n) {
+        sessionPendingMicroUsdc =
+          sessionPendingMicroUsdc >= reserved ? sessionPendingMicroUsdc - reserved : 0n;
+        if (settled || (!receivedHttpResponse && spendCtx.paymentSigned)) {
+          sessionSpentMicroUsdc += reserved;
+        }
+        spendCtx.reservedMicroUsdc = 0n;
+        spendCtx.paymentSigned = false;
+      }
     }
-    return {
-      content: [{ type: "text", text }],
-    };
-  } catch (err) {
-    return {
-      isError: true,
-      content: [
-        {
-          type: "text",
-          text: `ExactJSON request failed: ${err instanceof Error ? err.message : String(err)}`,
-        },
-      ],
-    };
-  }
+  });
 }
 
 let packCtx;

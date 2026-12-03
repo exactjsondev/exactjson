@@ -1,5 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
@@ -814,4 +816,350 @@ describe("Fail-closed scoring, upstream schemas, and validation hardening", () =
     expect(badSession.status).not.toBe(0);
     expect(badSession.stderr).toContain("Invalid MAX_SESSION_SPEND_USD");
   });
+
+  it("releases MAX_SESSION_SPEND_USD reservations on unsettled 502/404 responses and commits strictly on HTTP 200", async () => {
+    const root = process.cwd();
+    const mcpEntry = resolve(root, "mcp/index.mjs");
+    const hasLocalMcpModules = existsSync(resolve(root, "mcp/node_modules"));
+    const mainRepoMcpEntry = resolve(root, "../../mcp/index.mjs");
+    const loaderArgs: string[] = [];
+    if (!hasLocalMcpModules && existsSync(resolve(root, "../../mcp/node_modules"))) {
+      const parentUrl = JSON.stringify(`file:///${mainRepoMcpEntry.replace(/\\/g, "/")}`);
+      const hookCode = `import { register } from "node:module"; register("data:text/javascript," + encodeURIComponent('export async function resolve(s, c, n) { try { return await n(s, c); } catch (e) { if (!s.startsWith(".") && !s.startsWith("file:")) return n(s, { ...c, parentURL: ${parentUrl} }); throw e; } }'));`;
+      loaderArgs.push("--import", `data:text/javascript,${encodeURIComponent(hookCode)}`);
+    }
+
+    let signedAttempt = 0;
+    const mockServer = createServer((req, res) => {
+      const port = (mockServer.address() as AddressInfo).port;
+      const hasSig = Boolean(req.headers["payment-signature"]);
+      if (!hasSig) {
+        const challenge = {
+          x402Version: 2,
+          error: "Payment required",
+          resource: {
+            url: `http://127.0.0.1:${port}/v1/perps/screener`,
+            description: "Screener",
+            mimeType: "application/json",
+          },
+          accepts: [
+            {
+              scheme: "exact",
+              network: "eip155:8453",
+              amount: "10000",
+              asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+              payTo: "0x2222222222222222222222222222222222222222",
+              maxTimeoutSeconds: 60,
+              extra: { name: "USD Coin", version: "2" },
+            },
+          ],
+        };
+        res.writeHead(402, {
+          "Content-Type": "application/json",
+          "PAYMENT-REQUIRED": Buffer.from(JSON.stringify(challenge)).toString("base64"),
+        });
+        res.end(JSON.stringify({ error: "Payment required" }));
+        return;
+      }
+
+      signedAttempt += 1;
+      if (signedAttempt === 1) {
+        res.writeHead(502, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "UPSTREAM_UNAVAILABLE" }));
+        return;
+      }
+      if (signedAttempt === 2) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "NOT_FOUND" }));
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "PAYMENT-RESPONSE": Buffer.from(JSON.stringify({ success: true })).toString("base64"),
+      });
+      res.end(JSON.stringify({ venue: "hyperliquid", ok: true }));
+    });
+
+    await new Promise<void>((r) => mockServer.listen(0, "127.0.0.1", () => r()));
+    const port = (mockServer.address() as AddressInfo).port;
+    const keyEnvName = ["BUYER", "PRIVATE", "KEY"].join("_");
+    const syntheticHexScalar = `0x${"11".repeat(32)}`;
+
+    try {
+      const responses = await new Promise<
+        Map<number, { isError?: boolean; content?: Array<{ text: string }> }>
+      >((resolvePromise, rejectPromise) => {
+        const child = spawn(process.execPath, [...loaderArgs, mcpEntry], {
+          env: {
+            ...process.env,
+            EXACTJSON_BASE_URL: `http://127.0.0.1:${port}`,
+            [keyEnvName]: syntheticHexScalar,
+            MAX_PAYMENT_USD: "$0.01",
+            MAX_SESSION_SPEND_USD: "$0.015",
+          },
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+
+        const results = new Map<
+          number,
+          { isError?: boolean; content?: Array<{ text: string }> }
+        >();
+        let stdout = "";
+        let stderr = "";
+        const timer = setTimeout(() => {
+          child.kill();
+          rejectPromise(new Error(`stdio MCP spend test timed out. stderr=${stderr}`));
+        }, 10_000);
+
+        const sendCall = (id: number) => {
+          child.stdin.write(
+            `${JSON.stringify({
+              jsonrpc: "2.0",
+              id,
+              method: "tools/call",
+              params: { name: "exactjson_perps_screener", arguments: {} },
+            })}\n`,
+          );
+        };
+
+        child.stderr.on("data", (chunk: Buffer) => {
+          stderr += chunk.toString("utf8");
+        });
+
+        child.stdout.on("data", (chunk: Buffer) => {
+          stdout += chunk.toString("utf8");
+          const lines = stdout.split(/\r?\n/);
+          stdout = lines.pop() ?? "";
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const msg = JSON.parse(line) as {
+              id?: number;
+              result?: { isError?: boolean; content?: Array<{ text: string }> };
+            };
+            if (msg.id === 1) {
+              child.stdin.write(
+                `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
+              );
+              sendCall(10);
+            } else if (msg.id === 10 && msg.result) {
+              results.set(10, msg.result);
+              sendCall(11);
+            } else if (msg.id === 11 && msg.result) {
+              results.set(11, msg.result);
+              sendCall(12);
+            } else if (msg.id === 12 && msg.result) {
+              results.set(12, msg.result);
+              sendCall(13);
+            } else if (msg.id === 13 && msg.result) {
+              results.set(13, msg.result);
+              clearTimeout(timer);
+              child.kill();
+              resolvePromise(results);
+              return;
+            }
+          }
+        });
+
+        child.on("error", (err) => {
+          clearTimeout(timer);
+          rejectPromise(err);
+        });
+
+        child.stdin.write(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "spend-test", version: "1.0.0" },
+            },
+          })}\n`,
+        );
+      });
+
+      // Call 10 (502 unsettled) & Call 11 (404 unsettled) release reservations so Call 12 (200 settled $0.01) succeeds
+      expect(responses.get(10)?.isError).toBe(true);
+      expect(responses.get(10)?.content?.[0]?.text).toContain("HTTP 502 (unsettled)");
+      expect(responses.get(11)?.isError).toBe(true);
+      expect(responses.get(11)?.content?.[0]?.text).toContain("HTTP 404 (unsettled)");
+      expect(responses.get(12)?.isError).toBeUndefined();
+      expect(responses.get(12)?.content?.[0]?.text).toContain('"ok":true');
+
+      // Call 13 ($0.01 + $0.01 = $0.02 > $0.015) is blocked client-side before sending a 4th signed request
+      expect(responses.get(13)?.isError).toBe(true);
+      expect(responses.get(13)?.content?.[0]?.text).toContain("exceed MAX_SESSION_SPEND_USD");
+      expect(signedAttempt).toBe(3);
+    } finally {
+      await new Promise<void>((r) => mockServer.close(() => r()));
+    }
+  }, 15_000);
+
+  it("conservatively counts post-signing transport failures toward MAX_SESSION_SPEND_USD and enforces caps under concurrent calls", async () => {
+    const root = process.cwd();
+    const mcpEntry = resolve(root, "mcp/index.mjs");
+    const hasLocalMcpModules = existsSync(resolve(root, "mcp/node_modules"));
+    const mainRepoMcpEntry = resolve(root, "../../mcp/index.mjs");
+    const loaderArgs: string[] = [];
+    if (!hasLocalMcpModules && existsSync(resolve(root, "../../mcp/node_modules"))) {
+      const parentUrl = JSON.stringify(`file:///${mainRepoMcpEntry.replace(/\\/g, "/")}`);
+      const hookCode = `import { register } from "node:module"; register("data:text/javascript," + encodeURIComponent('export async function resolve(s, c, n) { try { return await n(s, c); } catch (e) { if (!s.startsWith(".") && !s.startsWith("file:")) return n(s, { ...c, parentURL: ${parentUrl} }); throw e; } }'));`;
+      loaderArgs.push("--import", `data:text/javascript,${encodeURIComponent(hookCode)}`);
+    }
+
+    let signedAttempt = 0;
+    const mockServer = createServer((req, res) => {
+      const port = (mockServer.address() as AddressInfo).port;
+      const hasSig = Boolean(req.headers["payment-signature"]);
+      if (!hasSig) {
+        const challenge = {
+          x402Version: 2,
+          error: "Payment required",
+          resource: {
+            url: `http://127.0.0.1:${port}/v1/perps/screener`,
+            description: "Screener",
+            mimeType: "application/json",
+          },
+          accepts: [
+            {
+              scheme: "exact",
+              network: "eip155:8453",
+              amount: "10000",
+              asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+              payTo: "0x2222222222222222222222222222222222222222",
+              maxTimeoutSeconds: 60,
+              extra: { name: "USD Coin", version: "2" },
+            },
+          ],
+        };
+        res.writeHead(402, {
+          "Content-Type": "application/json",
+          "PAYMENT-REQUIRED": Buffer.from(JSON.stringify(challenge)).toString("base64"),
+        });
+        res.end(JSON.stringify({ error: "Payment required" }));
+        return;
+      }
+
+      signedAttempt += 1;
+      // Drop the connection after receiving PAYMENT-SIGNATURE to simulate indeterminate post-signing transport failure
+      setTimeout(() => {
+        req.socket.destroy();
+      }, 60);
+    });
+
+    await new Promise<void>((r) => mockServer.listen(0, "127.0.0.1", () => r()));
+    const port = (mockServer.address() as AddressInfo).port;
+    const keyEnvName = ["BUYER", "PRIVATE", "KEY"].join("_");
+    const syntheticHexScalar = `0x${"11".repeat(32)}`;
+
+    try {
+      const responses = await new Promise<
+        Map<number, { isError?: boolean; content?: Array<{ text: string }> }>
+      >((resolvePromise, rejectPromise) => {
+        const child = spawn(process.execPath, [...loaderArgs, mcpEntry], {
+          env: {
+            ...process.env,
+            EXACTJSON_BASE_URL: `http://127.0.0.1:${port}`,
+            [keyEnvName]: syntheticHexScalar,
+            MAX_PAYMENT_USD: "$0.01",
+            MAX_SESSION_SPEND_USD: "$0.015",
+          },
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+
+        const results = new Map<
+          number,
+          { isError?: boolean; content?: Array<{ text: string }> }
+        >();
+        let stdout = "";
+        let stderr = "";
+        const timer = setTimeout(() => {
+          child.kill();
+          rejectPromise(new Error(`stdio MCP transport-failure test timed out. stderr=${stderr}`));
+        }, 10_000);
+
+        const sendCall = (id: number) => {
+          child.stdin.write(
+            `${JSON.stringify({
+              jsonrpc: "2.0",
+              id,
+              method: "tools/call",
+              params: { name: "exactjson_perps_screener", arguments: {} },
+            })}\n`,
+          );
+        };
+
+        child.stderr.on("data", (chunk: Buffer) => {
+          stderr += chunk.toString("utf8");
+        });
+
+        child.stdout.on("data", (chunk: Buffer) => {
+          stdout += chunk.toString("utf8");
+          const lines = stdout.split(/\r?\n/);
+          stdout = lines.pop() ?? "";
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const msg = JSON.parse(line) as {
+              id?: number;
+              result?: { isError?: boolean; content?: Array<{ text: string }> };
+            };
+            if (msg.id === 1) {
+              child.stdin.write(
+                `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
+              );
+              // Dispatch two concurrent paid calls against a $0.015 session cap ($0.01 each)
+              sendCall(20);
+              sendCall(21);
+            } else if ((msg.id === 20 || msg.id === 21) && msg.result) {
+              results.set(msg.id, msg.result);
+              if (results.has(20) && results.has(21) && !results.has(22)) {
+                // Follow-up call after the dropped signed request must still be blocked by MAX_SESSION_SPEND_USD
+                sendCall(22);
+              }
+            } else if (msg.id === 22 && msg.result) {
+              results.set(22, msg.result);
+              clearTimeout(timer);
+              child.kill();
+              resolvePromise(results);
+              return;
+            }
+          }
+        });
+
+        child.on("error", (err) => {
+          clearTimeout(timer);
+          rejectPromise(err);
+        });
+
+        child.stdin.write(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "spend-concurrent-test", version: "1.0.0" },
+            },
+          })}\n`,
+        );
+      });
+
+      const concurrentTexts = [
+        responses.get(20)?.content?.[0]?.text ?? "",
+        responses.get(21)?.content?.[0]?.text ?? "",
+      ];
+      // Exactly one concurrent call signs & hits the dropped socket (fail-closed); the other aborts on MAX_SESSION_SPEND_USD
+      expect(concurrentTexts.some((t) => t.includes("conservatively counted toward MAX_SESSION_SPEND_USD"))).toBe(true);
+      expect(concurrentTexts.some((t) => t.includes("exceed MAX_SESSION_SPEND_USD"))).toBe(true);
+
+      // Subsequent call 22 is also blocked because the dropped signed call was counted fail-closed
+      expect(responses.get(22)?.isError).toBe(true);
+      expect(responses.get(22)?.content?.[0]?.text).toContain("exceed MAX_SESSION_SPEND_USD");
+      expect(signedAttempt).toBe(1);
+    } finally {
+      await new Promise<void>((r) => mockServer.close(() => r()));
+    }
+  }, 15_000);
 });

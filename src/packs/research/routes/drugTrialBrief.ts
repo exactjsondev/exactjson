@@ -40,7 +40,7 @@ export function createDrugTrialBriefHandler(deps: DrugTrialBriefDeps = {}) {
     }
 
     const input = parsed.value;
-    c.set("query_target", (input.nct ?? input.drug ?? input.condition ?? "trials").slice(0, 64));
+    c.set("query_target", input.nct ?? "trial:query");
 
     const waitUntil = createWaitUntil(c);
     const currentNowMs = nowProvider();
@@ -114,6 +114,9 @@ export function createDrugTrialBriefHandler(deps: DrugTrialBriefDeps = {}) {
         upstreamDataTimestamp: ctgovDataTimestamp,
         nowMs: currentNowMs,
       });
+      if (rxRes?.data.rxcui && !input.nct) {
+        c.set("query_target", `rxcui:${rxRes.data.rxcui}`);
+      }
       c.set("upstream_source", sources.join(","));
       return c.json(body, 200);
     } catch (err) {

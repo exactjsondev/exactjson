@@ -1,5 +1,10 @@
 import { getAttributionsForSources } from "../attributions";
-import type { EndpointCatalogEntry, PackDefinition } from "./types";
+import {
+  buildMetadataOutputSchema,
+  type EndpointCatalogEntry,
+  PAID_METADATA_OUTPUT_SCHEMA,
+  type PackDefinition,
+} from "./types";
 
 export const RESEARCH_DISCLAIMER =
   "Informational research and scientific metadata only; not medical, clinical, legal, or laboratory safety advice." as const;
@@ -165,7 +170,7 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
         metadata_check: { type: "object" },
         work: { type: ["object", "null"] },
         flags: { type: "array", items: { type: "string" } },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -275,7 +280,7 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
         ghs: { type: "object" },
         regulatory_flags: { type: "object" },
         flags: { type: "array", items: { type: "string" } },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -417,7 +422,13 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
         pipeline_summary: { type: "object" },
         upcoming_catalysts: { type: "array", items: { type: "object" } },
         flags: { type: "array", items: { type: "string" } },
-        metadata: { type: "object" },
+        metadata: buildMetadataOutputSchema(
+          {
+            upstream_data_timestamp: { type: ["string", "null"] },
+            modifications_summary: { type: "string" },
+          },
+          ["upstream_data_timestamp", "modifications_summary"],
+        ),
       },
     },
   },

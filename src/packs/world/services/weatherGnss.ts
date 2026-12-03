@@ -93,7 +93,7 @@ export function computeWeatherGnss(
   }
 
   const riskScore = Math.max(5, Math.min(100, Math.round(risk || 8)));
-  const sources = ["noaa_swpc"];
+  const sources = ["noaa_swpc", drag.source];
 
   return {
     latitude_context: {

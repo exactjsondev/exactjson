@@ -1,5 +1,9 @@
 import { getAttributionsForSources } from "../attributions";
-import type { EndpointCatalogEntry, PackDefinition } from "./types";
+import {
+  type EndpointCatalogEntry,
+  PAID_METADATA_OUTPUT_SCHEMA,
+  type PackDefinition,
+} from "./types";
 
 export const SECURITY_DISCLAIMER =
   "Informational security/ops telemetry only; not a substitute for full code review or legal audit." as const;
@@ -127,7 +131,7 @@ export const SECURITY_CATALOG: readonly EndpointCatalogEntry[] = [
         flags: { type: "array", items: { type: "string" } },
         vulnerabilities: { type: "object" },
         supply_chain: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -195,6 +199,7 @@ export const SECURITY_CATALOG: readonly EndpointCatalogEntry[] = [
           present: true,
           inherited_from_registrable_domain: false,
           restricts_issuance: true,
+          restricts_wildcard_only: false,
           blocks_all_issuance: false,
           wildcard_issuance_blocked: false,
           critical_flag: false,
@@ -260,7 +265,7 @@ export const SECURITY_CATALOG: readonly EndpointCatalogEntry[] = [
         security: { type: "object" },
         transport_tls: { type: "object" },
         registration: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -359,7 +364,7 @@ export const SECURITY_CATALOG: readonly EndpointCatalogEntry[] = [
         exploitation: { type: "object" },
         severity: { type: "object" },
         remediation: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -464,7 +469,7 @@ export const SECURITY_CATALOG: readonly EndpointCatalogEntry[] = [
         recommended_lts: { type: ["object", "null"] },
         latest_current: { type: ["object", "null"] },
         active_cycles_count: { type: "integer" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -573,7 +578,7 @@ export const SECURITY_CATALOG: readonly EndpointCatalogEntry[] = [
         weights_security: { type: "object" },
         sizing: { type: "object" },
         popularity: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },

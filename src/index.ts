@@ -86,9 +86,13 @@ const mcpCors = cors({
   maxAge: 86400,
 });
 
-// CORS strictly on paid, MCP, and discovery routes
+// CORS strictly on paid, MCP, legal, and discovery routes
 app.use("/", x402Cors);
 app.use("/health", x402Cors);
+app.use("/terms", x402Cors);
+app.use("/terms.md", x402Cors);
+app.use("/privacy", x402Cors);
+app.use("/attributions", x402Cors);
 app.use("/v1/*", x402Cors);
 app.use("/mcp", mcpCors);
 app.use("/mcp/*", mcpCors);
@@ -179,6 +183,8 @@ app.notFound((c) => {
   }
 
   if (format === "markdown") {
+    c.header("X-Frame-Options", "DENY");
+    c.header("Content-Security-Policy", "default-src 'none'; sandbox");
     const safeMdPath = path
       .slice(0, 200)
       .replace(/[\r\n]+/g, " ")

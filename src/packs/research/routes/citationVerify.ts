@@ -34,7 +34,7 @@ export function createCitationVerifyHandler(deps: CitationVerifyDeps = {}) {
     }
 
     const input = parsed.value;
-    c.set("query_target", (input.doi ?? input.query ?? "citation").slice(0, 64));
+    c.set("query_target", input.doi ? input.doi.slice(0, 64) : "citation:query");
 
     const waitUntil = createWaitUntil(c);
     try {
@@ -49,6 +49,9 @@ export function createCitationVerifyHandler(deps: CitationVerifyDeps = {}) {
         bundle: lookup.data,
         nowMs: nowProvider(),
       });
+      if (!input.doi && body.work?.doi) {
+        c.set("query_target", body.work.doi.slice(0, 64));
+      }
       c.set("upstream_source", body.metadata.sources.join(","));
       return c.json(body, 200);
     } catch (err) {

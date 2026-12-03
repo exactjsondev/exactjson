@@ -27,7 +27,7 @@ export function createWeatherGnssHandler(deps: WeatherGnssDeps = {}) {
     }
 
     const lat = parsed.value.lat;
-    c.set("query_target", lat !== null ? `lat:${lat}` : "global");
+    c.set("query_target", lat !== null ? `lat:${lat.toFixed(1)}` : "global");
     const nowMs = nowProvider();
     const waitUntil = createWaitUntil(c);
 

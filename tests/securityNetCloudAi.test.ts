@@ -1071,6 +1071,22 @@ describe("security pack — domain-trust and model-audit", () => {
     const blockAll = parseCaaAnswers([{ type: 257, data: '0 issue ";"' }], false);
     expect(blockAll.blocksAllIssuance).toBe(true);
     expect(blockAll.wildcardIssuanceBlocked).toBe(true);
+    expect(blockAll.restrictsWildcardOnly).toBe(false);
+
+    const wildcardOnly = parseCaaAnswers([{ type: 257, data: '0 issuewild ";"' }], false);
+    expect(wildcardOnly.restrictsIssuance).toBe(true);
+    expect(wildcardOnly.restrictsWildcardOnly).toBe(true);
+    expect(wildcardOnly.blocksAllIssuance).toBe(false);
+    expect(wildcardOnly.wildcardIssuanceBlocked).toBe(true);
+    expect(wildcardOnly.authorizedCas).toEqual([]);
+
+    const criticalUnknown = parseCaaAnswers(
+      [{ type: 257, data: '128 issuehttp "strict"' }],
+      false,
+    );
+    expect(criticalUnknown.criticalFlagPresent).toBe(true);
+    expect(criticalUnknown.restrictsIssuance).toBe(true);
+    expect(criticalUnknown.restrictsWildcardOnly).toBe(false);
 
     const svcb = parseHttpsSvcbAnswers([
       { type: 65, data: '1 . alpn="h3,h2" ipv4hint=104.18.10.12 ech="AEX+DQBB"' },
@@ -1170,6 +1186,78 @@ describe("security pack — domain-trust and model-audit", () => {
             { status: 200 },
           );
         }
+        if (qtype === "257" && name === "d.block-deep.com") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: true,
+              Answer: [{ name, type: 257, TTL: 300, data: '0 issue ";"' }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (qtype === "257" && name === "block-deep.com") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: true,
+              Answer: [{ name, type: 257, TTL: 300, data: '0 issue "letsencrypt.org"' }],
+            }),
+            { status: 200 },
+          );
+        }
+        // Parent CAA returns DNSSEC-bogus SERVFAIL -> must stop CAA climb and mark TLSA non-DNSSEC-backed
+        if (qtype === "257" && name === "d.servfail-deep.com") {
+          return new Response(
+            JSON.stringify({
+              Status: 2,
+              AD: false,
+              Comment: "EDE 6 (DNSSEC Bogus)",
+            }),
+            { status: 200 },
+          );
+        }
+        if (qtype === "257" && name === "servfail-deep.com") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: true,
+              Answer: [{ name, type: 257, TTL: 300, data: '0 issue "letsencrypt.org"' }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (qtype === "52" && name === "_443._tcp.a.d.servfail-deep.com") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: true,
+              Answer: [{ name, type: 52, TTL: 300, data: "3 1 1 deadbeef" }],
+            }),
+            { status: 200 },
+          );
+        }
+        // Subdomain exceeding 8 intermediate hops must never leapfrog uninspected l10 to inherit registrableDomain
+        if (qtype === "257" && name === "l10.leapfrog-deep.com") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: true,
+              Answer: [{ name, type: 257, TTL: 300, data: '0 issue ";"' }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (qtype === "257" && name === "leapfrog-deep.com") {
+          return new Response(
+            JSON.stringify({
+              Status: 0,
+              AD: true,
+              Answer: [{ name, type: 257, TTL: 300, data: '0 issue "letsencrypt.org"' }],
+            }),
+            { status: 200 },
+          );
+        }
         // Unsigned DANE TLSA (AD=false) -> triggers DANE_TLSA_WITHOUT_DNSSEC
         if (qtype === "52" && name === "_443._tcp.app.example.com") {
           return new Response(
@@ -1216,6 +1304,59 @@ describe("security pack — domain-trust and model-audit", () => {
     expect(json.transport_tls.dane_tlsa.effective).toBe(false);
     expect(json.flags).toContain("CAA_DOES_NOT_RESTRICT_ISSUANCE");
     expect(json.flags).toContain("DANE_TLSA_WITHOUT_DNSSEC");
+
+    // Deep 4-label subdomain climbs intermediate zones in RFC 8659 order without mislabeling intermediate parent as registrable domain
+    const deepRes = await tlsApp.request(
+      "http://localhost/v1/net/domain-trust?domain=a.b.c.d.block-deep.com",
+    );
+    expect(deepRes.status).toBe(200);
+    const deepJson = (await deepRes.json()) as {
+      transport_tls: {
+        caa: {
+          present: boolean;
+          inherited_from_registrable_domain: boolean;
+          blocks_all_issuance: boolean;
+        };
+      };
+    };
+    expect(deepJson.transport_tls.caa.present).toBe(true);
+    expect(deepJson.transport_tls.caa.blocks_all_issuance).toBe(true);
+    expect(deepJson.transport_tls.caa.inherited_from_registrable_domain).toBe(false);
+
+    // Intermediate parent CAA DNSSEC-bogus SERVFAIL stops climb (does not inherit grandparent allow policy) and suppresses TLSA DNSSEC backing
+    const servfailRes = await tlsApp.request(
+      "http://localhost/v1/net/domain-trust?domain=a.d.servfail-deep.com",
+    );
+    expect(servfailRes.status).toBe(200);
+    const servfailJson = (await servfailRes.json()) as {
+      trust_tier: string;
+      flags: string[];
+      transport_tls: {
+        caa: { present: boolean; authorized_cas: string[] };
+        dane_tlsa: { present: boolean; dnssec_backed: boolean; effective: boolean };
+      };
+    };
+    expect(servfailJson.trust_tier).toBe("CRITICAL");
+    expect(servfailJson.flags).toContain("DNSSEC_BOGUS");
+    expect(servfailJson.transport_tls.caa.present).toBe(false);
+    expect(servfailJson.transport_tls.caa.authorized_cas).toEqual([]);
+    expect(servfailJson.transport_tls.dane_tlsa.present).toBe(true);
+    expect(servfailJson.transport_tls.dane_tlsa.dnssec_backed).toBe(false);
+    expect(servfailJson.transport_tls.dane_tlsa.effective).toBe(false);
+
+    // Subdomains deeper than 8 intermediate hops stop before leapfrogging uninspected intermediate zones
+    const leapfrogRes = await tlsApp.request(
+      "http://localhost/v1/net/domain-trust?domain=l1.l2.l3.l4.l5.l6.l7.l8.l9.l10.leapfrog-deep.com",
+    );
+    expect(leapfrogRes.status).toBe(200);
+    const leapfrogJson = (await leapfrogRes.json()) as {
+      transport_tls: {
+        caa: { present: boolean; inherited_from_registrable_domain: boolean; authorized_cas: string[] };
+      };
+    };
+    expect(leapfrogJson.transport_tls.caa.present).toBe(false);
+    expect(leapfrogJson.transport_tls.caa.inherited_from_registrable_domain).toBe(false);
+    expect(leapfrogJson.transport_tls.caa.authorized_cas).toEqual([]);
   });
 
   it("audits Hugging Face models for commercial licensing, safetensors vs pickle code-exec risk, VRAM sizing, 404/401, and 502", async () => {

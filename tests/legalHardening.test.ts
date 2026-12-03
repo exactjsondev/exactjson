@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getAttributionsForSources, UPSTREAM_ATTRIBUTIONS } from "../src/config/attributions";
 import { CATALOG, getEndpointById, SERVICE_VERSION } from "../src/config/catalog";
@@ -14,8 +14,14 @@ import {
   telemetryMiddleware,
 } from "../src/middleware/telemetry";
 import { createCompanyVerifyHandler } from "../src/packs/commerce/routes/companyVerify";
+import { createRegulatoryPulseHandler } from "../src/packs/commerce/routes/regulatoryPulse";
+import { createSafetyRecallHandler } from "../src/packs/commerce/routes/safetyRecall";
 import { createVatVerifyHandler } from "../src/packs/commerce/routes/vatVerify";
+import { createChemHazardProfileHandler } from "../src/packs/research/routes/chemHazardProfile";
+import { createCitationVerifyHandler } from "../src/packs/research/routes/citationVerify";
+import { createDrugTrialBriefHandler } from "../src/packs/research/routes/drugTrialBrief";
 import { createHazardBriefHandler } from "../src/packs/world/routes/hazardBrief";
+import { createWeatherGnssHandler } from "../src/packs/world/routes/weatherGnss";
 import { renderPaywallHtml, resolveOperatorImprint } from "../src/routes/landingHtml";
 import type { AppBindings, Env } from "../src/types";
 
@@ -131,9 +137,18 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     expect(termsHtml).toContain('href="https://exactjson.com/terms.md"');
     expect(termsHtml).toContain("exclusive of VAT");
 
-    const termsDownloadRes = await app.request("https://exactjson.com/terms.md", {}, env);
+    const termsDownloadRes = await app.request(
+      "https://exactjson.com/terms.md",
+      { headers: { Origin: "https://agent.example.com" } },
+      env,
+    );
     expect(termsDownloadRes.status).toBe(200);
     expect(termsDownloadRes.headers.get("content-type")).toContain("text/markdown");
+    expect(termsDownloadRes.headers.get("access-control-allow-origin")).toBe("*");
+    expect(termsDownloadRes.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; sandbox",
+    );
+    expect(termsDownloadRes.headers.get("x-frame-options")).toBe("DENY");
     expect(termsDownloadRes.headers.get("content-disposition")).toBe(
       `attachment; filename="exactjson-terms-v${SERVICE_VERSION}.md"`,
     );
@@ -146,6 +161,18 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     ).text();
     expect(termsMd).toContain("# ExactJSON Terms of Service");
     expect(termsMd).toContain("ExactJSON Test B.V.");
+
+    const notFoundMdRes = await app.request(
+      "https://exactjson.com/does-not-exist",
+      { headers: { Accept: "text/markdown" } },
+      env,
+    );
+    expect(notFoundMdRes.status).toBe(404);
+    expect(notFoundMdRes.headers.get("content-type")).toContain("text/markdown");
+    expect(notFoundMdRes.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; sandbox",
+    );
+    expect(notFoundMdRes.headers.get("x-frame-options")).toBe("DENY");
 
     // Unset env renders honest pending-registration notice without fabricating numbers
     const pendingTerms = await (
@@ -519,6 +546,147 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     expect(notFoundCompany.status).toBe(404);
     expect(companyQueryTarget).toBe("entity:query");
     expect(companyQueryTarget).not.toContain("Jane");
+
+    // Coarsen weatherGnss latitude to 0.1 degree in telemetry target
+    let gnssQueryTarget: string | undefined;
+    const gnssApp = new Hono<AppBindings>();
+    gnssApp.get("/v1/space/weather-gnss", async (c, next) => {
+      await next();
+      gnssQueryTarget = c.get("query_target");
+    });
+    gnssApp.get(
+      "/v1/space/weather-gnss",
+      createWeatherGnssHandler({
+        referenceCache: new BoundedTtlCache(8),
+        fetchImpl: async () => new Response("down", { status: 503 }),
+      }),
+    );
+    await gnssApp.request("http://localhost/v1/space/weather-gnss?lat=52.367573");
+    expect(gnssQueryTarget).toBe("lat:52.4");
+    expect(gnssQueryTarget).not.toContain("52.367573");
+
+    // Scrub free-text queries in drugTrialBrief, citationVerify, safetyRecall, and regulatoryPulse
+    const freeTextChecks: Array<{
+      path: string;
+      url: string;
+      handler: (c: Context<AppBindings>) => Promise<Response>;
+      expectedTarget: string;
+      forbidden: string;
+    }> = [
+      {
+        path: "/v1/bio/drug-trial-brief",
+        url: "http://localhost/v1/bio/drug-trial-brief?condition=SensitiveRareConditionName",
+        handler: createDrugTrialBriefHandler({
+          cache: new BoundedTtlCache(4),
+          referenceCache: new BoundedTtlCache(4),
+          fetchImpl: async () => new Response("down", { status: 503 }),
+        }),
+        expectedTarget: "trial:query",
+        forbidden: "SensitiveRareConditionName",
+      },
+      {
+        path: "/v1/science/citation-verify",
+        url: "http://localhost/v1/science/citation-verify?query=UnpublishedPrivateDraftTitle",
+        handler: createCitationVerifyHandler({
+          cache: new BoundedTtlCache(4),
+          fetchImpl: async () => new Response("down", { status: 503 }),
+        }),
+        expectedTarget: "citation:query",
+        forbidden: "UnpublishedPrivateDraftTitle",
+      },
+      {
+        path: "/v1/consumer/safety-recall",
+        url: "http://localhost/v1/consumer/safety-recall?category=drug&query=SensitiveMedicationQuery",
+        handler: createSafetyRecallHandler({
+          cache: new BoundedTtlCache(4),
+          fetchImpl: async () => new Response("down", { status: 503 }),
+        }),
+        expectedTarget: "recall:drug",
+        forbidden: "SensitiveMedicationQuery",
+      },
+      {
+        path: "/v1/gov/regulatory-pulse",
+        url: "http://localhost/v1/gov/regulatory-pulse?agency=sec&query=PrivateEnforcementKeyword",
+        handler: createRegulatoryPulseHandler({
+          cache: new BoundedTtlCache(4),
+          fetchImpl: async () => new Response("down", { status: 503 }),
+        }),
+        expectedTarget: "securities-and-exchange-commission:filtered",
+        forbidden: "PrivateEnforcementKeyword",
+      },
+      {
+        path: "/v1/gov/regulatory-pulse",
+        url: "http://localhost/v1/gov/regulatory-pulse?agency=unverified-private-slug&query=SecretTopic",
+        handler: createRegulatoryPulseHandler({
+          cache: new BoundedTtlCache(4),
+          fetchImpl: async () => new Response("down", { status: 503 }),
+        }),
+        expectedTarget: "custom-agency:filtered",
+        forbidden: "unverified-private-slug",
+      },
+      {
+        path: "/v1/chem/hazard-profile",
+        url: "http://localhost/v1/chem/hazard-profile?query=PrivateCompoundName",
+        handler: createChemHazardProfileHandler({
+          cache: new BoundedTtlCache(4),
+          fetchImpl: async () => new Response("down", { status: 503 }),
+        }),
+        expectedTarget: "chem:name",
+        forbidden: "PrivateCompoundName",
+      },
+    ];
+
+    for (const chk of freeTextChecks) {
+      let seenTarget: string | undefined;
+      const subApp = new Hono<AppBindings>();
+      subApp.get(chk.path, async (c, next) => {
+        await next();
+        seenTarget = c.get("query_target");
+      });
+      subApp.get(chk.path, chk.handler);
+      await subApp.request(chk.url);
+      expect(seenTarget).toBe(chk.expectedTarget);
+      expect(seenTarget).not.toContain(chk.forbidden);
+    }
+
+    // Emit sanitized diagnostic log when D1 telemetry insert fails without breaking HTTP 200 response
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failingDb = {
+        prepare() {
+          const stmt = {
+            bind() {
+              return stmt;
+            },
+            async run() {
+              throw new Error("D1_TRANSIENT_ERR");
+            },
+          };
+          return stmt;
+        },
+      } as unknown as D1Database;
+      const failLogApp = new Hono<AppBindings>();
+      failLogApp.use("/v1/*", telemetryMiddleware);
+      failLogApp.get("/v1/perps/snapshot", (c) =>
+        c.json(
+          { ok: true },
+          200,
+          { "PAYMENT-RESPONSE": btoa(JSON.stringify({ success: true, payer: "0xabc123" })) },
+        ),
+      );
+      const okRes = await failLogApp.fetch(
+        new Request("https://exactjson.com/v1/perps/snapshot?coin=BTC"),
+        makeEnv(failingDb),
+      );
+      expect(okRes.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 15));
+      expect(errSpy).toHaveBeenCalledWith(
+        "D1 telemetry write failed (SETTLED, status=200):",
+        "D1_TRANSIENT_ERR",
+      );
+    } finally {
+      errSpy.mockRestore();
+    }
   });
 
   it("returns 404 on all 15 retired endpoints, enforces clean attribution URLs, and bans PLD safety booleans across CATALOG", async () => {
@@ -591,6 +759,17 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
         getAttributionsForSources(exampleMeta.sources ?? []).length,
         `${entry.id} sources did not resolve any attribution entries`,
       ).toBeGreaterThan(0);
+
+      const schemaMeta = (
+        entry.outputSchema.properties as
+          | Record<string, { required?: string[]; properties?: Record<string, unknown> }>
+          | undefined
+      )?.metadata;
+      expect(
+        schemaMeta?.required?.includes("attributions") &&
+          Boolean(schemaMeta.properties?.attributions),
+        `${entry.id} outputSchema.properties.metadata missing attributions definition`,
+      ).toBe(true);
 
       const serialized = JSON.stringify(entry.outputExample);
       expect(serialized).not.toContain("celestrak");

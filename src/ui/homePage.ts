@@ -467,7 +467,7 @@ export function renderLandingHtml(
         <div class="spec-cell">
           <span class="coord">Accept: text/markdown</span>
           <h3>Clean Markdown</h3>
-          <p>Serves compact Markdown directly from <code>/</code>, <code>/setup</code>, <code>/docs</code>, <code>/pricing</code>, <code>/terms</code>, and <code>/attributions</code>.</p>
+          <p>Serves compact Markdown directly from <code>/</code>, <code>/setup</code>, <code>/docs</code>, <code>/pricing</code>, <code>/about</code>, <code>/contact</code>, <code>/terms</code>, <code>/privacy</code>, and <code>/attributions</code>.</p>
         </div>
         <div class="spec-cell">
           <span class="coord">Accept: application/json</span>

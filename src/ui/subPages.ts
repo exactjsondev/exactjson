@@ -355,7 +355,7 @@ export function renderPricingHtml(
       <div class="spec-cell surface">
         <span class="coord ok">Always $0.00</span>
         <h2>Free routes &amp; discovery</h2>
-        <p><code>GET /health</code>, <code>/</code>, <code>/setup</code>, <code>/docs</code>, <code>/pricing</code>, <code>/terms</code>, <code>/privacy</code>, <code>/attributions</code>, <code>/openapi.json</code>, <code>/llms.txt</code>, <code>/.well-known/*</code>, and MCP <code>initialize</code> / <code>tools/list</code> / <code>exactjson_health</code> are always free.</p>
+        <p><code>GET /health</code>, <code>/</code>, <code>/setup</code>, <code>/docs</code>, <code>/pricing</code>, <code>/about</code>, <code>/contact</code>, <code>/terms</code>, <code>/terms.md</code>, <code>/privacy</code>, <code>/attributions</code>, <code>/openapi.json</code>, <code>/llms.txt</code>, <code>/.well-known/*</code>, and MCP <code>initialize</code> / <code>tools/list</code> / <code>exactjson_health</code> are always free.</p>
       </div>
       <div class="spec-cell surface">
         <span class="coord">Client-side spend protection</span>

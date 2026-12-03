@@ -1,5 +1,11 @@
 import { getAttributionsForSources } from "../attributions";
-import { DISCLAIMER, type EndpointCatalogEntry, type PackDefinition } from "./types";
+import {
+  buildMetadataOutputSchema,
+  DISCLAIMER,
+  type EndpointCatalogEntry,
+  PAID_METADATA_OUTPUT_SCHEMA,
+  type PackDefinition,
+} from "./types";
 
 export const MARKETS_PACK: PackDefinition = {
   id: "markets",
@@ -106,7 +112,7 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
         market: { type: "object" },
         funding: { type: "object" },
         orderbook: { type: "object" },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -203,7 +209,7 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
         highest_turnover: { type: "array", items: { type: "object" } },
         top_gainers_24h: { type: "array", items: { type: "object" } },
         top_losers_24h: { type: "array", items: { type: "object" } },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -345,7 +351,7 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
         },
         buy: { type: ["object", "null"] },
         sell: { type: ["object", "null"] },
-        metadata: { type: "object" },
+        metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
   },
@@ -458,7 +464,10 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
         on_rrp: { type: ["object", "null"] },
         rates: { type: "object" },
         liquidity_impulse: { type: "object" },
-        metadata: { type: "object" },
+        metadata: buildMetadataOutputSchema(
+          { missing_sources: { type: "array", items: { type: "string" } } },
+          ["missing_sources"],
+        ),
       },
     },
   },
