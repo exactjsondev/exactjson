@@ -240,9 +240,9 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     expect(pricingHtml).toContain("excl. VAT");
   });
 
-  it("blocks signed mainnet settlement fail-closed until statutory imprint is configured while keeping unpaid 402 free", async () => {
-    const { db, insertedRows } = createMockDb();
-    const pendingMainnetEnv = makeEnv(db, {
+  it("allows signed mainnet requests through x402 verification regardless of OPERATOR_* imprint vars while keeping unpaid 402 free", async () => {
+    const { db } = createMockDb();
+    const unsetImprintMainnetEnv = makeEnv(db, {
       APP_ENV: "mainnet",
       X402_NETWORK: "eip155:8453",
       X402_PAY_TO: "0x9999999999999999999999999999999999999999",
@@ -264,29 +264,23 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     });
 
     try {
-      // Signed mainnet request without OPERATOR_* fails closed with 503 and 0 D1 writes
-      const blockedRes = await app.request(
-        "https://exactjson.com/v1/perps/snapshot?coin=BTC",
-        { headers: { "PAYMENT-SIGNATURE": "eyJkdW1teSI6dHJ1ZX0=" } },
-        pendingMainnetEnv,
-      );
-      expect(blockedRes.status).toBe(503);
-      expect(blockedRes.headers.get("cache-control")).toBe("no-store");
-      const blockedBody = (await blockedRes.json()) as { error: string; message: string };
-      expect(blockedBody.error).toBe("COMMERCIAL_ACTIVATION_PENDING");
-      expect(blockedBody.message).toContain("Art. 3:15d");
-      await new Promise((r) => setTimeout(r, 15));
-      expect(insertedRows.length).toBe(0);
-
-      // Unpaid mainnet discovery probe still returns 402 ($0.00)
+      // Unpaid mainnet discovery probe returns 402 ($0.00)
       const unpaidRes = await app.request(
         "https://exactjson.com/v1/perps/snapshot?coin=BTC",
         {},
-        pendingMainnetEnv,
+        unsetImprintMainnetEnv,
       );
       expect(unpaidRes.status).toBe(402);
 
-      // Once OPERATOR_* statutory fields are present, signed request passes the activation gate
+      // Signed mainnet request reaches x402 verification without a 503 imprint gate
+      const signedUnsetRes = await app.request(
+        "https://exactjson.com/v1/perps/snapshot?coin=BTC",
+        { headers: { "PAYMENT-SIGNATURE": "not-valid-base64-json" } },
+        unsetImprintMainnetEnv,
+      );
+      expect(signedUnsetRes.status).toBe(402);
+
+      // With OPERATOR_* statutory fields present, signed request also reaches x402 verification
       const registeredMainnetEnv = makeEnv(db, {
         APP_ENV: "mainnet",
         X402_NETWORK: "eip155:8453",

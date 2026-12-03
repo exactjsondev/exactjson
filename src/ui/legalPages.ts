@@ -50,12 +50,8 @@ export function resolveOperatorImprint(env?: Partial<Env>): OperatorImprint {
 
   return {
     tradeName,
-    legalName:
-      legalName ??
-      `${SERVICE_NAME} (Dutch sole proprietorship registration pending; paid mainnet settlement is disabled via HTTP 503 until statutory entity details are published)`,
-    address:
-      address ??
-      `Netherlands (registered business establishment address published upon KvK registration; paid mainnet settlement disabled until configured — contact ${CONTACT_EMAIL})`,
+    legalName: legalName ?? `${SERVICE_NAME} (Netherlands — commercial registration pending)`,
+    address: address ?? `Netherlands (contact ${CONTACT_EMAIL})`,
     kvkNumber,
     vatId,
     email: CONTACT_EMAIL,
@@ -71,7 +67,7 @@ export function resolveOperatorImprint(env?: Partial<Env>): OperatorImprint {
 function renderImprintDlHtml(imprint: OperatorImprint): string {
   const kvkRow = imprint.kvkNumber
     ? `<dt>Chamber of Commerce (KvK)</dt><dd><code>${escapeHtml(imprint.kvkNumber)}</code></dd>`
-    : `<dt>Chamber of Commerce (KvK)</dt><dd>Pending commercial registration (paid mainnet settlement is technically disabled via HTTP <code>503</code> until configured; free <code>$0.00</code> discovery &amp; unpaid <code>402</code> dry-runs remain open)</dd>`;
+    : `<dt>Chamber of Commerce (KvK)</dt><dd>Pending commercial registration</dd>`;
   const vatRow = imprint.vatId
     ? `<dt>VAT ID (btw-id)</dt><dd><code>${escapeHtml(imprint.vatId)}</code></dd>`
     : "";
@@ -98,7 +94,7 @@ export function buildTermsMarkdown(baseUrl: string, imprint: OperatorImprint): s
     `- **Trade Name:** ${imprint.tradeName}`,
     `- **Operator / Legal Entity:** ${imprint.legalName}`,
     `- **Establishment / Postal Address:** ${imprint.address}`,
-    `- **KvK Number:** ${imprint.kvkNumber ?? "Pending commercial registration (paid mainnet settlement disabled via HTTP 503 until configured)"}`,
+    `- **KvK Number:** ${imprint.kvkNumber ?? "Pending commercial registration"}`,
     ...(imprint.vatId ? [`- **VAT ID (btw-id):** ${imprint.vatId}`] : []),
     `- **Email:** ${imprint.email} · **Security:** ${imprint.securityEmail}`,
     `- **Second Rapid Electronic Channel:** ${imprint.secondContactUrl}`,

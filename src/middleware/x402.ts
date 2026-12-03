@@ -330,27 +330,6 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
   const baseUrl = resolveBaseUrl(c);
   const imprint = resolveOperatorImprint(c.env);
 
-  // Enforce Dutch Art. 3:15d BW & Handelsregisterwet gate: block paid mainnet settlement
-  // whenever statutory operator registration details are unset, while keeping unpaid 402
-  // protocol/schema discovery free ($0.00).
-  if (
-    c.env.APP_ENV === "mainnet" &&
-    !imprint.isRegistered &&
-    hasPaymentSignatureHeader(c.req.raw.headers)
-  ) {
-    c.set("cache_status", "NONE");
-    c.set("upstream_error", "COMMERCIAL_ACTIVATION_PENDING");
-    c.header("Cache-Control", "no-store");
-    return c.json(
-      {
-        error: "COMMERCIAL_ACTIVATION_PENDING",
-        message:
-          "Paid mainnet settlement is disabled pending statutory operator registration (Art. 3:15d Dutch Civil Code). Unpaid 402 schema and protocol discovery remains free ($0.00). Payment was not settled.",
-      },
-      503,
-    );
-  }
-
   let instance: MemoizedX402Instance;
   try {
     instance = await getOrCreateInstance(
