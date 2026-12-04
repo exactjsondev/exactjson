@@ -719,10 +719,14 @@ export function contactPageHandler(c: Context<AppBindings>) {
     "",
     `- Support & Privacy Email: ${CONTACT_EMAIL}`,
     `- Security Disclosures: ${SECURITY_EMAIL} (${baseUrl}/.well-known/security.txt)`,
-    `- Operator Legal Notice: ${imprint.legalName}${imprint.kvkNumber ? ` (KvK ${imprint.kvkNumber})` : ""}`,
-    `- Terms of Service: ${baseUrl}/terms`,
-    `- Privacy Policy: ${baseUrl}/privacy`,
-    `- Data Attributions: ${baseUrl}/attributions`,
+    ...(imprint.isRegistered
+      ? [
+          `- Operator: ${imprint.legalName}${imprint.kvkNumber ? ` (KvK ${imprint.kvkNumber})` : ""}`,
+        ]
+      : ["- Location: Netherlands"]),
+    `- Terms: ${baseUrl}/terms`,
+    `- Privacy: ${baseUrl}/privacy`,
+    `- Data Sources: ${baseUrl}/attributions`,
     `- X: ${X_URL}`,
     `- GitHub Issues: ${REPO_URL}/issues`,
     `- npm MCP Package: https://www.npmjs.com/package/${MCP_PACKAGE} (${MCP_REGISTRY_NAME})`,

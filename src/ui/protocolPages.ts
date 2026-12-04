@@ -116,7 +116,7 @@ curl -s ${baseUrl}/openapi.json`;
       <h1 class="page-title"><code>GET ${escapeHtml(entry.path)}</code></h1>
       <p class="lead">${escapeHtml(HUMAN_ENDPOINT_ONE_LINER[entry.id])}</p>
       <div class="callout-box ok">
-        <strong>$0.00 charged.</strong> This route settles <strong>${escapeHtml(entry.priceFormatted)} Base USDC</strong> (excl. VAT, where applicable) when called with an x402 <code>PAYMENT-SIGNATURE</code> header. Submitting a signed authorization constitutes acceptance of our <a href="${safeBase}/terms">Terms of Service</a>.
+        <strong>$0.00 charged.</strong> This route settles <strong>${escapeHtml(entry.priceFormatted)} Base USDC</strong> (excl. VAT, where applicable) when called with an x402 <code>PAYMENT-SIGNATURE</code> header. Submitting a signed authorization accepts our <a href="${safeBase}/terms">Terms</a>.
       </div>
       <div class="btn-row btn-row-xs">
         <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
@@ -215,8 +215,6 @@ curl -s ${baseUrl}/openapi.json`;
         <a class="swiss-btn" href="${safeBase}/">← All ${CATALOG.length} Tools</a>
         <a class="swiss-btn" href="${safeBase}/docs">API Docs</a>
         <a class="swiss-btn" href="${safeBase}/pricing">Pricing</a>
-        <a class="swiss-btn" href="${safeBase}/terms">Terms of Service</a>
-        <a class="swiss-btn" href="${safeBase}/attributions">Attributions</a>
       </div>
     </section>`;
 

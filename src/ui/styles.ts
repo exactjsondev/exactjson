@@ -1896,8 +1896,7 @@ export const SWISS_CSS = `
     .footer-links li {
       margin: 0;
     }
-    .footer-links a,
-    .footer-link-btn {
+    .footer-links a {
       display: inline-flex;
       align-items: center;
       gap: 0.28rem;
@@ -1907,21 +1906,12 @@ export const SWISS_CSS = `
       color: var(--ink-primary);
       text-decoration: none;
     }
-    .footer-link-btn {
-      appearance: none;
-      border: 0;
-      padding: 0;
-      background: transparent;
-      font-family: inherit;
-      cursor: pointer;
-    }
     .ext-arrow {
       font-size: 0.78em;
       color: var(--ink-muted);
     }
     .footer-links a:hover,
-    .footer-links a[aria-current="page"],
-    .footer-link-btn:hover {
+    .footer-links a[aria-current="page"] {
       color: var(--signal-ok);
       text-decoration: underline;
       text-underline-offset: 4px;
@@ -1954,6 +1944,86 @@ export const SWISS_CSS = `
     }
     .no-bottom-border {
       border-bottom: none;
+    }
+    .legal-hub-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1.25rem;
+      margin-top: 1.25rem;
+      padding-top: 1.1rem;
+      border-top: 1px solid var(--grid-line);
+    }
+    .legal-hub-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .legal-hub-list a {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 36px;
+      padding: 0.35rem 0.95rem;
+      border: 1px solid var(--grid-line-strong);
+      border-radius: 2px;
+      font-size: 0.88rem;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      background: var(--bg-surface);
+      text-decoration: none;
+      transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+    }
+    .legal-hub-list a:hover {
+      border-color: var(--ink-primary);
+      color: var(--ink-primary);
+    }
+    .legal-hub-list a[aria-current="page"] {
+      background: var(--bg-invert);
+      color: var(--ink-on-invert);
+      border-color: var(--bg-invert);
+      font-weight: 600;
+    }
+    .legal-download-link {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 36px;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      color: var(--ink-secondary);
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+    .legal-download-link:hover {
+      color: var(--signal-ok);
+    }
+    .legal-summary {
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+    .legal-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem 1.75rem;
+    }
+    .legal-summary-item {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+    .legal-summary-item strong {
+      font-size: 0.92rem;
+      color: var(--ink-primary);
+    }
+    .legal-summary-item p {
+      font-size: 0.9rem;
+      line-height: 1.5;
+      color: var(--ink-secondary);
     }
     .legal-dl {
       display: grid;
@@ -2010,6 +2080,9 @@ export const SWISS_CSS = `
       margin-bottom: 0.25rem;
     }
     @media (max-width: 640px) {
+      .legal-summary-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
       .legal-dl {
         grid-template-columns: minmax(0, 1fr);
         gap: 0.25rem;
@@ -2018,9 +2091,15 @@ export const SWISS_CSS = `
         margin-bottom: 0.65rem;
       }
     }
+    @media (forced-colors: active) {
+      .legal-hub-list a[aria-current="page"] {
+        border: 2px solid ButtonText;
+        outline: 2px solid Highlight;
+        outline-offset: -3px;
+      }
+    }
     @media (pointer: coarse) {
-      .footer-links a,
-      .footer-link-btn {
+      .footer-links a {
         min-block-size: 36px;
       }
     }

@@ -455,7 +455,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain('<meta name="color-scheme" content="light">');
     expect(html).toContain('id="tool-preview-dialog"');
     expect(html).not.toContain('id="wallet-quick-dialog"');
-    expect(html).toContain('id="disclaimer-dialog"');
+    expect(html).not.toContain('id="disclaimer-dialog"');
     expect(html).toContain("data-setup-generator");
     expect(html).toContain('class="faq-item"');
     expect(html).toContain('class="compare-visual"');

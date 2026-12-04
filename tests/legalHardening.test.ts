@@ -174,20 +174,34 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     );
     expect(notFoundMdRes.headers.get("x-frame-options")).toBe("DENY");
 
-    // Unset env renders honest pending-registration notice without fabricating numbers
-    const pendingTerms = await (
+    // Unset env renders a clean unregistered operator block without fabricating KvK or showing pending banners
+    const unregisteredTerms = await (
       await app.request(
         "https://exactjson.com/terms",
         { headers: { Accept: "text/html" } },
         makeEnv(db),
       )
     ).text();
-    expect(pendingTerms).toContain("Pending commercial registration");
+    expect(unregisteredTerms).toContain("Netherlands");
+    expect(unregisteredTerms).toContain('aria-label="Legal"');
+    expect(unregisteredTerms).toContain("In plain English");
+    expect(unregisteredTerms).not.toContain("Pending commercial registration");
+    expect(unregisteredTerms).not.toContain("Chamber of Commerce (KvK)");
+
+    const unregisteredContact = await (
+      await app.request(
+        "https://exactjson.com/contact",
+        { headers: { Accept: "text/html" } },
+        makeEnv(db),
+      )
+    ).text();
+    expect(unregisteredContact).not.toContain("commercial registration pending");
 
     const privacyHtml = await (
       await app.request("https://exactjson.com/privacy", { headers: { Accept: "text/html" } }, env)
     ).text();
-    expect(privacyHtml).toContain("GDPR Art. 13");
+    expect(privacyHtml).toContain('aria-label="Legal"');
+    expect(privacyHtml).toContain("GDPR Articles 15–22");
     expect(privacyHtml).toContain("Autoriteit Persoonsgegevens");
     expect(privacyHtml).toContain("Cloudflare, Inc.");
     expect(privacyHtml).toContain("Coinbase");

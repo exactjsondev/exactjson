@@ -108,8 +108,6 @@ export function renderDocsHtml(
             <a class="swiss-btn" href="${safeBase}/openapi.json" target="_blank" rel="noopener noreferrer">OpenAPI 3.1 ↗</a>
             <a class="swiss-btn" href="${safeBase}/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt ↗</a>
             <a class="swiss-btn" href="${safeBase}/pricing">Pricing</a>
-            <a class="swiss-btn" href="${safeBase}/terms">Terms</a>
-            <a class="swiss-btn" href="${safeBase}/attributions">Attributions</a>
             <a class="swiss-btn" href="${escapeHtml(X402SCAN_URL)}" target="_blank" rel="noopener noreferrer">x402scan ↗</a>
           </div>
         </section>
@@ -173,7 +171,7 @@ export function renderDocsHtml(
           <div id="versioning" class="spec-cell">
             <span class="coord">Contract stability</span>
             <h2>API stability &amp; versioning</h2>
-            <p>All paid routes are versioned under <code>/v1/*</code>. Additive fields within <code>v1</code> are non-breaking. Planned breaking changes ship under a new major prefix (<code>/v2/*</code>) with 90 days advance notice via HTTP <code>Deprecation</code> and <code>Sunset</code> headers where practicable — excluding urgent updates or removals required by upstream outages, third-party terms/licensing changes, security advisories, or legal requirements. See <a href="${safeBase}/terms">Terms of Service</a> and <a href="${safeBase}/attributions">Data Attributions</a>.</p>
+            <p>All paid routes are versioned under <code>/v1/*</code>, and additive fields are non-breaking. Planned breaking changes ship under <code>/v2/*</code> with 90 days advance notice via <code>Deprecation</code> and <code>Sunset</code> headers when practicable (urgent upstream, licensing, security, or legal updates may take effect sooner — see <a href="${safeBase}/terms">Terms</a>).</p>
           </div>
         </section>
       </div>
@@ -496,11 +494,9 @@ export function renderAboutHtml(
 
     <section class="spec-cell no-bottom-border">
       <span class="coord">Open source · MIT</span>
-      <h2>Inspect the code, terms &amp; public listings</h2>
+      <h2>Inspect the code &amp; public listings</h2>
       <p>The API worker, test suite, and <code>exactjson-mcp</code> package are open source under MIT (Official MCP Registry: <code>${escapeHtml(MCP_REGISTRY_ID)}</code>), with machine discovery via OpenAPI 3.1, RFC 9727 API Catalog, A2A Agent Card, and MCP Server Card.</p>
       <div class="btn-row">
-        <a class="swiss-btn" href="${safeBase}/attributions">Data Attributions</a>
-        <a class="swiss-btn" href="${safeBase}/terms">Terms of Service</a>
         <a class="swiss-btn" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
         <a class="swiss-btn" href="${X_URL}" target="_blank" rel="noopener noreferrer">X (${X_HANDLE}) ↗</a>
         <a class="swiss-btn" href="${NPM_URL}" target="_blank" rel="noopener noreferrer">npm (exactjson-mcp) ↗</a>
@@ -524,9 +520,9 @@ export function renderAboutHtml(
 
 export function renderContactHtml(baseUrl: string, imprint?: OperatorImprint): string {
   const safeBase = escapeHtml(baseUrl);
-  const legalLine = imprint
-    ? `<li><strong>Operator legal notice:</strong> ${escapeHtml(imprint.legalName)}${imprint.kvkNumber ? ` (KvK <code>${escapeHtml(imprint.kvkNumber)}</code>)` : ""} — <a href="${safeBase}/terms">Terms &amp; Imprint</a></li>`
-    : `<li><strong>Legal &amp; transparency:</strong> <a href="${safeBase}/terms">Terms of Service</a> · <a href="${safeBase}/privacy">Privacy Policy</a> · <a href="${safeBase}/attributions">Data Attributions</a></li>`;
+  const legalLine = imprint?.isRegistered
+    ? `<li><strong>Operator:</strong> ${escapeHtml(imprint.legalName)}${imprint.kvkNumber ? ` (KvK <code>${escapeHtml(imprint.kvkNumber)}</code>)` : ""} — <a href="${safeBase}/terms">Terms</a></li>`
+    : `<li><strong>Legal &amp; privacy:</strong> <a href="${safeBase}/terms">Terms</a> · <a href="${safeBase}/privacy">Privacy</a> · <a href="${safeBase}/attributions">Data Sources</a></li>`;
 
   const mainHtml = `
     <section class="spec-cell swiss-section page-hero">
@@ -557,9 +553,9 @@ export function renderContactHtml(baseUrl: string, imprint?: OperatorImprint): s
         <h2>Issues &amp; package listings</h2>
         <p>Open technical issues on <a href="${REPO_URL}/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>, inspect the CLI on <a href="${NPM_URL}" target="_blank" rel="noopener noreferrer">npm (exactjson-mcp)</a> (<code>${escapeHtml(MCP_REGISTRY_ID)}</code>), or view our <a href="${GLAMA_URL}" target="_blank" rel="noopener noreferrer">Glama MCP</a> and <a href="${escapeHtml(X402SCAN_URL)}" target="_blank" rel="noopener noreferrer">x402scan</a> profiles.</p>
         <div class="btn-row">
-          <a class="swiss-btn" href="${safeBase}/terms">Terms of Service</a>
-          <a class="swiss-btn" href="${safeBase}/privacy">Privacy Policy</a>
-          <a class="swiss-btn" href="${safeBase}/attributions">Data Attributions</a>
+          <a class="swiss-btn" href="${REPO_URL}/issues" target="_blank" rel="noopener noreferrer">GitHub Issues ↗</a>
+          <a class="swiss-btn" href="${NPM_URL}" target="_blank" rel="noopener noreferrer">npm ↗</a>
+          <a class="swiss-btn" href="${escapeHtml(X402SCAN_URL)}" target="_blank" rel="noopener noreferrer">x402scan ↗</a>
         </div>
       </div>
     </section>

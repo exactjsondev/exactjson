@@ -10,7 +10,6 @@ import {
   X_URL,
   X402SCAN_URL,
 } from "./escape";
-import { renderDialog } from "./humanCopy";
 import type { OperatorImprint } from "./legalPages";
 import { SWISS_CSS } from "./styles";
 
@@ -131,22 +130,6 @@ export function renderSwissShell(opts: SwissShellOptions): string {
     ...(opts.imprint?.vatId ? [`VAT ${opts.imprint.vatId}`] : []),
   ];
 
-  const disclaimerModal = renderDialog({
-    id: "disclaimer-dialog",
-    eyebrow: "Scope & Safety Notice",
-    title: "ExactJSON Disclaimer",
-    bodyHtml: `
-      <p class="modal-lead">${escapeHtml(disclaimerText)}</p>
-      <ul class="clean-list">
-        <li><strong>Read-only data:</strong> ExactJSON never executes trades, custodies funds, or asks for your main wallet key.</li>
-        <li><strong>Fail-closed safety:</strong> If a primary security or registry source is down, ExactJSON returns HTTP <code>502</code> and charges <strong>$0.00</strong> instead of guessing.</li>
-        <li><strong>Independent checks:</strong> Never use outputs as a sole gate for flight, maritime, medical, legal, tax, or safety decisions. Always verify with primary agencies and qualified professionals.</li>
-      </ul>`,
-    footerHtml: `<a class="swiss-btn" href="${safeBase}/terms">Terms of Service</a>
-      <a class="swiss-btn" href="${safeBase}/privacy">Privacy Policy</a>
-      <button type="button" class="swiss-btn primary" data-close-dialog>Got it</button>`,
-  });
-
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -239,10 +222,9 @@ export function renderSwissShell(opts: SwissShellOptions): string {
           <ul class="footer-links">
             <li><a href="${safeBase}/about"${cur("/about")}>About</a></li>
             <li><a href="${safeBase}/contact"${cur("/contact")}>Contact</a></li>
-            <li><a href="${safeBase}/terms"${cur("/terms")}>Terms of Service</a></li>
-            <li><a href="${safeBase}/privacy"${cur("/privacy")}>Privacy Policy</a></li>
-            <li><a href="${safeBase}/attributions"${cur("/attributions")}>Data Attributions</a></li>
-            <li><button type="button" class="footer-link-btn" data-open-dialog="disclaimer-dialog">Disclaimer</button></li>
+            <li><a href="${safeBase}/terms"${cur("/terms")}>Terms</a></li>
+            <li><a href="${safeBase}/privacy"${cur("/privacy")}>Privacy</a></li>
+            <li><a href="${safeBase}/attributions"${cur("/attributions")}>Data Sources</a></li>
             <li><a href="${X_URL}" target="_blank" rel="noopener noreferrer">X (${X_HANDLE})<span class="ext-arrow" aria-hidden="true">↗</span></a></li>
             <li><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></li>
           </ul>
@@ -251,7 +233,7 @@ export function renderSwissShell(opts: SwissShellOptions): string {
       <div class="footer-bottom">
         <div>
           <div class="footer-disclaimer">${escapeHtml(disclaimerText)}</div>
-          <div class="footer-imprint">${escapeHtml(imprintParts.join(" · "))} · <a href="${safeBase}/terms">Terms</a> · <a href="${safeBase}/privacy">Privacy</a> · <a href="${safeBase}/attributions">Attributions</a></div>
+          <div class="footer-imprint">${escapeHtml(imprintParts.join(" · "))}</div>
         </div>
         <label class="polarity-switch" for="polarity-toggle" title="Switch between Stark Paper (Light) and Carbon (Dark) theme">
           <input type="checkbox" id="polarity-toggle" class="sr-control" aria-label="Carbon dark theme">
@@ -262,7 +244,6 @@ export function renderSwissShell(opts: SwissShellOptions): string {
     </div>
   </footer>
 
-  ${disclaimerModal}
   <script src="/ui.js" defer></script>
 </body>
 </html>`;
