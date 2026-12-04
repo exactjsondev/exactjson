@@ -187,9 +187,9 @@ export const HUMAN_FAQ: readonly HumanFaqItem[] = [
   },
   {
     id: "faq-pricing-roi",
-    question: "How does pricing compare to LLM tokens and other x402 APIs?",
+    question: "How does pricing compare to raw LLM tokens?",
     answer:
-      "Every endpoint is $0.005–$0.015 ($5–$15 per 1,000 calls) — below the x402 ecosystem median (~$0.028) and typically cheaper than the input tokens an LLM spends parsing raw upstream JSON.",
+      "Every endpoint is $0.005–$0.015 ($5–$15 per 1,000 calls) — typically cheaper than the input tokens an LLM spends parsing 200 KB of raw upstream JSON, with primary-source math already computed.",
   },
   {
     id: "faq-errors-free",
