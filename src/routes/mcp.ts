@@ -23,8 +23,8 @@ import { renderMcpGuideHtml, resolveOperatorImprint } from "./landingHtml";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in this file to keep free MCP calls near 0ms cold start.
 
-const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
-const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]);
+const DEFAULT_PROTOCOL_VERSION = "2025-11-25";
 const MCP_SERVER_NAME = "io.github.exactjsondev/exactjson";
 const MCP_SERVER_TITLE = "ExactJSON — Live, deterministic x402 APIs for AI agents";
 

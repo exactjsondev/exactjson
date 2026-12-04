@@ -125,6 +125,42 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     expect(initJson.result.serverInfo.version).toBe("2.0.1");
     expect(initJson.result.instructions).toContain("https://exactjson.com/mcp");
 
+    const initLatestRes = await rpcCall(
+      {
+        jsonrpc: "2.0",
+        id: 101,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "vitest", version: "1.0.0" },
+        },
+      },
+      env,
+    );
+    expect(initLatestRes.status).toBe(200);
+    expect(initLatestRes.headers.get("mcp-protocol-version")).toBe("2025-11-25");
+    const initLatestJson = (await initLatestRes.json()) as {
+      result: { protocolVersion: string };
+    };
+    expect(initLatestJson.result.protocolVersion).toBe("2025-11-25");
+
+    const initFallbackRes = await rpcCall(
+      {
+        jsonrpc: "2.0",
+        id: 102,
+        method: "initialize",
+        params: {
+          protocolVersion: "2099-01-01",
+          capabilities: {},
+          clientInfo: { name: "vitest", version: "1.0.0" },
+        },
+      },
+      env,
+    );
+    expect(initFallbackRes.status).toBe(200);
+    expect(initFallbackRes.headers.get("mcp-protocol-version")).toBe("2025-11-25");
+
     const notifRes = await rpcCall({ jsonrpc: "2.0", method: "notifications/initialized" }, env);
     expect(notifRes.status).toBe(202);
     expect(await notifRes.text()).toBe("");

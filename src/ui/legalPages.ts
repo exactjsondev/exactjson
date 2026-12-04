@@ -298,7 +298,7 @@ export function renderTermsHtml(baseUrl: string, imprint: OperatorImprint): stri
     baseUrl,
     title: `Terms of Service — ${SERVICE_NAME}`,
     description:
-      "ExactJSON Terms of Service: B2B x402 API scope, pay-only-on-success settlement, prohibited high-risk uses, upstream attribution flowdown, liability cap with Dutch/EU statutory carve-outs, and Dutch governing law.",
+      "ExactJSON Terms of Service: B2B x402 API scope, pay-only-on-success settlement, upstream attribution flowdown, liability limits, and Dutch governing law.",
     canonicalPath: "/terms",
     activeNav: "/terms",
     imprint,
@@ -448,7 +448,7 @@ export function renderPrivacyHtml(baseUrl: string, imprint: OperatorImprint): st
     baseUrl,
     title: `Privacy Policy — ${SERVICE_NAME}`,
     description:
-      "ExactJSON Privacy Policy: zero accounts, zero cookies, scrubbed D1 telemetry, Cloudflare & Coinbase CDP transfer safeguards, 7d/14d/30d/90d/7yr retention schedule, and GDPR rights.",
+      "ExactJSON Privacy Policy: zero accounts or cookies, scrubbed D1 logs, Cloudflare & CDP safeguards, automated retention pruning, and EU GDPR rights.",
     canonicalPath: "/privacy",
     activeNav: "/privacy",
     imprint,

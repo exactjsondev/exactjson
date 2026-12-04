@@ -181,7 +181,7 @@ export function renderDocsHtml(
     baseUrl,
     title: "ExactJSON API Documentation — x402 V2 & MCP Guide",
     description:
-      "Complete API and MCP documentation for ExactJSON: x402 V2 Base USDC payment flow, Remote Streamable HTTP /mcp, stdio CLI, endpoint schemas, error model, and v1 versioning policy.",
+      "ExactJSON API and MCP docs: x402 V2 Base USDC payment flow, Remote Streamable HTTP /mcp packs, stdio CLI, endpoint schemas, errors, and v1 versioning.",
     canonicalPath: "/docs",
     activeNav: "/docs",
     imprint,
