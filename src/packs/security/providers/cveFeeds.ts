@@ -87,7 +87,7 @@ export async function fetchCisaKevMap(
     fetcher: async () => {
       const res = await fetchJsonWithTimeout<unknown>(CISA_KEV_URL, {
         provider: "CISA_KEV",
-        timeoutMs: 6000,
+        timeoutMs: 3000,
         maxBytes: 6 * 1024 * 1024,
         fetchImpl,
       });
@@ -249,6 +249,8 @@ export async function fetchOsvCveDetail(
         `https://api.osv.dev/v1/vulns/${encodeURIComponent(cveId)}`,
         {
           provider: "OSV",
+          timeoutMs: 3500,
+          redirectPolicy: "error",
           allow404: true,
           fetchImpl,
         }
@@ -260,6 +262,7 @@ export async function fetchOsvCveDetail(
           `https://cveawg.mitre.org/api/cve/${encodeURIComponent(cveId)}`,
           {
             provider: "MITRE_CVE",
+            timeoutMs: 4000,
             allow404: true,
             retries: 0,
             fetchImpl,
@@ -377,6 +380,8 @@ export async function fetchFirstEpssScore(
         data?: Array<{ epss?: unknown; percentile?: unknown }>;
       }>(`https://api.first.org/data/v1/epss?cve=${encodeURIComponent(cveId)}`, {
         provider: "FIRST_EPSS",
+        timeoutMs: 3000,
+        redirectPolicy: "error",
         fetchImpl,
       });
       if (res.status !== "ok" || !res.data || !Array.isArray(res.data.data)) {

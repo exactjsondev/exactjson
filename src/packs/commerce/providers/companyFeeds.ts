@@ -41,7 +41,7 @@ export async function fetchWikidataCorporateMeta(
         search?: Array<{ id?: unknown; label?: unknown; description?: unknown }>;
       }>(searchUrl, {
         provider: "WIKIDATA",
-        timeoutMs: 4500,
+        timeoutMs: 3000,
         retries: 0,
         allow404: true,
         fetchImpl,
@@ -87,7 +87,7 @@ export async function fetchWikidataCorporateMeta(
       }>(sparqlUrl, {
         provider: "WIKIDATA",
         headers: { Accept: "application/sparql-results+json" },
-        timeoutMs: 4500,
+        timeoutMs: 3000,
         retries: 0,
         allow404: true,
         fetchImpl,
@@ -188,7 +188,8 @@ export async function fetchSecEdgarSubmissions(
   cik10: string,
   cache: BoundedTtlCache = isolateCache,
   fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
+  waitUntil?: (promise: Promise<unknown>) => void,
+  retries: number = 1,
 ): Promise<{ data: SlimSecEdgarProfile | null; cacheHit: boolean }> {
   const padded = cik10.replace(/^CIK/i, "").padStart(10, "0");
   const { value, cacheHit } = await withTwoTierCache<SlimSecEdgarProfile | null>({
@@ -202,7 +203,9 @@ export async function fetchSecEdgarSubmissions(
         `https://data.sec.gov/submissions/CIK${padded}.json`,
         {
           provider: "SEC_EDGAR",
-          timeoutMs: 5000,
+          timeoutMs: 4000,
+          retries,
+          redirectPolicy: "error",
           allow404: true,
           maxBytes: 6 * 1024 * 1024,
           fetchImpl,
@@ -354,7 +357,7 @@ export async function fetchUsaSpendingAwards(
             limit: 10,
             page: 1,
           },
-          timeoutMs: 5000,
+          timeoutMs: 4000,
           allow404: true,
           fetchImpl,
         }

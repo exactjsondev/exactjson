@@ -1,12 +1,66 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { USER_AGENT } from "../config/catalog";
 
 export const DEFAULT_UPSTREAM_TIMEOUT_MS = 4500;
 export const DEFAULT_UPSTREAM_RETRY_DELAY_MS = 150;
 export const MAX_RETRY_TIMEOUT_MS = 4000;
+export const DEFAULT_UPSTREAM_HANDLER_BUDGET_MS = 13_500;
+export const DEFAULT_REQUEST_UPSTREAM_BUDGET_MS = 15_000;
 const MIN_UPSTREAM_TIMEOUT_MS = 100;
 const MAX_UPSTREAM_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 export type RedirectPolicy = "error" | "same-origin" | "validated";
+
+const upstreamDeadlineStorage = new AsyncLocalStorage<number>();
+
+/**
+ * Bounds cumulative upstream wall-clock time within the async call tree.
+ * Nested budgets tighten (never extend) any outer deadline.
+ */
+export function runWithUpstreamBudget<T>(budgetMs: number, fn: () => Promise<T>): Promise<T> {
+  const clampedBudgetMs = clampFiniteInt(
+    budgetMs,
+    DEFAULT_UPSTREAM_HANDLER_BUDGET_MS,
+    MIN_UPSTREAM_TIMEOUT_MS,
+    MAX_UPSTREAM_TIMEOUT_MS,
+  );
+  const candidateDeadlineMs = Date.now() + clampedBudgetMs;
+  const outerDeadlineMs = upstreamDeadlineStorage.getStore();
+  const effectiveDeadlineMs =
+    outerDeadlineMs !== undefined
+      ? Math.min(outerDeadlineMs, candidateDeadlineMs)
+      : candidateDeadlineMs;
+  return upstreamDeadlineStorage.run(effectiveDeadlineMs, fn);
+}
+
+function resolveAttemptBudgetMs(desiredTimeoutMs: number, provider: UpstreamProviderId): number {
+  const deadlineMs = upstreamDeadlineStorage.getStore();
+  if (deadlineMs === undefined) {
+    return desiredTimeoutMs;
+  }
+  const remainingMs = deadlineMs - Date.now();
+  if (remainingMs < MIN_UPSTREAM_TIMEOUT_MS) {
+    throw new UpstreamError(
+      provider,
+      `${provider}_TIMEOUT`,
+      `${provider} exceeded request upstream deadline`,
+      null,
+    );
+  }
+  return Math.max(MIN_UPSTREAM_TIMEOUT_MS, Math.min(desiredTimeoutMs, Math.trunc(remainingMs)));
+}
+
+function hasRemainingRetryBudget(retryDelayMs: number): boolean {
+  const deadlineMs = upstreamDeadlineStorage.getStore();
+  if (deadlineMs === undefined) {
+    return true;
+  }
+  return deadlineMs - Date.now() >= retryDelayMs + MIN_UPSTREAM_TIMEOUT_MS;
+}
+
+function isAbortLikeError(err: unknown): boolean {
+  return err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
+}
 
 function clampFiniteInt(
   value: number | undefined,
@@ -367,8 +421,11 @@ export async function fetchJsonWithTimeout<T>(
   }
 
   for (let attempt = 0; ; attempt += 1) {
-    const attemptTimeoutMs =
+    const baseAttemptTimeoutMs =
       attempt === 0 ? resolvedTimeoutMs : Math.min(resolvedTimeoutMs, MAX_RETRY_TIMEOUT_MS);
+    const attemptTimeoutMs = resolveAttemptBudgetMs(baseAttemptTimeoutMs, provider);
+    const attemptMaxRedirects =
+      maxRedirects ?? (redirectPolicy === "validated" ? 3 : attempt === 0 ? 2 : 1);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
 
@@ -380,7 +437,7 @@ export async function fetchJsonWithTimeout<T>(
         body: serializedBody,
         signal: controller.signal,
         redirectPolicy,
-        maxRedirects,
+        maxRedirects: attemptMaxRedirects,
         validateRedirectUrl,
         fetchImpl,
       });
@@ -430,7 +487,7 @@ export async function fetchJsonWithTimeout<T>(
       const normalizedErr =
         err instanceof UpstreamError
           ? err
-          : err instanceof Error && err.name === "AbortError"
+          : isAbortLikeError(err)
             ? new UpstreamError(
                 provider,
                 `${provider}_TIMEOUT`,
@@ -444,7 +501,11 @@ export async function fetchJsonWithTimeout<T>(
                 null
               );
 
-      if (attempt < maxRetries && isRetryableUpstreamError(normalizedErr)) {
+      if (
+        attempt < maxRetries &&
+        isRetryableUpstreamError(normalizedErr) &&
+        hasRemainingRetryBudget(resolvedRetryDelayMs)
+      ) {
         clearTimeout(timer);
         await sleepMs(resolvedRetryDelayMs);
         continue;
@@ -511,8 +572,11 @@ export async function fetchTextWithTimeout(
   };
 
   for (let attempt = 0; ; attempt += 1) {
-    const attemptTimeoutMs =
+    const baseAttemptTimeoutMs =
       attempt === 0 ? resolvedTimeoutMs : Math.min(resolvedTimeoutMs, MAX_RETRY_TIMEOUT_MS);
+    const attemptTimeoutMs = resolveAttemptBudgetMs(baseAttemptTimeoutMs, provider);
+    const attemptMaxRedirects =
+      maxRedirects ?? (redirectPolicy === "validated" ? 3 : attempt === 0 ? 2 : 1);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
 
@@ -523,7 +587,7 @@ export async function fetchTextWithTimeout(
         headers,
         signal: controller.signal,
         redirectPolicy,
-        maxRedirects,
+        maxRedirects: attemptMaxRedirects,
         validateRedirectUrl,
         fetchImpl,
       });
@@ -563,7 +627,7 @@ export async function fetchTextWithTimeout(
       const normalizedErr =
         err instanceof UpstreamError
           ? err
-          : err instanceof Error && err.name === "AbortError"
+          : isAbortLikeError(err)
             ? new UpstreamError(
                 provider,
                 `${provider}_TIMEOUT`,
@@ -577,7 +641,11 @@ export async function fetchTextWithTimeout(
                 null
               );
 
-      if (attempt < maxRetries && isRetryableUpstreamError(normalizedErr)) {
+      if (
+        attempt < maxRetries &&
+        isRetryableUpstreamError(normalizedErr) &&
+        hasRemainingRetryBudget(resolvedRetryDelayMs)
+      ) {
         clearTimeout(timer);
         await sleepMs(resolvedRetryDelayMs);
         continue;

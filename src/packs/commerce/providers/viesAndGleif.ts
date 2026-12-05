@@ -214,7 +214,8 @@ export async function fetchGleifByLei(
   lei: string,
   cache: BoundedTtlCache = isolateCache,
   fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
+  waitUntil?: (promise: Promise<unknown>) => void,
+  retries: number = 1,
 ): Promise<{ entity: SlimGleifEntity | null; cacheHit: boolean }> {
   const { value, cacheHit } = await withTwoTierCache<SlimGleifEntity | null>({
     key: `commerce:gleif:lei:${lei}`,
@@ -228,7 +229,8 @@ export async function fetchGleifByLei(
         {
           provider: "GLEIF",
           headers: GLEIF_HEADERS,
-          timeoutMs: 5000,
+          timeoutMs: 4000,
+          retries,
           allow404: true,
           fetchImpl,
         }
@@ -251,7 +253,8 @@ export async function fetchGleifByFilter(
   countryFilter: string | null = null,
   cache: BoundedTtlCache = isolateCache,
   fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
+  waitUntil?: (promise: Promise<unknown>) => void,
+  primaryRetries: number = 1,
 ): Promise<{ entity: SlimGleifEntity | null; cacheHit: boolean }> {
   const normKey = `${filterField}:${filterValue.toLowerCase()}:${countryFilter ?? "any"}`;
   const { value, cacheHit } = await withTwoTierCache<SlimGleifEntity | null>({
@@ -261,7 +264,12 @@ export async function fetchGleifByFilter(
     waitUntil,
     shouldCache: (v) => v !== null,
     fetcher: async () => {
-      const runQuery = async (paramName: string, val: string, retries: number = 1) => {
+      const runQuery = async (
+        paramName: string,
+        val: string,
+        retries: number = primaryRetries,
+        timeoutMs: number = 4000,
+      ) => {
         const params = new URLSearchParams({
           [paramName]: val,
           "page[size]": "5",
@@ -274,7 +282,7 @@ export async function fetchGleifByFilter(
           {
             provider: "GLEIF",
             headers: GLEIF_HEADERS,
-            timeoutMs: 5000,
+            timeoutMs,
             retries,
             allow404: true,
             fetchImpl,
@@ -305,7 +313,7 @@ export async function fetchGleifByFilter(
         if (bestDirect) return bestDirect;
         // If an 11-char branch BIC is unmapped in GLEIF, fall back to the 8-char head-office XXX BIC
         if (filterValue.length === 11 && !filterValue.endsWith("XXX")) {
-          const headOffice = await runQuery("filter[bic]", `${filterValue.slice(0, 8)}XXX`, 0);
+          const headOffice = await runQuery("filter[bic]", `${filterValue.slice(0, 8)}XXX`, 0, 3500);
           return pickBest(headOffice);
         }
         return null;
@@ -320,7 +328,7 @@ export async function fetchGleifByFilter(
       const bestLegal = pickBest(byLegalName);
       if (bestLegal) return bestLegal;
 
-      const byFulltext = await runQuery("filter[fulltext]", filterValue, 0);
+      const byFulltext = await runQuery("filter[fulltext]", filterValue, 0, 3500);
       return pickBest(byFulltext);
     },
   });
@@ -347,7 +355,7 @@ export async function fetchGleifParent(
         {
           provider: "GLEIF",
           headers: GLEIF_HEADERS,
-          timeoutMs: 4500,
+          timeoutMs: 3500,
           retries: 0,
           allow404: true,
           fetchImpl,

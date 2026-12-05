@@ -113,7 +113,7 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
 
       // Cross-link: if GLEIF missed on name/CIK, check Wikidata's P1278 LEI or SEC entity name
       if (!gleifEntity && wikidataMeta?.lei) {
-        const byWdLei = await fetchGleifByLei(wikidataMeta.lei, cache, fetchImpl, waitUntil);
+        const byWdLei = await fetchGleifByLei(wikidataMeta.lei, cache, fetchImpl, waitUntil, 0);
         hits.push(byWdLei.cacheHit);
         gleifEntity = byWdLei.entity;
       } else if (!gleifEntity && secProfile?.name) {
@@ -123,7 +123,8 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
           input.country,
           cache,
           fetchImpl,
-          waitUntil
+          waitUntil,
+          0,
         );
         hits.push(bySecName.cacheHit);
         gleifEntity = bySecName.entity;
@@ -178,7 +179,7 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
           ? fetchGleifParent(resolvedLei, "ultimate-parent", cache, fetchImpl, waitUntil)
           : Promise.resolve(null),
         opportunisticCik
-          ? fetchSecEdgarSubmissions(opportunisticCik, cache, fetchImpl, waitUntil).catch(() => {
+          ? fetchSecEdgarSubmissions(opportunisticCik, cache, fetchImpl, waitUntil, 0).catch(() => {
               partialEnrichment = true;
               return null;
             })

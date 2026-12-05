@@ -99,11 +99,12 @@ export function parseWorldBankIndicatorSeries(
     return {};
   }
   const header = raw[0];
-  if (isPlainObject(header) && typeof header.pages === "number" && header.pages > 1) {
+  const pages = isPlainObject(header) ? toFiniteNumber(header.pages) : null;
+  if (pages !== null && pages > 1) {
     throw new UpstreamError(
       "WORLDBANK",
       "WORLDBANK_BAD_SCHEMA",
-      `World Bank indicator batch exceeded single page (${header.pages} pages)`,
+      `World Bank indicator batch exceeded single page (${pages} pages)`,
     );
   }
   if (!Array.isArray(raw[1])) {
@@ -231,21 +232,21 @@ export async function fetchWorldBankCountryRiskBundle(
       const [metaRes, wdiRes, wgiRes] = await Promise.all([
         fetchJsonWithTimeout<unknown>(metaUrl, {
           provider: "WORLDBANK",
-          timeoutMs: 5000,
+          timeoutMs: 4500,
           redirectPolicy: "error",
           maxBytes: 64 * 1024,
           fetchImpl,
         }),
         fetchJsonWithTimeout<unknown>(wdiUrl, {
           provider: "WORLDBANK",
-          timeoutMs: 5000,
+          timeoutMs: 4500,
           redirectPolicy: "error",
           maxBytes: 128 * 1024,
           fetchImpl,
         }),
         fetchJsonWithTimeout<unknown>(wgiUrl, {
           provider: "WORLDBANK",
-          timeoutMs: 5000,
+          timeoutMs: 4500,
           redirectPolicy: "error",
           maxBytes: 128 * 1024,
           fetchImpl,

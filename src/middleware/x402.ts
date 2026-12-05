@@ -3,6 +3,7 @@ import type { Network, PaymentRequired } from "@x402/core/types";
 import type { MiddlewareHandler } from "hono";
 import { CATALOG, getEndpointByPath, SERVICE_NAME, toHttpInputSchema } from "../config/catalog";
 import { hasPaymentSignatureHeader } from "../lib/headers";
+import { DEFAULT_UPSTREAM_HANDLER_BUDGET_MS, runWithUpstreamBudget } from "../lib/http";
 import { applyHtmlSecurityHeaders, resolveBaseUrl } from "../lib/securityHeaders";
 import {
   type OperatorImprint,
@@ -21,6 +22,7 @@ interface MemoizedX402Instance {
 
 const MAX_ISOLATE_INSTANCES = 4;
 export const MAX_PAYMENT_HEADER_BYTES = 16_384;
+export const FACILITATOR_TIMEOUT_MS = 12_000;
 const EVM_NETWORK_RE = /^eip155:\d+$/;
 const isolateInstances = new Map<string, MemoizedX402Instance>();
 const isolateCreationPromises = new Map<string, Promise<MemoizedX402Instance>>();
@@ -49,7 +51,10 @@ async function buildX402Instance(
   ]);
 
   const facilitatorConfig = createFacilitatorConfig(cdpApiKeyId, cdpApiKeySecret);
-  const facilitatorClient = new HTTPFacilitatorClient(facilitatorConfig);
+  const facilitatorClient = new HTTPFacilitatorClient({
+    ...facilitatorConfig,
+    timeoutMs: FACILITATOR_TIMEOUT_MS,
+  });
 
   const resourceServer = new x402ResourceServer(facilitatorClient)
     .register(network, new ExactEvmScheme())
@@ -237,8 +242,12 @@ export async function initializeWithRetry(
     await resourceServer.initialize();
   } catch (firstErr) {
     const kind = classifyFacilitatorInitError(firstErr);
-    // 401 indicates invalid credentials; retry transient 403/429/5xx/timeouts once after a brief backoff
-    if (kind === "FACILITATOR_INIT_401") {
+    // Skip retry on invalid credentials (401), timeouts, and 429s (HTTPFacilitatorClient already retries 429 3x)
+    if (
+      kind === "FACILITATOR_INIT_401" ||
+      kind === "FACILITATOR_INIT_429" ||
+      kind === "FACILITATOR_INIT_TIMEOUT"
+    ) {
       throw firstErr;
     }
     if (retryDelayMs > 0) {
@@ -336,6 +345,18 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
   const baseUrl = resolveBaseUrl(c);
   const imprint = resolveOperatorImprint(c.env);
 
+  if (c.req.raw.signal?.aborted) {
+    c.set("cache_status", "NONE");
+    c.set("upstream_error", "CLIENT_DISCONNECTED");
+    return c.json(
+      {
+        error: "CLIENT_DISCONNECTED",
+        message: "Client disconnected before request verification. Payment was not settled.",
+      },
+      408,
+    );
+  }
+
   let instance: MemoizedX402Instance;
   try {
     instance = await getOrCreateInstance(
@@ -361,7 +382,21 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
     );
   }
 
-  const response = await instance.middleware(c, next);
+  const response = await instance.middleware(c, async () => {
+    await runWithUpstreamBudget(DEFAULT_UPSTREAM_HANDLER_BUDGET_MS, () => next());
+    if (c.res.status < 400 && c.req.raw.signal?.aborted) {
+      c.set("cache_status", "NONE");
+      c.set("upstream_error", "CLIENT_DISCONNECTED");
+      c.res = c.json(
+        {
+          error: "CLIENT_DISCONNECTED",
+          message:
+            "Client disconnected before paid response delivery. Payment was not settled.",
+        },
+        408,
+      );
+    }
+  });
   const targetRes = response instanceof Response ? response : c.res;
   const contentType = targetRes.headers.get("content-type") || "";
   targetRes.headers.set("Cache-Control", "no-store");

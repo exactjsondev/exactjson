@@ -240,7 +240,8 @@ export async function fetchTreasuryDebt(
     async () => {
       const res = await fetchJsonWithTimeout<unknown>(TREASURY_DEBT_URL, {
         provider: "TREASURY",
-        timeoutMs: 5000,
+        timeoutMs: 4500,
+        redirectPolicy: "error",
         fetchImpl,
       });
       if (res.status !== "ok") {
@@ -268,7 +269,8 @@ export async function fetchTreasuryTga(
     async () => {
       const res = await fetchJsonWithTimeout<unknown>(TREASURY_TGA_URL, {
         provider: "TREASURY",
-        timeoutMs: 5000,
+        timeoutMs: 4500,
+        redirectPolicy: "error",
         fetchImpl,
       });
       if (res.status !== "ok") {
@@ -296,7 +298,8 @@ export async function fetchNyFedSofr(
     async () => {
       const res = await fetchJsonWithTimeout<unknown>(NYFED_SOFR_URL, {
         provider: "NYFED",
-        timeoutMs: 5000,
+        timeoutMs: 4500,
+        redirectPolicy: "error",
         fetchImpl,
       });
       if (res.status !== "ok") {
@@ -324,7 +327,8 @@ export async function fetchNyFedEffr(
     async () => {
       const res = await fetchJsonWithTimeout<unknown>(NYFED_EFFR_URL, {
         provider: "NYFED",
-        timeoutMs: 5000,
+        timeoutMs: 4500,
+        redirectPolicy: "error",
         fetchImpl,
       });
       if (res.status !== "ok") {
@@ -352,7 +356,8 @@ export async function fetchNyFedRrp(
     async () => {
       const res = await fetchJsonWithTimeout<unknown>(NYFED_RRP_URL, {
         provider: "NYFED",
-        timeoutMs: 5000,
+        timeoutMs: 4500,
+        redirectPolicy: "error",
         fetchImpl,
       });
       if (res.status !== "ok") {

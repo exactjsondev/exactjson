@@ -144,6 +144,8 @@ export async function fetchPackageAuditBundle(
 
   const pkgRes = await fetchJsonWithTimeout<RawDepsPackage>(pkgUrl, {
     provider: "DEPS_DEV",
+    timeoutMs: 3500,
+    redirectPolicy: "error",
     allow404: true,
     maxBytes: 4 * 1024 * 1024,
     fetchImpl,
@@ -211,6 +213,8 @@ export async function fetchPackageAuditBundle(
         }>(npmPackumentUrl, {
           provider: "NPM_REGISTRY",
           headers: { Accept: "application/vnd.npm.install-v1+json" },
+          timeoutMs: 4000,
+          retries: 0,
           allow404: true,
           maxBytes: 6 * 1024 * 1024,
           fetchImpl,
@@ -230,6 +234,8 @@ export async function fetchPackageAuditBundle(
           scripts?: Record<string, unknown>;
         }>(npmUrl, {
           provider: "NPM_REGISTRY",
+          timeoutMs: 4000,
+          retries: 0,
           allow404: true,
           fetchImpl,
         });
@@ -270,6 +276,8 @@ export async function fetchPackageAuditBundle(
         urls?: Array<{ packagetype?: unknown }>;
       }>(pypiUrl, {
         provider: "PYPI",
+        timeoutMs: 4000,
+        retries: 0,
         allow404: true,
         fetchImpl,
       });
@@ -301,6 +309,8 @@ export async function fetchPackageAuditBundle(
       version?: { yanked?: unknown };
     }>(cargoUrl, {
       provider: "CRATES_IO",
+      timeoutMs: 4000,
+      retries: 0,
       allow404: true,
       fetchImpl,
     });
@@ -317,13 +327,18 @@ export async function fetchPackageAuditBundle(
   const [verRes, osvRes, regDetail] = await Promise.all([
     fetchJsonWithTimeout<RawDepsVersion>(verUrl, {
       provider: "DEPS_DEV",
+      timeoutMs: 4000,
+      retries: 0,
+      redirectPolicy: "error",
       allow404: true,
       fetchImpl,
     }),
     fetchJsonWithTimeout<RawOsvQueryResponse>("https://api.osv.dev/v1/query", {
       provider: "OSV",
       method: "POST",
+      timeoutMs: 3500,
       retries: 1,
+      redirectPolicy: "error",
       body: {
         package: { name: input.packageName, ecosystem: input.osvEcosystem },
         version: targetVersion,
@@ -361,8 +376,10 @@ export async function fetchPackageAuditBundle(
         `https://api.deps.dev/v3/projects/${encodeURIComponent(sourceRepo)}`,
         {
           provider: "DEPS_DEV",
+          timeoutMs: 2500,
           allow404: true,
           retries: 0,
+          redirectPolicy: "error",
           fetchImpl,
         }
       );

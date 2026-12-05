@@ -73,7 +73,7 @@ export async function fetchFcdoTravelAdvice(
         `https://www.gov.uk/api/content/foreign-travel-advice/${encodeURIComponent(resolvedSlug)}`,
         {
           provider: "GOVUK_FCDO",
-          timeoutMs: 5000,
+          timeoutMs: 4500,
           allow404: true,
           fetchImpl,
         },
@@ -97,7 +97,7 @@ export async function fetchFcdoTravelAdvice(
             `https://www.gov.uk/api/content/foreign-travel-advice/${encodeURIComponent(resolvedSlug)}`,
             {
               provider: "GOVUK_FCDO",
-              timeoutMs: 5000,
+              timeoutMs: 4500,
               retries: 0,
               allow404: true,
               fetchImpl,

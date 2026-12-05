@@ -78,8 +78,9 @@ export async function fetchCensusGeocode(
         result?: { addressMatches?: Array<Record<string, unknown>> };
       }>(url, {
         provider: "US_CENSUS",
-        timeoutMs: 5500,
+        timeoutMs: 4500,
         retries: 0,
+        redirectPolicy: "error",
         fetchImpl,
       });
 
@@ -161,7 +162,8 @@ export async function fetchUsgsQuakes(
         }>;
       }>(url, {
         provider: "USGS",
-        timeoutMs: 5500,
+        timeoutMs: 4500,
+        redirectPolicy: "error",
         fetchImpl,
       });
 
@@ -264,7 +266,7 @@ export async function fetchNasaEonetOpenEvents(
         "https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=100",
         {
           provider: "NASA_EONET",
-          timeoutMs: 5500,
+          timeoutMs: 4500,
           fetchImpl,
         }
       );
@@ -325,7 +327,8 @@ export async function fetchEpaTriByZip(
         `https://data.epa.gov/efservice/tri_facility/zip_code/${encodeURIComponent(zip)}/rows/0:99/JSON`,
         {
           provider: "EPA_TRI",
-          timeoutMs: 6500,
+          timeoutMs: 4500,
+          redirectPolicy: "error",
           empty204Value: [],
           fetchImpl,
         }

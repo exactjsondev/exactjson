@@ -158,12 +158,14 @@ async function queryDoh(
   qtype: "A" | "AAAA" | "MX" | "TXT" | "257" | "65" | "52",
   fetchImpl: typeof fetch,
   retries: number = 1,
+  timeoutMs: number = 2500,
 ): Promise<DohResponse> {
   const url = `${baseUrl}?name=${encodeURIComponent(name)}&type=${qtype}`;
   const res = await fetchJsonWithTimeout<DohResponse>(url, {
     provider,
-    timeoutMs: 3000,
+    timeoutMs,
     retries,
+    redirectPolicy: "error",
     headers: { Accept: "application/dns-json" },
     fetchImpl,
   });
@@ -560,9 +562,9 @@ export async function fetchDomainDnsBundle(
         queryDoh(CF_SECURITY_DOH_URL, "CF_SECURITY_DOH", domain, "A", fetchImpl),
       ]);
       const [resMx, resTxt, resDmarc] = await Promise.all([
-        queryDoh(CF_DOH_URL, "CF_DOH", domain, "MX", fetchImpl),
-        queryDoh(CF_DOH_URL, "CF_DOH", domain, "TXT", fetchImpl),
-        queryDoh(CF_DOH_URL, "CF_DOH", `_dmarc.${domain}`, "TXT", fetchImpl),
+        queryDoh(CF_DOH_URL, "CF_DOH", domain, "MX", fetchImpl, 0),
+        queryDoh(CF_DOH_URL, "CF_DOH", domain, "TXT", fetchImpl, 0),
+        queryDoh(CF_DOH_URL, "CF_DOH", `_dmarc.${domain}`, "TXT", fetchImpl, 0),
       ]);
 
       const chkA = checkDohStatus(resA, "CF_DOH");
@@ -585,10 +587,16 @@ export async function fetchDomainDnsBundle(
         return { status: "not_found" };
       }
 
-      const [resCaa, resHttps, resTlsa] = await Promise.all([
-        queryDoh(CF_DOH_URL, "CF_DOH", domain, "257", fetchImpl, 0),
-        queryDoh(CF_DOH_URL, "CF_DOH", domain, "65", fetchImpl, 0),
-        queryDoh(CF_DOH_URL, "CF_DOH", `_443._tcp.${domain}`, "52", fetchImpl, 0),
+      let dmarc = extractDmarc(Array.isArray(resDmarc.Answer) ? resDmarc.Answer : []);
+      const needOrgDmarc = !dmarc.present && domain !== registrableDomain;
+
+      const [resCaa, resHttps, resTlsa, orgDmarcRes] = await Promise.all([
+        queryDoh(CF_DOH_URL, "CF_DOH", domain, "257", fetchImpl, 0, 2000),
+        queryDoh(CF_DOH_URL, "CF_DOH", domain, "65", fetchImpl, 0, 2000),
+        queryDoh(CF_DOH_URL, "CF_DOH", `_443._tcp.${domain}`, "52", fetchImpl, 0, 2000),
+        needOrgDmarc
+          ? queryDoh(CF_DOH_URL, "CF_DOH", `_dmarc.${registrableDomain}`, "TXT", fetchImpl, 0, 2000)
+          : Promise.resolve(null),
       ]);
 
       const chkCaa = checkOptionalTransportDohStatus(resCaa);
@@ -620,17 +628,8 @@ export async function fetchDomainDnsBundle(
 
       const spf = parseSpfRecords(Array.isArray(resTxt.Answer) ? resTxt.Answer : []);
 
-      let dmarc = extractDmarc(Array.isArray(resDmarc.Answer) ? resDmarc.Answer : []);
       let dmarcInheritedFromOrgDomain = false;
-      if (!dmarc.present && domain !== registrableDomain) {
-        const orgDmarcRes = await queryDoh(
-          CF_DOH_URL,
-          "CF_DOH",
-          `_dmarc.${registrableDomain}`,
-          "TXT",
-          fetchImpl,
-          0,
-        );
+      if (orgDmarcRes) {
         const chkOrgDmarc = checkDohStatus(orgDmarcRes, "CF_DOH");
         dnssecBogus = dnssecBogus || chkOrgDmarc.dnssecBogus;
         const orgDmarc = extractDmarc(Array.isArray(orgDmarcRes.Answer) ? orgDmarcRes.Answer : []);
@@ -656,18 +655,31 @@ export async function fetchDomainDnsBundle(
       let caa = parseCaaAnswers(directCaaAnswers, false);
 
       if (chkCaa.usable && !caa.present && domain !== registrableDomain) {
-        for (const parentZone of buildCaaParentCandidates(domain, registrableDomain)) {
-          const resParentCaa = await queryDoh(CF_DOH_URL, "CF_DOH", parentZone, "257", fetchImpl, 0);
-          const chkParentCaa = checkOptionalTransportDohStatus(resParentCaa);
-          dnssecBogus = dnssecBogus || chkParentCaa.dnssecBogus;
-          if (!chkParentCaa.usable) break;
-          const parentAnswers = (
-            Array.isArray(resParentCaa.Answer) ? resParentCaa.Answer : []
-          ).filter((a) => a.type === 257);
-          const parentParsed = parseCaaAnswers(parentAnswers, parentZone === registrableDomain);
-          if (parentParsed.present) {
-            caa = parentParsed;
-            break;
+        const parentCandidates = buildCaaParentCandidates(domain, registrableDomain);
+        let stopClimb = false;
+        for (let i = 0; i < parentCandidates.length && !stopClimb; i += 3) {
+          const waveZones = parentCandidates.slice(i, i + 3);
+          const waveResponses = await Promise.all(
+            waveZones.map((zone) => queryDoh(CF_DOH_URL, "CF_DOH", zone, "257", fetchImpl, 0, 2000)),
+          );
+          for (let j = 0; j < waveZones.length; j += 1) {
+            const parentZone = waveZones[j]!;
+            const resParentCaa = waveResponses[j]!;
+            const chkParentCaa = checkOptionalTransportDohStatus(resParentCaa);
+            dnssecBogus = dnssecBogus || chkParentCaa.dnssecBogus;
+            if (!chkParentCaa.usable) {
+              stopClimb = true;
+              break;
+            }
+            const parentAnswers = (
+              Array.isArray(resParentCaa.Answer) ? resParentCaa.Answer : []
+            ).filter((a) => a.type === 257);
+            const parentParsed = parseCaaAnswers(parentAnswers, parentZone === registrableDomain);
+            if (parentParsed.present) {
+              caa = parentParsed;
+              stopClimb = true;
+              break;
+            }
           }
         }
       }
@@ -836,7 +848,8 @@ export async function fetchIanaRdapMap(
     fetcher: async () => {
       const res = await fetchJsonWithTimeout<unknown>(IANA_RDAP_DNS_URL, {
         provider: "IANA_RDAP",
-        timeoutMs: 5000,
+        timeoutMs: 4000,
+        redirectPolicy: "error",
         fetchImpl,
       });
       if (res.status !== "ok") {
@@ -907,7 +920,7 @@ export async function fetchDomainRdapInfo(
         {
           provider: "RDAP",
           allow404: true,
-          timeoutMs: 4000,
+          timeoutMs: 3500,
           retries: 0,
           redirectPolicy: "validated",
           maxRedirects: 3,

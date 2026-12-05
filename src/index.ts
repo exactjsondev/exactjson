@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { getEndpointByPath } from "./config/catalog";
 import { negotiateContentType } from "./lib/contentNegotiation";
+import { DEFAULT_REQUEST_UPSTREAM_BUDGET_MS, runWithUpstreamBudget } from "./lib/http";
 import { applyHtmlSecurityHeaders, HSTS_HEADER } from "./lib/securityHeaders";
 import { serviceControlMiddleware } from "./middleware/serviceControl";
 import { telemetryMiddleware } from "./middleware/telemetry";
@@ -136,9 +137,9 @@ app.all("/mcp", mcpMethodNotAllowedHandler);
 app.all("/mcp/:pack", mcpMethodNotAllowedHandler);
 app.get("/llms-full.txt", llmsTxtHandler);
 
-// Paid /v1/* pipeline: no-store header -> telemetry -> operator pause gate -> lazy x402 V2 paywall -> pack route handlers
+// Paid /v1/* pipeline: no-store header -> request deadline -> telemetry -> operator pause gate -> lazy x402 V2 paywall -> pack route handlers
 app.use("/v1/*", async (c, next) => {
-  await next();
+  await runWithUpstreamBudget(DEFAULT_REQUEST_UPSTREAM_BUDGET_MS, () => next());
   c.res.headers.set("Cache-Control", "no-store");
 });
 app.use("/v1/*", telemetryMiddleware);

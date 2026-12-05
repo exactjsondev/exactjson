@@ -37,6 +37,10 @@ export function createDomainTrustHandler(deps: DomainTrustDeps = {}) {
     const waitUntil = createWaitUntil(c);
 
     try {
+      const ianaPromise = fetchIanaRdapMap(rdapBootstrapCache, fetchImpl, waitUntil).then(
+        (res) => ({ ok: true as const, res }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
       const dnsRes = await fetchDomainDnsBundle(
         target.domain,
         target.registrableDomain,
@@ -57,7 +61,11 @@ export function createDomainTrustHandler(deps: DomainTrustDeps = {}) {
         );
       }
 
-      const ianaRes = await fetchIanaRdapMap(rdapBootstrapCache, fetchImpl, waitUntil);
+      const ianaOutcome = await ianaPromise;
+      if (!ianaOutcome.ok) {
+        throw ianaOutcome.error;
+      }
+      const ianaRes = ianaOutcome.res;
       const rdapRes = await fetchDomainRdapInfo(
         target.registrableDomain,
         target.tld,

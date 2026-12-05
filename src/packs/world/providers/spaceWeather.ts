@@ -63,25 +63,25 @@ export async function fetchSwpcSpaceWeather(
       const [scalesRes, kpRes, alertsRes] = await Promise.all([
         fetchJsonWithTimeout<Record<string, unknown>>(
           "https://services.swpc.noaa.gov/products/noaa-scales.json",
-          { provider: "NOAA_SWPC", fetchImpl },
+          { provider: "NOAA_SWPC", timeoutMs: 3500, redirectPolicy: "error", fetchImpl },
         ),
         fetchJsonWithTimeout<unknown[]>(
           "https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json",
-          { provider: "NOAA_SWPC", fetchImpl },
+          { provider: "NOAA_SWPC", timeoutMs: 3500, redirectPolicy: "error", fetchImpl },
         ),
         fetchJsonWithTimeout<unknown[]>(
           "https://services.swpc.noaa.gov/products/alerts.json",
-          { provider: "NOAA_SWPC", fetchImpl },
+          { provider: "NOAA_SWPC", timeoutMs: 3500, redirectPolicy: "error", fetchImpl },
         ),
       ]);
       const [speedRes, magRes] = await Promise.all([
         fetchJsonWithTimeout<unknown>(
           "https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json",
-          { provider: "NOAA_SWPC", fetchImpl },
+          { provider: "NOAA_SWPC", timeoutMs: 3000, redirectPolicy: "error", fetchImpl },
         ),
         fetchJsonWithTimeout<unknown>(
           "https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json",
-          { provider: "NOAA_SWPC", fetchImpl },
+          { provider: "NOAA_SWPC", timeoutMs: 3000, redirectPolicy: "error", fetchImpl },
         ),
       ]);
 
@@ -222,6 +222,8 @@ export async function fetchThermosphereDrag(
         "https://services.swpc.noaa.gov/products/summary/10cm-flux.json",
         {
           provider: "NOAA_SWPC",
+          timeoutMs: 3500,
+          redirectPolicy: "error",
           fetchImpl,
         },
       );

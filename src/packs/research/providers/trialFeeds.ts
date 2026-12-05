@@ -237,7 +237,7 @@ export async function fetchClinicalTrials(
           {
             provider: "CLINICALTRIALS",
             allow404: true,
-            timeoutMs: 5500,
+            timeoutMs: 4500,
             maxBytes: 4 * 1024 * 1024,
             fetchImpl,
           },
@@ -281,7 +281,7 @@ export async function fetchClinicalTrials(
         studies?: unknown[];
       }>(buildSearchUrl(true), {
         provider: "CLINICALTRIALS",
-        timeoutMs: 6000,
+        timeoutMs: 4500,
         fetchImpl,
       });
 
@@ -300,7 +300,7 @@ export async function fetchClinicalTrials(
           studies?: unknown[];
         }>(buildSearchUrl(false), {
           provider: "CLINICALTRIALS",
-          timeoutMs: 5500,
+          timeoutMs: 4000,
           retries: 0,
           fetchImpl,
         });
@@ -344,6 +344,7 @@ export async function fetchRxNormDrugSummary(
   cache: BoundedTtlCache,
   fetchImpl: typeof fetch = fetch,
   waitUntil?: (promise: Promise<unknown>) => void,
+  retries: number = 1,
 ): Promise<{ data: RxNormDrugSummary; cacheHit: boolean }> {
   const normalizedName = drugName.trim().toLowerCase();
   const key = `bio:rxnav:${normalizedName}`;
@@ -359,7 +360,8 @@ export async function fetchRxNormDrugSummary(
         `${RXNAV_BASE}/rxcui.json?name=${encodeURIComponent(drugName)}&search=2`,
         {
           provider: "RXNAV",
-          timeoutMs: 5000,
+          timeoutMs: 3800,
+          retries,
           fetchImpl,
         },
       );
@@ -394,7 +396,7 @@ export async function fetchRxNormDrugSummary(
         }>(`${RXNAV_BASE}/rxcui/${encodeURIComponent(rxcui)}/related.json?tty=IN+PIN+BN`, {
           provider: "RXNAV",
           allow404: true,
-          timeoutMs: 4500,
+          timeoutMs: 3000,
           retries: 0,
           fetchImpl,
         }),
@@ -414,7 +416,7 @@ export async function fetchRxNormDrugSummary(
         }>(`${RXNAV_BASE}/rxclass/class/byRxcui.json?rxcui=${encodeURIComponent(rxcui)}`, {
           provider: "RXNAV",
           allow404: true,
-          timeoutMs: 4500,
+          timeoutMs: 3000,
           retries: 0,
           fetchImpl,
         }),
@@ -469,7 +471,7 @@ export async function fetchRxNormDrugSummary(
           {
             provider: "RXNAV",
             allow404: true,
-            timeoutMs: 4500,
+            timeoutMs: 2500,
             retries: 0,
             fetchImpl,
           },

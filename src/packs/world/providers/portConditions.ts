@@ -167,6 +167,7 @@ async function fetchNoaaWw3GlobalWaves(
       return fetchJsonWithTimeout<unknown>(url, {
         provider: "NOAA_WW3",
         timeoutMs: 5500,
+        retries: 0,
         redirectPolicy: "error",
         maxBytes: 256 * 1024,
         fetchImpl,
@@ -291,7 +292,7 @@ export async function fetchMetMarineConditions(
       const [oceanSettled, locRes] = await Promise.all([
         fetchJsonWithTimeout<unknown>(oceanUrl, {
           provider: "MET_NORWAY_OCEAN",
-          timeoutMs: 4500,
+          timeoutMs: 3500,
           redirectPolicy: "error",
           maxBytes: 256 * 1024,
           fetchImpl,
@@ -304,7 +305,7 @@ export async function fetchMetMarineConditions(
         }),
         fetchJsonWithTimeout<unknown>(locUrl, {
           provider: "MET_NORWAY",
-          timeoutMs: 4500,
+          timeoutMs: 3500,
           redirectPolicy: "error",
           maxBytes: 384 * 1024,
           fetchImpl,

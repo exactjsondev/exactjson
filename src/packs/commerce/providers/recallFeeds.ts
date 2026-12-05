@@ -196,7 +196,7 @@ export async function fetchCpscRecalls(
           `https://www.saferproducts.gov/RestWebServices/Recall?${params.toString()}`,
           {
             provider: "US_CPSC",
-            timeoutMs: 5500,
+            timeoutMs: 4500,
             retries,
             allow404: true,
             maxBytes: 6 * 1024 * 1024,
@@ -297,7 +297,8 @@ export async function fetchOpenFdaRecalls(
 
       const res = await fetchJsonWithTimeout<{ results?: unknown }>(url, {
         provider: "OPENFDA",
-        timeoutMs: 5000,
+        timeoutMs: 4500,
+        redirectPolicy: "error",
         allow404: true, // openFDA returns HTTP 404 NOT_FOUND when zero enforcement records match
         fetchImpl,
       });

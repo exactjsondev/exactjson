@@ -350,7 +350,7 @@ export async function fetchPubChemHazardBundle(
           {
             provider: "PUBCHEM",
             allow404: true,
-            timeoutMs: 5000,
+            timeoutMs: 4500,
             retries: 0,
             maxBytes: 6 * 1024 * 1024,
             fetchImpl,

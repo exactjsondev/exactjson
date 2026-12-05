@@ -424,7 +424,7 @@ async function queryCrossrefByDoi(
   const res = await fetchJsonWithTimeout<{ message?: Record<string, unknown> }>(url, {
     provider: "CROSSREF",
     allow404: true,
-    timeoutMs: 5000,
+    timeoutMs: 4500,
     retries,
     maxBytes: 4 * 1024 * 1024,
     fetchImpl,
@@ -453,7 +453,7 @@ async function queryDataCiteByDoi(
   const res = await fetchJsonWithTimeout<{ data?: { attributes?: Record<string, unknown> } }>(url, {
     provider: "DATACITE",
     allow404: true,
-    timeoutMs: 5000,
+    timeoutMs: 4500,
     retries,
     fetchImpl,
   });
@@ -533,12 +533,12 @@ export async function fetchCitationByBibliographicQuery(
       const [crSettled, dcSettled] = await Promise.allSettled([
         fetchJsonWithTimeout<{ message?: { items?: Array<Record<string, unknown>> } }>(crUrl, {
           provider: "CROSSREF",
-          timeoutMs: 5500,
+          timeoutMs: 5000,
           fetchImpl,
         }),
         fetchJsonWithTimeout<{ data?: Array<{ attributes?: Record<string, unknown> }> }>(dcUrl, {
           provider: "DATACITE",
-          timeoutMs: 5000,
+          timeoutMs: 4500,
           fetchImpl,
         }),
       ]);

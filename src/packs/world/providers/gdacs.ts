@@ -132,7 +132,7 @@ export async function fetchGdacsActiveEvents(
     fetcher: async () => {
       const res = await fetchTextWithTimeout("https://www.gdacs.org/xml/rss.xml", {
         provider: "GDACS",
-        timeoutMs: 6500,
+        timeoutMs: 4500,
         maxBytes: 4 * 1024 * 1024,
         fetchImpl,
       });

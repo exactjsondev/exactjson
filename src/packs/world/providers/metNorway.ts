@@ -36,7 +36,8 @@ export async function fetchMetNorwayForecast(
         `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${latKey}&lon=${lonKey}`,
         {
           provider: "MET_NORWAY",
-          timeoutMs: 5000,
+          timeoutMs: 4500,
+          redirectPolicy: "error",
           fetchImpl,
         }
       );

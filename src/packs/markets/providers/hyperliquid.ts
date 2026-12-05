@@ -27,13 +27,16 @@ async function fetchHyperliquidInfo(
   sleepImpl: (ms: number) => Promise<void> = sleepMs
 ): Promise<unknown> {
   let lastErr: unknown;
+  let hadTransientError = false;
 
   for (let attempt = 0; attempt <= RETRY_429_DELAYS_MS.length; attempt += 1) {
     try {
       const result = await fetchJsonWithTimeout<unknown>(HYPERLIQUID_INFO_URL, {
         provider: "HYPERLIQUID",
         method: "POST",
+        timeoutMs: attempt === 0 ? 3500 : 2500,
         retries: 0,
+        redirectPolicy: "error",
         body,
         fetchImpl,
       });
@@ -52,8 +55,11 @@ async function fetchHyperliquidInfo(
           err.code === "HYPERLIQUID_5XX" ||
           err.code === "HYPERLIQUID_NETWORK_ERROR");
       const canRetry =
-        (isRateLimited && attempt < RETRY_429_DELAYS_MS.length) ||
+        (isRateLimited && !hadTransientError && attempt < RETRY_429_DELAYS_MS.length) ||
         (isTransient && attempt === 0);
+      if (isTransient) {
+        hadTransientError = true;
+      }
       if (!canRetry) {
         throw err;
       }

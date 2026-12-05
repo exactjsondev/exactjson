@@ -78,6 +78,7 @@ export function createDrugTrialBriefHandler(deps: DrugTrialBriefDeps = {}) {
             cache,
             fetchImpl,
             waitUntil,
+            0,
           ).catch(() => null);
         }
       }
