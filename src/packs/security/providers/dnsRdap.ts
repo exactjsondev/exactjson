@@ -156,11 +156,14 @@ async function queryDoh(
   provider: "CF_DOH" | "CF_SECURITY_DOH",
   name: string,
   qtype: "A" | "AAAA" | "MX" | "TXT" | "257" | "65" | "52",
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  retries: number = 1,
 ): Promise<DohResponse> {
   const url = `${baseUrl}?name=${encodeURIComponent(name)}&type=${qtype}`;
   const res = await fetchJsonWithTimeout<DohResponse>(url, {
     provider,
+    timeoutMs: 3000,
+    retries,
     headers: { Accept: "application/dns-json" },
     fetchImpl,
   });
@@ -550,13 +553,16 @@ export async function fetchDomainDnsBundle(
     waitUntil,
     shouldCache: (v) => v.status === "ok",
     fetcher: async () => {
-      const [resA, resAAAA, resMx, resTxt, resDmarc, resSec] = await Promise.all([
+      // Split core DoH lookups into two 3-request waves to stay safely under Cloudflare Workers' 6-connection cap
+      const [resA, resAAAA, resSec] = await Promise.all([
         queryDoh(CF_DOH_URL, "CF_DOH", domain, "A", fetchImpl),
         queryDoh(CF_DOH_URL, "CF_DOH", domain, "AAAA", fetchImpl),
+        queryDoh(CF_SECURITY_DOH_URL, "CF_SECURITY_DOH", domain, "A", fetchImpl),
+      ]);
+      const [resMx, resTxt, resDmarc] = await Promise.all([
         queryDoh(CF_DOH_URL, "CF_DOH", domain, "MX", fetchImpl),
         queryDoh(CF_DOH_URL, "CF_DOH", domain, "TXT", fetchImpl),
         queryDoh(CF_DOH_URL, "CF_DOH", `_dmarc.${domain}`, "TXT", fetchImpl),
-        queryDoh(CF_SECURITY_DOH_URL, "CF_SECURITY_DOH", domain, "A", fetchImpl),
       ]);
 
       const chkA = checkDohStatus(resA, "CF_DOH");
@@ -580,9 +586,9 @@ export async function fetchDomainDnsBundle(
       }
 
       const [resCaa, resHttps, resTlsa] = await Promise.all([
-        queryDoh(CF_DOH_URL, "CF_DOH", domain, "257", fetchImpl),
-        queryDoh(CF_DOH_URL, "CF_DOH", domain, "65", fetchImpl),
-        queryDoh(CF_DOH_URL, "CF_DOH", `_443._tcp.${domain}`, "52", fetchImpl),
+        queryDoh(CF_DOH_URL, "CF_DOH", domain, "257", fetchImpl, 0),
+        queryDoh(CF_DOH_URL, "CF_DOH", domain, "65", fetchImpl, 0),
+        queryDoh(CF_DOH_URL, "CF_DOH", `_443._tcp.${domain}`, "52", fetchImpl, 0),
       ]);
 
       const chkCaa = checkOptionalTransportDohStatus(resCaa);
@@ -622,7 +628,8 @@ export async function fetchDomainDnsBundle(
           "CF_DOH",
           `_dmarc.${registrableDomain}`,
           "TXT",
-          fetchImpl
+          fetchImpl,
+          0,
         );
         const chkOrgDmarc = checkDohStatus(orgDmarcRes, "CF_DOH");
         dnssecBogus = dnssecBogus || chkOrgDmarc.dnssecBogus;
@@ -650,7 +657,7 @@ export async function fetchDomainDnsBundle(
 
       if (chkCaa.usable && !caa.present && domain !== registrableDomain) {
         for (const parentZone of buildCaaParentCandidates(domain, registrableDomain)) {
-          const resParentCaa = await queryDoh(CF_DOH_URL, "CF_DOH", parentZone, "257", fetchImpl);
+          const resParentCaa = await queryDoh(CF_DOH_URL, "CF_DOH", parentZone, "257", fetchImpl, 0);
           const chkParentCaa = checkOptionalTransportDohStatus(resParentCaa);
           dnssecBogus = dnssecBogus || chkParentCaa.dnssecBogus;
           if (!chkParentCaa.usable) break;
@@ -900,7 +907,8 @@ export async function fetchDomainRdapInfo(
         {
           provider: "RDAP",
           allow404: true,
-          timeoutMs: 4500,
+          timeoutMs: 4000,
+          retries: 0,
           redirectPolicy: "validated",
           maxRedirects: 3,
           validateRedirectUrl: sanitizeRdapUrl,

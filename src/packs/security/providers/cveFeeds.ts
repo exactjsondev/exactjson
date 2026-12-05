@@ -261,6 +261,7 @@ export async function fetchOsvCveDetail(
           {
             provider: "MITRE_CVE",
             allow404: true,
+            retries: 0,
             fetchImpl,
           }
         );

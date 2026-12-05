@@ -98,6 +98,7 @@ export async function fetchFcdoTravelAdvice(
             {
               provider: "GOVUK_FCDO",
               timeoutMs: 5000,
+              retries: 0,
               allow404: true,
               fetchImpl,
             },

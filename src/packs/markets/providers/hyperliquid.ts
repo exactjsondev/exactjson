@@ -33,6 +33,7 @@ async function fetchHyperliquidInfo(
       const result = await fetchJsonWithTimeout<unknown>(HYPERLIQUID_INFO_URL, {
         provider: "HYPERLIQUID",
         method: "POST",
+        retries: 0,
         body,
         fetchImpl,
       });
@@ -45,7 +46,15 @@ async function fetchHyperliquidInfo(
     } catch (err) {
       lastErr = err;
       const isRateLimited = err instanceof UpstreamError && err.httpStatus === 429;
-      if (!isRateLimited || attempt >= RETRY_429_DELAYS_MS.length) {
+      const isTransient =
+        err instanceof UpstreamError &&
+        (err.code === "HYPERLIQUID_TIMEOUT" ||
+          err.code === "HYPERLIQUID_5XX" ||
+          err.code === "HYPERLIQUID_NETWORK_ERROR");
+      const canRetry =
+        (isRateLimited && attempt < RETRY_429_DELAYS_MS.length) ||
+        (isTransient && attempt === 0);
+      if (!canRetry) {
         throw err;
       }
       const baseDelay = RETRY_429_DELAYS_MS[attempt] ?? 250;

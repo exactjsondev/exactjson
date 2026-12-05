@@ -436,6 +436,7 @@ export async function fetchNoaaCoopsWaterLevel(
       const res = await fetchJsonWithTimeout<unknown>(`${NOAA_COOPS_URL}?${params.toString()}`, {
         provider: "NOAA_COOPS",
         timeoutMs: 3500,
+        retries: 0,
         redirectPolicy: "error",
         maxBytes: 64 * 1024,
         fetchImpl,
@@ -575,6 +576,7 @@ export async function fetchNoaaNdbcBuoy(
         headers: { Range: "bytes=0-8191", Accept: "text/plain" },
         allow404: true,
         timeoutMs: 3500,
+        retries: 0,
         redirectPolicy: "error",
         maxBytes: 1024 * 1024,
         fetchImpl,

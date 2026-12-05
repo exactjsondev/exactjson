@@ -1,8 +1,35 @@
 import { USER_AGENT } from "../config/catalog";
 
-export const DEFAULT_UPSTREAM_TIMEOUT_MS = 3500;
+export const DEFAULT_UPSTREAM_TIMEOUT_MS = 4500;
+export const DEFAULT_UPSTREAM_RETRY_DELAY_MS = 150;
+export const MAX_RETRY_TIMEOUT_MS = 4000;
+const MIN_UPSTREAM_TIMEOUT_MS = 100;
+const MAX_UPSTREAM_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 export type RedirectPolicy = "error" | "same-origin" | "validated";
+
+function clampFiniteInt(
+  value: number | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const base = value !== undefined && Number.isFinite(value) ? value : fallback;
+  return Math.max(min, Math.min(max, Math.trunc(base)));
+}
+
+function isRetryableUpstreamError(err: UpstreamError): boolean {
+  return (
+    err.code.endsWith("_TIMEOUT") ||
+    err.code.endsWith("_5XX") ||
+    err.code.endsWith("_NETWORK_ERROR")
+  );
+}
+
+function sleepMs(ms: number): Promise<void> {
+  if (!Number.isFinite(ms) || ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const POST_DOWNGRADE_STATUSES = new Set([301, 302, 303]);
@@ -276,6 +303,8 @@ export interface FetchJsonOptions<T = unknown> {
   body?: unknown;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  retries?: number;
+  retryDelayMs?: number;
   allow404?: boolean;
   empty204Value?: T;
   redirectPolicy?: RedirectPolicy;
@@ -299,6 +328,8 @@ export async function fetchJsonWithTimeout<T>(
     body,
     headers: customHeaders,
     timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS,
+    retries,
+    retryDelayMs = DEFAULT_UPSTREAM_RETRY_DELAY_MS,
     allow404 = false,
     empty204Value,
     redirectPolicy = "same-origin",
@@ -308,8 +339,20 @@ export async function fetchJsonWithTimeout<T>(
     fetchImpl = fetch,
   } = options;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // Retry idempotent GET once on transient timeouts, 5xx, or socket resets; POST stays opt-in.
+  const resolvedTimeoutMs = clampFiniteInt(
+    timeoutMs,
+    DEFAULT_UPSTREAM_TIMEOUT_MS,
+    MIN_UPSTREAM_TIMEOUT_MS,
+    MAX_UPSTREAM_TIMEOUT_MS,
+  );
+  const maxRetries = clampFiniteInt(retries, method === "GET" ? 1 : 0, 0, 2);
+  const resolvedRetryDelayMs = clampFiniteInt(
+    retryDelayMs,
+    DEFAULT_UPSTREAM_RETRY_DELAY_MS,
+    0,
+    2000,
+  );
 
   const headers: Record<string, string> = {
     "User-Agent": USER_AGENT,
@@ -323,80 +366,93 @@ export async function fetchJsonWithTimeout<T>(
     serializedBody = JSON.stringify(body);
   }
 
-  try {
-    const response = await fetchWithRedirectPolicy(url, {
-      provider,
-      method,
-      headers,
-      body: serializedBody,
-      signal: controller.signal,
-      redirectPolicy,
-      maxRedirects,
-      validateRedirectUrl,
-      fetchImpl,
-    });
+  for (let attempt = 0; ; attempt += 1) {
+    const attemptTimeoutMs =
+      attempt === 0 ? resolvedTimeoutMs : Math.min(resolvedTimeoutMs, MAX_RETRY_TIMEOUT_MS);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
 
-    if (response.status === 404 && allow404) {
-      cancelResponseBody(response);
-      return { status: "not_found" };
-    }
-
-    if (response.status === 204 && empty204Value !== undefined) {
-      cancelResponseBody(response);
-      return { status: "ok", data: empty204Value };
-    }
-
-    if (!response.ok) {
-      cancelResponseBody(response);
-      const code =
-        response.status === 403
-          ? `${provider}_403`
-          : response.status === 429
-            ? `${provider}_429`
-            : response.status >= 500
-              ? `${provider}_5XX`
-              : `${provider}_${response.status}`;
-
-      throw new UpstreamError(
-        provider,
-        code,
-        `${provider} returned HTTP ${response.status}`,
-        response.status
-      );
-    }
-
-    const rawText = await readResponseTextWithLimit(response, maxBytes, provider);
     try {
-      const data = JSON.parse(rawText) as T;
-      return { status: "ok", data };
-    } catch {
-      throw new UpstreamError(
+      const response = await fetchWithRedirectPolicy(url, {
         provider,
-        `${provider}_BAD_JSON`,
-        `${provider} returned invalid JSON`,
-        response.status
-      );
+        method,
+        headers,
+        body: serializedBody,
+        signal: controller.signal,
+        redirectPolicy,
+        maxRedirects,
+        validateRedirectUrl,
+        fetchImpl,
+      });
+
+      if (response.status === 404 && allow404) {
+        cancelResponseBody(response);
+        return { status: "not_found" };
+      }
+
+      if (response.status === 204 && empty204Value !== undefined) {
+        cancelResponseBody(response);
+        return { status: "ok", data: empty204Value };
+      }
+
+      if (!response.ok) {
+        cancelResponseBody(response);
+        const code =
+          response.status === 403
+            ? `${provider}_403`
+            : response.status === 429
+              ? `${provider}_429`
+              : response.status >= 500
+                ? `${provider}_5XX`
+                : `${provider}_${response.status}`;
+
+        throw new UpstreamError(
+          provider,
+          code,
+          `${provider} returned HTTP ${response.status}`,
+          response.status
+        );
+      }
+
+      const rawText = await readResponseTextWithLimit(response, maxBytes, provider);
+      try {
+        const data = JSON.parse(rawText) as T;
+        return { status: "ok", data };
+      } catch {
+        throw new UpstreamError(
+          provider,
+          `${provider}_BAD_JSON`,
+          `${provider} returned invalid JSON`,
+          response.status
+        );
+      }
+    } catch (err) {
+      const normalizedErr =
+        err instanceof UpstreamError
+          ? err
+          : err instanceof Error && err.name === "AbortError"
+            ? new UpstreamError(
+                provider,
+                `${provider}_TIMEOUT`,
+                `${provider} timed out after ${attemptTimeoutMs}ms`,
+                null
+              )
+            : new UpstreamError(
+                provider,
+                `${provider}_NETWORK_ERROR`,
+                `${provider} request failed`,
+                null
+              );
+
+      if (attempt < maxRetries && isRetryableUpstreamError(normalizedErr)) {
+        clearTimeout(timer);
+        await sleepMs(resolvedRetryDelayMs);
+        continue;
+      }
+      throw normalizedErr;
+    } finally {
+      clearTimeout(timer);
     }
-  } catch (err) {
-    if (err instanceof UpstreamError) {
-      throw err;
-    }
-    if (err instanceof Error && err.name === "AbortError") {
-      throw new UpstreamError(
-        provider,
-        `${provider}_TIMEOUT`,
-        `${provider} timed out after ${timeoutMs}ms`,
-        null
-      );
-    }
-    throw new UpstreamError(
-      provider,
-      `${provider}_NETWORK_ERROR`,
-      `${provider} request failed`,
-      null
-    );
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -404,6 +460,8 @@ export interface FetchTextOptions {
   provider: UpstreamProviderId;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  retries?: number;
+  retryDelayMs?: number;
   allow404?: boolean;
   allow204?: boolean;
   redirectPolicy?: RedirectPolicy;
@@ -421,6 +479,8 @@ export async function fetchTextWithTimeout(
     provider,
     headers: customHeaders,
     timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS,
+    retries = 1,
+    retryDelayMs = DEFAULT_UPSTREAM_RETRY_DELAY_MS,
     allow404 = false,
     allow204 = false,
     redirectPolicy = "same-origin",
@@ -430,8 +490,19 @@ export async function fetchTextWithTimeout(
     fetchImpl = fetch,
   } = options;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const resolvedTimeoutMs = clampFiniteInt(
+    timeoutMs,
+    DEFAULT_UPSTREAM_TIMEOUT_MS,
+    MIN_UPSTREAM_TIMEOUT_MS,
+    MAX_UPSTREAM_TIMEOUT_MS,
+  );
+  const maxRetries = clampFiniteInt(retries, 1, 0, 2);
+  const resolvedRetryDelayMs = clampFiniteInt(
+    retryDelayMs,
+    DEFAULT_UPSTREAM_RETRY_DELAY_MS,
+    0,
+    2000,
+  );
 
   const headers: Record<string, string> = {
     "User-Agent": USER_AGENT,
@@ -439,68 +510,81 @@ export async function fetchTextWithTimeout(
     ...(customHeaders ?? {}),
   };
 
-  try {
-    const response = await fetchWithRedirectPolicy(url, {
-      provider,
-      method: "GET",
-      headers,
-      signal: controller.signal,
-      redirectPolicy,
-      maxRedirects,
-      validateRedirectUrl,
-      fetchImpl,
-    });
+  for (let attempt = 0; ; attempt += 1) {
+    const attemptTimeoutMs =
+      attempt === 0 ? resolvedTimeoutMs : Math.min(resolvedTimeoutMs, MAX_RETRY_TIMEOUT_MS);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
 
-    if (response.status === 404 && allow404) {
-      cancelResponseBody(response);
-      return { status: "not_found" };
-    }
-
-    if (response.status === 204 && allow204) {
-      cancelResponseBody(response);
-      return { status: "ok", data: "" };
-    }
-
-    if (!response.ok) {
-      cancelResponseBody(response);
-      const code =
-        response.status === 403
-          ? `${provider}_403`
-          : response.status === 429
-            ? `${provider}_429`
-            : response.status >= 500
-              ? `${provider}_5XX`
-              : `${provider}_${response.status}`;
-
-      throw new UpstreamError(
+    try {
+      const response = await fetchWithRedirectPolicy(url, {
         provider,
-        code,
-        `${provider} returned HTTP ${response.status}`,
-        response.status
-      );
-    }
+        method: "GET",
+        headers,
+        signal: controller.signal,
+        redirectPolicy,
+        maxRedirects,
+        validateRedirectUrl,
+        fetchImpl,
+      });
 
-    const data = await readResponseTextWithLimit(response, maxBytes, provider);
-    return { status: "ok", data };
-  } catch (err) {
-    if (err instanceof UpstreamError) {
-      throw err;
+      if (response.status === 404 && allow404) {
+        cancelResponseBody(response);
+        return { status: "not_found" };
+      }
+
+      if (response.status === 204 && allow204) {
+        cancelResponseBody(response);
+        return { status: "ok", data: "" };
+      }
+
+      if (!response.ok) {
+        cancelResponseBody(response);
+        const code =
+          response.status === 403
+            ? `${provider}_403`
+            : response.status === 429
+              ? `${provider}_429`
+              : response.status >= 500
+                ? `${provider}_5XX`
+                : `${provider}_${response.status}`;
+
+        throw new UpstreamError(
+          provider,
+          code,
+          `${provider} returned HTTP ${response.status}`,
+          response.status
+        );
+      }
+
+      const data = await readResponseTextWithLimit(response, maxBytes, provider);
+      return { status: "ok", data };
+    } catch (err) {
+      const normalizedErr =
+        err instanceof UpstreamError
+          ? err
+          : err instanceof Error && err.name === "AbortError"
+            ? new UpstreamError(
+                provider,
+                `${provider}_TIMEOUT`,
+                `${provider} timed out after ${attemptTimeoutMs}ms`,
+                null
+              )
+            : new UpstreamError(
+                provider,
+                `${provider}_NETWORK_ERROR`,
+                `${provider} request failed`,
+                null
+              );
+
+      if (attempt < maxRetries && isRetryableUpstreamError(normalizedErr)) {
+        clearTimeout(timer);
+        await sleepMs(resolvedRetryDelayMs);
+        continue;
+      }
+      throw normalizedErr;
+    } finally {
+      clearTimeout(timer);
     }
-    if (err instanceof Error && err.name === "AbortError") {
-      throw new UpstreamError(
-        provider,
-        `${provider}_TIMEOUT`,
-        `${provider} timed out after ${timeoutMs}ms`,
-        null
-      );
-    }
-    throw new UpstreamError(
-      provider,
-      `${provider}_NETWORK_ERROR`,
-      `${provider} request failed`,
-      null
-    );
-  } finally {
-    clearTimeout(timer);
   }
 }

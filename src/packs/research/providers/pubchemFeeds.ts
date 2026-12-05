@@ -288,7 +288,7 @@ export async function fetchPubChemHazardBundle(
       }>(buildPropsUrl(input), {
         provider: "PUBCHEM",
         allow404: true,
-        timeoutMs: 5500,
+        timeoutMs: 4500,
         fetchImpl,
       });
 
@@ -350,7 +350,8 @@ export async function fetchPubChemHazardBundle(
           {
             provider: "PUBCHEM",
             allow404: true,
-            timeoutMs: 6000,
+            timeoutMs: 5000,
+            retries: 0,
             maxBytes: 6 * 1024 * 1024,
             fetchImpl,
           },
@@ -359,6 +360,7 @@ export async function fetchPubChemHazardBundle(
           provider: "PUBCHEM",
           allow404: true,
           timeoutMs: 4500,
+          retries: 0,
           maxBytes: 6 * 1024 * 1024,
           fetchImpl,
         }).catch(() => {

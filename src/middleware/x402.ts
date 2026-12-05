@@ -229,15 +229,21 @@ export function classifyFacilitatorInitError(err: unknown): string {
   return "FACILITATOR_INIT_ERROR";
 }
 
-async function initializeWithRetry(resourceServer: x402ResourceServer): Promise<void> {
+export async function initializeWithRetry(
+  resourceServer: Pick<x402ResourceServer, "initialize">,
+  retryDelayMs: number = FACILITATOR_RETRY_DELAY_MS,
+): Promise<void> {
   try {
     await resourceServer.initialize();
   } catch (firstErr) {
     const kind = classifyFacilitatorInitError(firstErr);
-    if (kind === "FACILITATOR_INIT_401" || kind === "FACILITATOR_INIT_403") {
+    // 401 indicates invalid credentials; retry transient 403/429/5xx/timeouts once after a brief backoff
+    if (kind === "FACILITATOR_INIT_401") {
       throw firstErr;
     }
-    await new Promise((resolve) => setTimeout(resolve, FACILITATOR_RETRY_DELAY_MS));
+    if (retryDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
     await resourceServer.initialize();
   }
 }

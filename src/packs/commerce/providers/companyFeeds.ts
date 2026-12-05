@@ -42,6 +42,7 @@ export async function fetchWikidataCorporateMeta(
       }>(searchUrl, {
         provider: "WIKIDATA",
         timeoutMs: 4500,
+        retries: 0,
         allow404: true,
         fetchImpl,
       });
@@ -87,6 +88,7 @@ export async function fetchWikidataCorporateMeta(
         provider: "WIKIDATA",
         headers: { Accept: "application/sparql-results+json" },
         timeoutMs: 4500,
+        retries: 0,
         allow404: true,
         fetchImpl,
       });

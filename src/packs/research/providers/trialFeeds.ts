@@ -76,6 +76,7 @@ export async function fetchClinicalTrialsVersion(
         const res = await fetchJsonWithTimeout<{ dataTimestamp?: unknown }>(CTGOV_VERSION_URL, {
           provider: "CLINICALTRIALS",
           timeoutMs: 3000,
+          retries: 0,
           fetchImpl,
         });
         if (
@@ -299,7 +300,8 @@ export async function fetchClinicalTrials(
           studies?: unknown[];
         }>(buildSearchUrl(false), {
           provider: "CLINICALTRIALS",
-          timeoutMs: 6000,
+          timeoutMs: 5500,
+          retries: 0,
           fetchImpl,
         });
         if (res.status !== "ok" || !Array.isArray(res.data?.studies)) {
@@ -393,6 +395,7 @@ export async function fetchRxNormDrugSummary(
           provider: "RXNAV",
           allow404: true,
           timeoutMs: 4500,
+          retries: 0,
           fetchImpl,
         }),
         fetchJsonWithTimeout<{
@@ -412,6 +415,7 @@ export async function fetchRxNormDrugSummary(
           provider: "RXNAV",
           allow404: true,
           timeoutMs: 4500,
+          retries: 0,
           fetchImpl,
         }),
       ]);
@@ -466,6 +470,7 @@ export async function fetchRxNormDrugSummary(
             provider: "RXNAV",
             allow404: true,
             timeoutMs: 4500,
+            retries: 0,
             fetchImpl,
           },
         );

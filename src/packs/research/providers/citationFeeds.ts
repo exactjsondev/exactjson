@@ -418,12 +418,14 @@ export function parseDataCiteWork(attrs: Record<string, unknown>): NormalizedCit
 async function queryCrossrefByDoi(
   doi: string,
   fetchImpl: typeof fetch,
+  retries: number = 1,
 ): Promise<NormalizedCitationWork | null> {
   const url = `${CROSSREF_BASE}/${encodeURIComponent(doi)}?mailto=${encodeURIComponent(POLITE_MAILTO)}`;
   const res = await fetchJsonWithTimeout<{ message?: Record<string, unknown> }>(url, {
     provider: "CROSSREF",
     allow404: true,
     timeoutMs: 5000,
+    retries,
     maxBytes: 4 * 1024 * 1024,
     fetchImpl,
   });
@@ -445,12 +447,14 @@ async function queryCrossrefByDoi(
 async function queryDataCiteByDoi(
   doi: string,
   fetchImpl: typeof fetch,
+  retries: number = 1,
 ): Promise<NormalizedCitationWork | null> {
   const url = `${DATACITE_BASE}/${encodeURIComponent(doi)}`;
   const res = await fetchJsonWithTimeout<{ data?: { attributes?: Record<string, unknown> } }>(url, {
     provider: "DATACITE",
     allow404: true,
     timeoutMs: 5000,
+    retries,
     fetchImpl,
   });
   if (res.status === "not_found") return null;
@@ -483,22 +487,22 @@ export async function fetchCitationByDoi(
     waitUntil,
     fetcher: async () => {
       if (prefersDataCite(doi)) {
-        const dcWork = await queryDataCiteByDoi(doi, fetchImpl);
+        const dcWork = await queryDataCiteByDoi(doi, fetchImpl, 1);
         if (dcWork) {
           return { work: dcWork, candidates: [dcWork], sources: ["datacite"] };
         }
-        const crWork = await queryCrossrefByDoi(doi, fetchImpl);
+        const crWork = await queryCrossrefByDoi(doi, fetchImpl, 0);
         if (crWork) {
           return { work: crWork, candidates: [crWork], sources: ["datacite", "crossref"] };
         }
         return { work: null, candidates: [], sources: ["datacite", "crossref"] };
       }
 
-      const crWork = await queryCrossrefByDoi(doi, fetchImpl);
+      const crWork = await queryCrossrefByDoi(doi, fetchImpl, 1);
       if (crWork) {
         return { work: crWork, candidates: [crWork], sources: ["crossref"] };
       }
-      const dcWork = await queryDataCiteByDoi(doi, fetchImpl);
+      const dcWork = await queryDataCiteByDoi(doi, fetchImpl, 0);
       if (dcWork) {
         return { work: dcWork, candidates: [dcWork], sources: ["crossref", "datacite"] };
       }

@@ -59,7 +59,8 @@ export async function fetchSwpcSpaceWeather(
     cache,
     waitUntil,
     fetcher: async () => {
-      const [scalesRes, kpRes, speedRes, magRes, alertsRes] = await Promise.all([
+      // Split into two compact waves (3 + 2) so total concurrency with 10cm-flux stays <= 4 under CF's 6-connection cap
+      const [scalesRes, kpRes, alertsRes] = await Promise.all([
         fetchJsonWithTimeout<Record<string, unknown>>(
           "https://services.swpc.noaa.gov/products/noaa-scales.json",
           { provider: "NOAA_SWPC", fetchImpl },
@@ -68,16 +69,18 @@ export async function fetchSwpcSpaceWeather(
           "https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json",
           { provider: "NOAA_SWPC", fetchImpl },
         ),
+        fetchJsonWithTimeout<unknown[]>(
+          "https://services.swpc.noaa.gov/products/alerts.json",
+          { provider: "NOAA_SWPC", fetchImpl },
+        ),
+      ]);
+      const [speedRes, magRes] = await Promise.all([
         fetchJsonWithTimeout<unknown>(
           "https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json",
           { provider: "NOAA_SWPC", fetchImpl },
         ),
         fetchJsonWithTimeout<unknown>(
           "https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json",
-          { provider: "NOAA_SWPC", fetchImpl },
-        ),
-        fetchJsonWithTimeout<unknown[]>(
-          "https://services.swpc.noaa.gov/products/alerts.json",
           { provider: "NOAA_SWPC", fetchImpl },
         ),
       ]);

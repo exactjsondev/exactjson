@@ -323,6 +323,7 @@ export async function fetchPackageAuditBundle(
     fetchJsonWithTimeout<RawOsvQueryResponse>("https://api.osv.dev/v1/query", {
       provider: "OSV",
       method: "POST",
+      retries: 1,
       body: {
         package: { name: input.packageName, ecosystem: input.osvEcosystem },
         version: targetVersion,
@@ -361,6 +362,7 @@ export async function fetchPackageAuditBundle(
         {
           provider: "DEPS_DEV",
           allow404: true,
+          retries: 0,
           fetchImpl,
         }
       );

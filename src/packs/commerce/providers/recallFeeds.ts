@@ -187,7 +187,7 @@ export async function fetchCpscRecalls(
     cache,
     waitUntil,
     fetcher: async () => {
-      const runCpscQuery = async (extraParams: Record<string, string>) => {
+      const runCpscQuery = async (extraParams: Record<string, string>, retries: number = 1) => {
         const params = new URLSearchParams({
           format: "json",
           ...extraParams,
@@ -196,7 +196,8 @@ export async function fetchCpscRecalls(
           `https://www.saferproducts.gov/RestWebServices/Recall?${params.toString()}`,
           {
             provider: "US_CPSC",
-            timeoutMs: 6000,
+            timeoutMs: 5500,
+            retries,
             allow404: true,
             maxBytes: 6 * 1024 * 1024,
             fetchImpl,
@@ -219,7 +220,7 @@ export async function fetchCpscRecalls(
 
       // Fallback to RecallTitle if ProductName yielded 0 matches (including when brand filter narrowed ProductName to 0)
       if (items.length === 0) {
-        const titleRows = await runCpscQuery({ RecallTitle: query });
+        const titleRows = await runCpscQuery({ RecallTitle: query }, 0);
         items = mapCpscRowsNewestFirst(titleRows, brandLower);
       }
 

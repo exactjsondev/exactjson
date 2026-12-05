@@ -193,6 +193,7 @@ export async function fetchAirportMetar(
         `https://aviationweather.gov/api/data/metar?ids=${encodeURIComponent(icao)}&format=json`,
         {
           provider: "AWC",
+          timeoutMs: 5000,
           empty204Value: [],
           fetchImpl,
         }
@@ -517,6 +518,7 @@ export async function fetchFaaNasMap(
         {
           provider: "FAA_NAS",
           timeoutMs: 3500,
+          retries: 0,
           fetchImpl,
         }
       );

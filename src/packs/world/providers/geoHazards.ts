@@ -79,6 +79,7 @@ export async function fetchCensusGeocode(
       }>(url, {
         provider: "US_CENSUS",
         timeoutMs: 5500,
+        retries: 0,
         fetchImpl,
       });
 
