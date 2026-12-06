@@ -29,6 +29,7 @@ const INTERNAL_LEAK_PATTERNS: readonly RegExp[] = [
   new RegExp(["(?:[A-Z]:\\\\Us", "ers\\\\|/Us", "ers/)[^\\s\"'`]+"].join(""), "i"),
   new RegExp(["\\.", "gemini[/\\\\]"].join(""), "i"),
   new RegExp(["obsidian", "-vault"].join(""), "i"),
+  new RegExp(["(?:[A-Z]:[\\\\/])stu", "dio[\\\\/]"].join(""), "i"),
   new RegExp(["-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE ", "KEY-----"].join("")),
   new RegExp(["\\b(?:ghp_|github_pat_", "|gho_)\\w{20,}"].join("")),
 ];
@@ -133,7 +134,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
   });
 
   it("prevents internal operator docs, secrets, local paths, and planning jargon from leaking into git-tracked files", () => {
-    const gitLs = spawnSync("git", ["ls-files"], {
+    const gitLs = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
       cwd: ROOT,
       encoding: "utf8",
       timeout: 5000,
