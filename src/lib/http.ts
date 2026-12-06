@@ -4,9 +4,9 @@ import { USER_AGENT } from "../config/catalog";
 export const DEFAULT_UPSTREAM_TIMEOUT_MS = 4500;
 export const DEFAULT_UPSTREAM_RETRY_DELAY_MS = 150;
 export const MAX_RETRY_TIMEOUT_MS = 4000;
-export const DEFAULT_UPSTREAM_HANDLER_BUDGET_MS = 13_500;
-export const DEFAULT_REQUEST_UPSTREAM_BUDGET_MS = 15_000;
-const MIN_UPSTREAM_TIMEOUT_MS = 100;
+export const DEFAULT_UPSTREAM_HANDLER_BUDGET_MS = 10_000;
+export const DEFAULT_REQUEST_UPSTREAM_BUDGET_MS = 12_000;
+export const MIN_UPSTREAM_TIMEOUT_MS = 100;
 const MAX_UPSTREAM_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 export type RedirectPolicy = "error" | "same-origin" | "validated";
@@ -31,6 +31,81 @@ export function runWithUpstreamBudget<T>(budgetMs: number, fn: () => Promise<T>)
       ? Math.min(outerDeadlineMs, candidateDeadlineMs)
       : candidateDeadlineMs;
   return upstreamDeadlineStorage.run(effectiveDeadlineMs, fn);
+}
+
+/**
+ * Runs an async operation under a fresh standalone upstream deadline, ignoring
+ * any narrower outer caller deadline so shared singleflight cache fills are
+ * not aborted by one expiring caller while still staying bounded.
+ */
+export function runWithStandaloneUpstreamBudget<T>(
+  budgetMs: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const clampedBudgetMs = clampFiniteInt(
+    budgetMs,
+    DEFAULT_UPSTREAM_HANDLER_BUDGET_MS,
+    MIN_UPSTREAM_TIMEOUT_MS,
+    MAX_UPSTREAM_TIMEOUT_MS,
+  );
+  return upstreamDeadlineStorage.run(Date.now() + clampedBudgetMs, fn);
+}
+
+export function getRemainingUpstreamBudgetMs(): number | null {
+  const deadlineMs = upstreamDeadlineStorage.getStore();
+  if (deadlineMs === undefined) {
+    return null;
+  }
+  return deadlineMs - Date.now();
+}
+
+export function hasRemainingUpstreamBudget(minRequiredMs: number): boolean {
+  const remainingMs = getRemainingUpstreamBudgetMs();
+  if (remainingMs === null) {
+    return true;
+  }
+  return remainingMs >= minRequiredMs;
+}
+
+/**
+ * Races an awaited promise (such as a shared singleflight cache fill) against
+ * the current caller's own upstream deadline without cancelling the shared
+ * underlying promise for other callers.
+ */
+export function raceWithCallerUpstreamBudget<T>(promise: Promise<T>): Promise<T> {
+  const remainingMs = getRemainingUpstreamBudgetMs();
+  if (remainingMs === null) {
+    return promise;
+  }
+  if (remainingMs < 1) {
+    void promise.catch(() => {});
+    return Promise.reject(
+      new UpstreamError(
+        "UPSTREAM",
+        "UPSTREAM_BUDGET_TIMEOUT",
+        "Request upstream deadline exceeded",
+        null,
+      ),
+    );
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new UpstreamError(
+          "UPSTREAM",
+          "UPSTREAM_BUDGET_TIMEOUT",
+          "Request upstream deadline exceeded",
+          null,
+        ),
+      );
+    }, Math.trunc(remainingMs));
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  });
 }
 
 function resolveAttemptBudgetMs(desiredTimeoutMs: number, provider: UpstreamProviderId): number {

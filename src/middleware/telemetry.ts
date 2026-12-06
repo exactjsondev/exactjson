@@ -198,11 +198,11 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
   const outcome = classifyOutcome(httpStatus, hadPaymentHeader, paymentResponse);
   const explicitError = c.get("upstream_error");
 
-  // Skip D1 writes for unauthenticated rejected probes (paused/unavailable 503, signed HEAD 405, oversized payment header 400, unpaid disconnect 408)
+  // Skip D1 writes for unauthenticated rejected probes (paused/unavailable 503, signed HEAD 405, oversized payment header 400, unverified disconnect 408)
   if (
     httpStatus === 405 ||
     explicitError === "PAYMENT_HEADER_TOO_LARGE" ||
-    (!hadPaymentHeader && explicitError === "CLIENT_DISCONNECTED") ||
+    (!c.get("payment_verified") && explicitError === "CLIENT_DISCONNECTED") ||
     (httpStatus === 503 &&
       (explicitError === "SERVICE_PAUSED" || explicitError === "SERVICE_CONTROL_UNAVAILABLE"))
   ) {

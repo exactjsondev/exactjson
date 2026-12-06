@@ -3,8 +3,13 @@ import type { Network, PaymentRequired } from "@x402/core/types";
 import type { MiddlewareHandler } from "hono";
 import { CATALOG, getEndpointByPath, SERVICE_NAME, toHttpInputSchema } from "../config/catalog";
 import { hasPaymentSignatureHeader } from "../lib/headers";
-import { DEFAULT_UPSTREAM_HANDLER_BUDGET_MS, runWithUpstreamBudget } from "../lib/http";
+import {
+  DEFAULT_UPSTREAM_HANDLER_BUDGET_MS,
+  getRemainingUpstreamBudgetMs,
+  runWithUpstreamBudget,
+} from "../lib/http";
 import { applyHtmlSecurityHeaders, resolveBaseUrl } from "../lib/securityHeaders";
+import { isClientDisconnected } from "../lib/transport";
 import {
   type OperatorImprint,
   renderPaywallHtml,
@@ -23,6 +28,8 @@ interface MemoizedX402Instance {
 const MAX_ISOLATE_INSTANCES = 4;
 export const MAX_PAYMENT_HEADER_BYTES = 16_384;
 export const FACILITATOR_TIMEOUT_MS = 12_000;
+const MIN_PRE_VERIFY_BUDGET_MS = 500;
+const PRE_SETTLEMENT_DEADLINE_GRACE_MS = 500;
 const EVM_NETWORK_RE = /^eip155:\d+$/;
 const isolateInstances = new Map<string, MemoizedX402Instance>();
 const isolateCreationPromises = new Map<string, Promise<MemoizedX402Instance>>();
@@ -216,7 +223,12 @@ export function classifyFacilitatorInitError(err: unknown): string {
   }
 
   const combinedMsg = messages.join(" ");
-  if (names.includes("AbortError") || /timeout|timed out|abort/i.test(combinedMsg)) {
+  if (
+    names.includes("AbortError") ||
+    names.includes("TimeoutError") ||
+    names.includes("FacilitatorTimeoutError") ||
+    /timeout|timed out|abort/i.test(combinedMsg)
+  ) {
     return "FACILITATOR_INIT_TIMEOUT";
   }
   if (statuses.includes(401) || /\b401\b|unauthorized/i.test(combinedMsg)) {
@@ -345,7 +357,7 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
   const baseUrl = resolveBaseUrl(c);
   const imprint = resolveOperatorImprint(c.env);
 
-  if (c.req.raw.signal?.aborted) {
+  if (isClientDisconnected(c.req.raw)) {
     c.set("cache_status", "NONE");
     c.set("upstream_error", "CLIENT_DISCONNECTED");
     return c.json(
@@ -382,9 +394,71 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
     );
   }
 
+  if (isClientDisconnected(c.req.raw)) {
+    c.set("cache_status", "NONE");
+    c.set("upstream_error", "CLIENT_DISCONNECTED");
+    return c.json(
+      {
+        error: "CLIENT_DISCONNECTED",
+        message: "Client disconnected before request verification. Payment was not settled.",
+      },
+      408,
+    );
+  }
+
+  const preVerifyRemainingMs = getRemainingUpstreamBudgetMs();
+  if (
+    hasPaymentSignatureHeader(c.req.raw.headers) &&
+    preVerifyRemainingMs !== null &&
+    preVerifyRemainingMs < MIN_PRE_VERIFY_BUDGET_MS
+  ) {
+    c.set("cache_status", "NONE");
+    c.set("upstream_error", "UPSTREAM_BUDGET_TIMEOUT");
+    return c.json(
+      {
+        error: "UPSTREAM_UNAVAILABLE",
+        upstream_error: "UPSTREAM_BUDGET_TIMEOUT",
+        message:
+          "Request exceeded pre-settlement deadline before payment verification. Payment was not settled.",
+      },
+      502,
+    );
+  }
+
   const response = await instance.middleware(c, async () => {
+    c.set("payment_verified", true);
+    if (isClientDisconnected(c.req.raw)) {
+      c.set("cache_status", "NONE");
+      c.set("upstream_error", "CLIENT_DISCONNECTED");
+      c.res = c.json(
+        {
+          error: "CLIENT_DISCONNECTED",
+          message: "Client disconnected before paid route execution. Payment was not settled.",
+        },
+        408,
+      );
+      return;
+    }
+
+    const preHandlerRemainingMs = getRemainingUpstreamBudgetMs();
+    if (preHandlerRemainingMs !== null && preHandlerRemainingMs <= 0) {
+      c.set("cache_status", "NONE");
+      c.set("upstream_error", "UPSTREAM_BUDGET_TIMEOUT");
+      c.res = c.json(
+        {
+          error: "UPSTREAM_UNAVAILABLE",
+          upstream_error: "UPSTREAM_BUDGET_TIMEOUT",
+          message:
+            "Request exceeded pre-settlement deadline before route execution. Payment was not settled.",
+        },
+        502,
+      );
+      return;
+    }
+
     await runWithUpstreamBudget(DEFAULT_UPSTREAM_HANDLER_BUDGET_MS, () => next());
-    if (c.res.status < 400 && c.req.raw.signal?.aborted) {
+
+    if (c.res.status < 400 && isClientDisconnected(c.req.raw)) {
       c.set("cache_status", "NONE");
       c.set("upstream_error", "CLIENT_DISCONNECTED");
       c.res = c.json(
@@ -394,6 +468,26 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
             "Client disconnected before paid response delivery. Payment was not settled.",
         },
         408,
+      );
+      return;
+    }
+
+    const postHandlerRemainingMs = getRemainingUpstreamBudgetMs();
+    if (
+      c.res.status < 400 &&
+      postHandlerRemainingMs !== null &&
+      postHandlerRemainingMs < -PRE_SETTLEMENT_DEADLINE_GRACE_MS
+    ) {
+      c.set("cache_status", "NONE");
+      c.set("upstream_error", "UPSTREAM_BUDGET_TIMEOUT");
+      c.res = c.json(
+        {
+          error: "UPSTREAM_UNAVAILABLE",
+          upstream_error: "UPSTREAM_BUDGET_TIMEOUT",
+          message:
+            "Request exceeded pre-settlement deadline before paid response delivery. Payment was not settled.",
+        },
+        502,
       );
     }
   });

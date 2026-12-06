@@ -1,3 +1,12 @@
+import {
+  DEFAULT_UPSTREAM_HANDLER_BUDGET_MS,
+  getRemainingUpstreamBudgetMs,
+  MIN_UPSTREAM_TIMEOUT_MS,
+  raceWithCallerUpstreamBudget,
+  runWithStandaloneUpstreamBudget,
+  UpstreamError,
+} from "./http";
+
 export const CACHE_MAX_ENTRIES = 1000;
 export const REFERENCE_CACHE_MAX_ENTRIES = 128;
 
@@ -247,10 +256,21 @@ export async function withTwoTierCache<T, E = T>(
   const inFlightMap = getInFlightMap(cache);
   const existingFlight = inFlightMap.get(key);
   if (existingFlight) {
-    return existingFlight as Promise<TwoTierCacheResult<T>>;
+    return raceWithCallerUpstreamBudget(existingFlight as Promise<TwoTierCacheResult<T>>);
+  }
+
+  const callerRemainingMs = getRemainingUpstreamBudgetMs();
+  if (callerRemainingMs !== null && callerRemainingMs < MIN_UPSTREAM_TIMEOUT_MS) {
+    throw new UpstreamError(
+      "UPSTREAM",
+      "UPSTREAM_BUDGET_TIMEOUT",
+      "Request upstream deadline exceeded",
+      null,
+    );
   }
 
   const edgeKey = `${cache === referenceCache ? "ref" : "isolate"}:${key}`;
+  let edgeWritePromise: Promise<void> | undefined;
 
   const flight = (async (): Promise<TwoTierCacheResult<T>> => {
     if (useEdgeCache) {
@@ -266,17 +286,25 @@ export async function withTwoTierCache<T, E = T>(
       }
     }
 
-    const value = await fetcher();
+    const value = await runWithStandaloneUpstreamBudget(
+      DEFAULT_UPSTREAM_HANDLER_BUDGET_MS,
+      fetcher,
+    );
     const cacheable = shouldCache ? shouldCache(value) : true;
     if (cacheable) {
       cache.set(key, value, ttlMs);
       if (useEdgeCache) {
         const edgePayload = serializeEdge ? serializeEdge(value) : (value as unknown as E);
-        const writePromise = writeEdge(edgeKey, edgePayload, ttlMs);
         if (waitUntil) {
-          waitUntil(writePromise);
+          try {
+            edgeWritePromise = Promise.resolve(writeEdge(edgeKey, edgePayload, ttlMs)).catch(
+              () => {},
+            );
+          } catch {
+            // Non-fatal: in-isolate cache is already populated
+          }
         } else {
-          await writePromise;
+          await writeEdge(edgeKey, edgePayload, ttlMs);
         }
       }
     }
@@ -285,11 +313,21 @@ export async function withTwoTierCache<T, E = T>(
   })();
 
   inFlightMap.set(key, flight as Promise<TwoTierCacheResult<unknown>>);
-  try {
-    return await flight;
-  } finally {
-    if (inFlightMap.get(key) === flight) {
-      inFlightMap.delete(key);
-    }
+  const flightSettled = flight
+    .finally(() => {
+      if (inFlightMap.get(key) === flight) {
+        inFlightMap.delete(key);
+      }
+    })
+    .then(
+      () => edgeWritePromise,
+      () => undefined,
+    )
+    .catch(() => {});
+
+  if (waitUntil) {
+    waitUntil(flightSettled);
   }
+
+  return raceWithCallerUpstreamBudget(flight);
 }

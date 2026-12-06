@@ -390,6 +390,7 @@ async function handleHealthToolCall(
   const req = new Request(`${origin}/health`, {
     method: "GET",
     headers: { Accept: "application/json" },
+    signal: c.req.raw.signal,
   });
   const res = await dispatchInternal(req, c.env, safeExecutionCtx(c));
   const bodyText = await res.text();
@@ -415,6 +416,7 @@ async function handlePaidToolCall(
     new Request(url, {
       method: "GET",
       headers,
+      signal: c.req.raw.signal,
     }),
     c.req.raw,
   );

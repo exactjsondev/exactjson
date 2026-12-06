@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { app } from "../src/index";
-import { BoundedTtlCache } from "../src/lib/cache";
+import { BoundedTtlCache, withTwoTierCache } from "../src/lib/cache";
 import {
   DEFAULT_REQUEST_UPSTREAM_BUDGET_MS,
   DEFAULT_UPSTREAM_HANDLER_BUDGET_MS,
@@ -11,6 +11,7 @@ import {
   fetchTextWithTimeout,
   runWithUpstreamBudget,
 } from "../src/lib/http";
+import { createMcpHandler } from "../src/routes/mcp";
 import { clearServiceControlCache } from "../src/middleware/serviceControl";
 import {
   resetTelemetryRateLimits,
@@ -243,8 +244,8 @@ describe("Upstream HTTP retry and timeout resilience", () => {
   });
 
   it("enforces request-scoped upstream budgets across multi-stage calls and caps retry redirect hops", async () => {
-    expect(DEFAULT_UPSTREAM_HANDLER_BUDGET_MS).toBe(13_500);
-    expect(DEFAULT_REQUEST_UPSTREAM_BUDGET_MS).toBe(15_000);
+    expect(DEFAULT_UPSTREAM_HANDLER_BUDGET_MS).toBe(10_000);
+    expect(DEFAULT_REQUEST_UPSTREAM_BUDGET_MS).toBe(12_000);
 
     // Stage 1 consumes nearly the entire 180ms budget; retry is skipped and Stage 2 fails fast with 0 network calls
     let stage1Calls = 0;
@@ -576,6 +577,20 @@ describe("Facilitator initialization retry policy and client-disconnect guard", 
     expect(res.status).toBe(408);
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(((await res.json()) as { error: string }).error).toBe("CLIENT_DISCONNECTED");
+
+    // Pre-aborted probe carrying an unverified PAYMENT-SIGNATURE header must also skip D1 writes
+    const forgedAbortedRes = await app.fetch(
+      new Request("http://localhost:8787/v1/perps/snapshot?coin=BTC", {
+        headers: { "PAYMENT-SIGNATURE": "forged-unverified-token" },
+        signal: abortedController.signal,
+      }),
+      env,
+    );
+    expect(forgedAbortedRes.status).toBe(408);
+    expect(((await forgedAbortedRes.json()) as { error: string }).error).toBe(
+      "CLIENT_DISCONNECTED",
+    );
+
     await new Promise((r) => setTimeout(r, 10));
     expect(inserts).toBe(0);
     clearServiceControlCache();
@@ -720,6 +735,625 @@ describe("Facilitator initialization retry policy and client-disconnect guard", 
       resetTelemetryRateLimits();
     }
   });
+
+  it("cancels settlement via Streamable HTTP /mcp when the outer client aborts mid-handler or during verify", async () => {
+    resetTelemetryRateLimits();
+    clearServiceControlCache();
+    const insertedRows: unknown[][] = [];
+    const mockDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        const stmt = {
+          bind(...args: unknown[]) {
+            bound = args;
+            return stmt;
+          },
+          async first() {
+            if (sql.includes("FROM service_control")) {
+              return { paused: 0, updated_at: "2026-12-05T00:00:00.000Z" };
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes("INTO api_requests")) {
+              insertedRows.push(bound);
+            }
+            return { meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      },
+    } as unknown as D1Database;
+
+    const env = {
+      APP_ENV: "testnet",
+      X402_NETWORK: "eip155:84532",
+      X402_PAY_TO: "0x4444444444444444444444444444444444444444",
+      PUBLIC_BASE_URL: "https://exactjson.com",
+      DB: mockDb,
+    } as Env;
+
+    let activeController = new AbortController();
+    let abortDuringVerify = false;
+    let verifyCalls = 0;
+    let settleCalls = 0;
+    let handlerCalls = 0;
+
+    const paidTestApp = new Hono<AppBindings>();
+    const { mcpPostHandler } = createMcpHandler((req, dispatchEnv, ctx) =>
+      paidTestApp.fetch(req, dispatchEnv, ctx),
+    );
+    paidTestApp.post("/mcp/:pack", mcpPostHandler);
+    paidTestApp.use("/v1/*", async (c, next) => {
+      await runWithUpstreamBudget(DEFAULT_REQUEST_UPSTREAM_BUDGET_MS, () => next());
+      c.res.headers.set("Cache-Control", "no-store");
+    });
+    paidTestApp.use("/v1/*", telemetryMiddleware);
+    paidTestApp.use("/v1/*", x402PaywallMiddleware);
+    paidTestApp.get("/v1/oss/runtime-eol", (c) => {
+      handlerCalls += 1;
+      activeController.abort();
+      return c.json({ product: "nodejs", eol: false }, 200);
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/supported")) {
+        return new Response(
+          JSON.stringify({
+            kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:84532" }],
+            extensions: [],
+            signers: {},
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/verify")) {
+        verifyCalls += 1;
+        if (abortDuringVerify) {
+          activeController.abort();
+        }
+        return new Response(
+          JSON.stringify({ isValid: true, payer: "0x5555555555555555555555555555555555555555" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/settle")) {
+        settleCalls += 1;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            transaction: "0xdeadbeef",
+            network: "eip155:84532",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("unexpected", { status: 500 });
+    });
+
+    try {
+      const challengeRes = await paidTestApp.fetch(
+        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs"),
+        env,
+      );
+      expect(challengeRes.status).toBe(402);
+      const paymentRequiredRaw = challengeRes.headers.get("PAYMENT-REQUIRED");
+      expect(paymentRequiredRaw).toBeTruthy();
+
+      const [{ registerExactEvmScheme }, { x402Client }, { privateKeyToAccount }] =
+        await Promise.all([
+          import("@x402/evm/exact/client"),
+          import("@x402/fetch"),
+          import("viem/accounts"),
+        ]);
+      const syntheticKey = `0x${"2".repeat(64)}` as `0x${string}`;
+      const client = new x402Client();
+      registerExactEvmScheme(client, { signer: privateKeyToAccount(syntheticKey) });
+      const paymentRequired = JSON.parse(
+        Buffer.from(paymentRequiredRaw!, "base64").toString("utf8"),
+      );
+      const signedPayload = await client.createPaymentPayload(paymentRequired);
+      const sigHeader = Buffer.from(JSON.stringify(signedPayload), "utf8").toString("base64");
+
+      // 1. Mid-handler abort on signed POST /mcp/security cancels settlement and logs MCP 408
+      const midHandlerRes = await paidTestApp.fetch(
+        new Request("https://exactjson.com/mcp/security", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: activeController.signal,
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "exactjson_oss_runtime_eol",
+              arguments: { product: "nodejs" },
+              _meta: { "x402/payment": sigHeader },
+            },
+          }),
+        }),
+        env,
+      );
+      expect(midHandlerRes.status).toBe(200);
+      const midHandlerBody = (await midHandlerRes.json()) as {
+        result: { isError: boolean; structuredContent?: { error?: string } };
+      };
+      expect(handlerCalls).toBe(1);
+      expect(verifyCalls).toBe(1);
+      expect(settleCalls).toBe(0);
+      expect(midHandlerBody.result.isError).toBe(true);
+      expect(midHandlerBody.result.structuredContent?.error).toBe("CLIENT_DISCONNECTED");
+
+      await new Promise((r) => setTimeout(r, 10));
+      const mcpDisconnectRow = insertedRows[insertedRows.length - 1];
+      expect(mcpDisconnectRow).toContain("UNSETTLED_ERROR");
+      expect(mcpDisconnectRow).toContain("CLIENT_DISCONNECTED");
+      expect(mcpDisconnectRow).toContain("mcp");
+      expect(mcpDisconnectRow).toContain(408);
+
+      // 2. Abort during facilitator.verify() skips handler execution entirely and cancels settlement
+      activeController = new AbortController();
+      abortDuringVerify = true;
+      const preHandlerRes = await paidTestApp.fetch(
+        new Request("https://exactjson.com/mcp/security", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: activeController.signal,
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: {
+              name: "exactjson_oss_runtime_eol",
+              arguments: { product: "nodejs" },
+              _meta: { "x402/payment": sigHeader },
+            },
+          }),
+        }),
+        env,
+      );
+      const preHandlerBody = (await preHandlerRes.json()) as {
+        result: { isError: boolean; structuredContent?: { error?: string } };
+      };
+      expect(handlerCalls).toBe(1);
+      expect(verifyCalls).toBe(2);
+      expect(settleCalls).toBe(0);
+      expect(preHandlerBody.result.isError).toBe(true);
+      expect(preHandlerBody.result.structuredContent?.error).toBe("CLIENT_DISCONNECTED");
+
+      // 3. Unpaid /mcp disconnect before facilitator dispatch writes 0 D1 rows
+      abortDuringVerify = false;
+      const rowsBeforeUnpaid = insertedRows.length;
+      const unpaidController = new AbortController();
+      const unpaidMcpApp = new Hono<AppBindings>();
+      const { mcpPostHandler: unpaidMcpPostHandler } = createMcpHandler((req, dispatchEnv, ctx) => {
+        unpaidController.abort();
+        return paidTestApp.fetch(req, dispatchEnv, ctx);
+      });
+      unpaidMcpApp.post("/mcp/:pack", unpaidMcpPostHandler);
+      const unpaidRes = await unpaidMcpApp.fetch(
+        new Request("https://exactjson.com/mcp/security", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: unpaidController.signal,
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: {
+              name: "exactjson_oss_runtime_eol",
+              arguments: { product: "nodejs" },
+            },
+          }),
+        }),
+        env,
+      );
+      const unpaidBody = (await unpaidRes.json()) as {
+        result: { isError: boolean; structuredContent?: { error?: string } };
+      };
+      expect(unpaidBody.result.isError).toBe(true);
+      expect(unpaidBody.result.structuredContent?.error).toBe("CLIENT_DISCONNECTED");
+      expect(verifyCalls).toBe(2);
+      expect(settleCalls).toBe(0);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(insertedRows.length).toBe(rowsBeforeUnpaid);
+    } finally {
+      fetchSpy.mockRestore();
+      clearServiceControlCache();
+      resetTelemetryRateLimits();
+    }
+  });
+
+  it("refuses settlement with 502 when outer pre-settlement deadline expires even on instant cache-hit handlers", async () => {
+    resetTelemetryRateLimits();
+    clearServiceControlCache();
+    const insertedRows: unknown[][] = [];
+    const mockDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        const stmt = {
+          bind(...args: unknown[]) {
+            bound = args;
+            return stmt;
+          },
+          async first() {
+            if (sql.includes("FROM service_control")) {
+              return { paused: 0, updated_at: "2026-12-05T00:00:00.000Z" };
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes("INTO api_requests")) {
+              insertedRows.push(bound);
+            }
+            return { meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      },
+    } as unknown as D1Database;
+
+    const env = {
+      APP_ENV: "testnet",
+      X402_NETWORK: "eip155:84532",
+      X402_PAY_TO: "0x6666666666666666666666666666666666666666",
+      PUBLIC_BASE_URL: "https://exactjson.com",
+      DB: mockDb,
+    } as Env;
+
+    let outerBudgetMs = 600;
+    let verifyDelayMs = 0;
+    let handlerDelayMs = 0;
+    let verifyCalls = 0;
+    let settleCalls = 0;
+    let handlerCalls = 0;
+
+    const paidTestApp = new Hono<AppBindings>();
+    paidTestApp.use("/v1/*", async (c, next) => {
+      await runWithUpstreamBudget(outerBudgetMs, () => next());
+      c.res.headers.set("Cache-Control", "no-store");
+    });
+    paidTestApp.use("/v1/*", telemetryMiddleware);
+    paidTestApp.use("/v1/*", x402PaywallMiddleware);
+    paidTestApp.get("/v1/oss/runtime-eol", async (c) => {
+      handlerCalls += 1;
+      if (handlerDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, handlerDelayMs));
+      }
+      return c.json({ product: "nodejs", eol: false }, 200);
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/supported")) {
+        return new Response(
+          JSON.stringify({
+            kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:84532" }],
+            extensions: [],
+            signers: {},
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/verify")) {
+        verifyCalls += 1;
+        if (verifyDelayMs > 0) {
+          await new Promise((r) => setTimeout(r, verifyDelayMs));
+        }
+        return new Response(
+          JSON.stringify({ isValid: true, payer: "0x7777777777777777777777777777777777777777" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/settle")) {
+        settleCalls += 1;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            transaction: "0xdeadbeef",
+            network: "eip155:84532",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("unexpected", { status: 500 });
+    });
+
+    try {
+      const challengeRes = await paidTestApp.fetch(
+        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs"),
+        env,
+      );
+      expect(challengeRes.status).toBe(402);
+      const paymentRequiredRaw = challengeRes.headers.get("PAYMENT-REQUIRED");
+      expect(paymentRequiredRaw).toBeTruthy();
+
+      const [{ registerExactEvmScheme }, { x402Client }, { privateKeyToAccount }] =
+        await Promise.all([
+          import("@x402/evm/exact/client"),
+          import("@x402/fetch"),
+          import("viem/accounts"),
+        ]);
+      const syntheticKey = `0x${"3".repeat(64)}` as `0x${string}`;
+      const client = new x402Client();
+      registerExactEvmScheme(client, { signer: privateKeyToAccount(syntheticKey) });
+      const paymentRequired = JSON.parse(
+        Buffer.from(paymentRequiredRaw!, "base64").toString("utf8"),
+      );
+      const signedPayload = await client.createPaymentPayload(paymentRequired);
+      const sigHeader = Buffer.from(JSON.stringify(signedPayload), "utf8").toString("base64");
+
+      // 1. Slow verify exhausts the 600ms outer budget -> fails closed before handler/settle
+      outerBudgetMs = 600;
+      verifyDelayMs = 640;
+      const preHandlerExpiredRes = await paidTestApp.fetch(
+        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+          headers: { "PAYMENT-SIGNATURE": sigHeader },
+        }),
+        env,
+      );
+      expect(preHandlerExpiredRes.status).toBe(502);
+      expect(
+        ((await preHandlerExpiredRes.json()) as { upstream_error: string }).upstream_error,
+      ).toBe("UPSTREAM_BUDGET_TIMEOUT");
+      expect(verifyCalls).toBe(1);
+      expect(handlerCalls).toBe(0);
+      expect(settleCalls).toBe(0);
+
+      // 2. Fast verify, but handler stalls past outer deadline + 500ms grace and returns 200 -> fails closed pre-settle
+      outerBudgetMs = 600;
+      verifyDelayMs = 0;
+      handlerDelayMs = 1180;
+      const postHandlerExpiredRes = await paidTestApp.fetch(
+        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+          headers: { "PAYMENT-SIGNATURE": sigHeader },
+        }),
+        env,
+      );
+      expect(postHandlerExpiredRes.status).toBe(502);
+      expect(
+        ((await postHandlerExpiredRes.json()) as { upstream_error: string }).upstream_error,
+      ).toBe("UPSTREAM_BUDGET_TIMEOUT");
+      expect(verifyCalls).toBe(2);
+      expect(handlerCalls).toBe(1);
+      expect(settleCalls).toBe(0);
+
+      // 3. Nearly-expired budget (<500ms) before verify fails closed 502 without contacting /verify
+      outerBudgetMs = 200;
+      verifyDelayMs = 0;
+      handlerDelayMs = 0;
+      const preVerifyExpiredRes = await paidTestApp.fetch(
+        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+          headers: { "PAYMENT-SIGNATURE": sigHeader },
+        }),
+        env,
+      );
+      expect(preVerifyExpiredRes.status).toBe(502);
+      expect(
+        ((await preVerifyExpiredRes.json()) as { upstream_error: string }).upstream_error,
+      ).toBe("UPSTREAM_BUDGET_TIMEOUT");
+      expect(verifyCalls).toBe(2);
+      expect(handlerCalls).toBe(1);
+      expect(settleCalls).toBe(0);
+
+      await new Promise((r) => setTimeout(r, 10));
+      expect(insertedRows[insertedRows.length - 1]).toContain("UNSETTLED_ERROR");
+      expect(insertedRows[insertedRows.length - 1]).toContain("UPSTREAM_BUDGET_TIMEOUT");
+    } finally {
+      fetchSpy.mockRestore();
+      clearServiceControlCache();
+      resetTelemetryRateLimits();
+    }
+  });
+});
+
+describe("Two-tier cache singleflight budget isolation and lifecycle", () => {
+  it("prevents a tight-budget starter caller from poisoning a healthy coalesced caller and keeps waitUntil alive", async () => {
+    const cache = new BoundedTtlCache(8);
+    let fetches = 0;
+    let edgeWrites = 0;
+    const backgroundPromises: Promise<unknown>[] = [];
+
+    const makeCall = () =>
+      withTwoTierCache<{ ok: boolean }>({
+        key: "sf:starter-tight",
+        ttlMs: 60_000,
+        cache,
+        useEdgeCache: true,
+        waitUntil: (p) => {
+          backgroundPromises.push(p);
+        },
+        readEdge: async () => ({ hit: false }),
+        writeEdge: async () => {
+          await new Promise((r) => setTimeout(r, 15));
+          edgeWrites += 1;
+        },
+        fetcher: async () => {
+          fetches += 1;
+          // Uses fetchJsonWithTimeout so a leaked 150ms caller budget would abort this 280ms fetch
+          const res = await fetchJsonWithTimeout<{ ok: boolean }>("https://example.test/shared", {
+            provider: "WORLDBANK",
+            timeoutMs: 2000,
+            retries: 0,
+            fetchImpl: async (_input, init) =>
+              new Promise<Response>((resolve, reject) => {
+                const timer = setTimeout(
+                  () => resolve(new Response(JSON.stringify({ ok: true }), { status: 200 })),
+                  280,
+                );
+                init?.signal?.addEventListener(
+                  "abort",
+                  () => {
+                    clearTimeout(timer);
+                    const abortErr = new Error("aborted");
+                    abortErr.name = "AbortError";
+                    reject(abortErr);
+                  },
+                  { once: true },
+                );
+              }),
+          });
+          if (res.status !== "ok") throw new Error("unexpected");
+          return res.data;
+        },
+      });
+
+    const callerAStart = Date.now();
+    const callerAPromise = runWithUpstreamBudget(150, makeCall).then(
+      (v) => ({ ok: true as const, v, elapsed: Date.now() - callerAStart }),
+      (err: unknown) => ({ ok: false as const, err, elapsed: Date.now() - callerAStart }),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    const callerBPromise = runWithUpstreamBudget(5_000, makeCall);
+
+    const [outcomeA, outcomeB] = await Promise.all([callerAPromise, callerBPromise]);
+    expect(outcomeA.ok).toBe(false);
+    if (!outcomeA.ok) {
+      expect(outcomeA.err).toBeInstanceOf(UpstreamError);
+      expect((outcomeA.err as UpstreamError).code).toBe("UPSTREAM_BUDGET_TIMEOUT");
+      expect(outcomeA.elapsed).toBeLessThan(260);
+    }
+    expect(outcomeB).toEqual({ value: { ok: true }, cacheHit: false });
+    expect(fetches).toBe(1);
+    expect(cache.get<{ ok: boolean }>("sf:starter-tight")).toEqual({
+      hit: true,
+      value: { ok: true },
+    });
+    expect(backgroundPromises.length).toBe(1);
+    await Promise.all(backgroundPromises);
+    expect(edgeWrites).toBe(1);
+  });
+
+  it("enforces a tight-budget joiner deadline without cancelling a healthy starter caller", async () => {
+    const cache = new BoundedTtlCache(8);
+    let fetches = 0;
+
+    const makeCall = () =>
+      withTwoTierCache<{ ok: boolean }>({
+        key: "sf:joiner-tight",
+        ttlMs: 60_000,
+        cache,
+        useEdgeCache: false,
+        fetcher: async () => {
+          fetches += 1;
+          await new Promise((r) => setTimeout(r, 320));
+          return { ok: true };
+        },
+      });
+
+    const callerAPromise = runWithUpstreamBudget(5_000, makeCall);
+    await new Promise((r) => setTimeout(r, 20));
+    const callerBStart = Date.now();
+    const callerBOutcome = await runWithUpstreamBudget(130, makeCall).then(
+      () => ({ ok: true as const, elapsed: Date.now() - callerBStart }),
+      (err: unknown) => ({ ok: false as const, err, elapsed: Date.now() - callerBStart }),
+    );
+
+    expect(callerBOutcome.ok).toBe(false);
+    if (!callerBOutcome.ok) {
+      expect(callerBOutcome.err).toBeInstanceOf(UpstreamError);
+      expect((callerBOutcome.err as UpstreamError).code).toBe("UPSTREAM_BUDGET_TIMEOUT");
+      expect(callerBOutcome.elapsed).toBeLessThan(260);
+    }
+
+    const resA = await callerAPromise;
+    expect(resA).toEqual({ value: { ok: true }, cacheHit: false });
+    expect(fetches).toBe(1);
+  });
+
+  it("cleans up in-flight state with zero unhandled rejections when flight rejects after caller timeout, and fails fast without orphaned fetches when <100ms remains", async () => {
+    const cache = new BoundedTtlCache(8);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      let attempts = 0;
+      await expect(
+        runWithUpstreamBudget(120, () =>
+          withTwoTierCache<string>({
+            key: "sf:late-reject",
+            ttlMs: 60_000,
+            cache,
+            useEdgeCache: false,
+            fetcher: async () => {
+              attempts += 1;
+              await new Promise((r) => setTimeout(r, 220));
+              throw new UpstreamError("WORLDBANK", "WORLDBANK_5XX", "late upstream failure", 503);
+            },
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "UPSTREAM_BUDGET_TIMEOUT" });
+
+      // Wait for underlying flight rejection + cleanup to complete
+      await new Promise((r) => setTimeout(r, 180));
+      expect(unhandled).toEqual([]);
+      expect(attempts).toBe(1);
+
+      // In-flight entry must be cleared so the next caller retries cleanly
+      const recovered = await withTwoTierCache<string>({
+        key: "sf:late-reject",
+        ttlMs: 60_000,
+        cache,
+        useEdgeCache: false,
+        fetcher: async () => {
+          attempts += 1;
+          return "ok";
+        },
+      });
+      expect(recovered).toEqual({ value: "ok", cacheHit: false });
+      expect(attempts).toBe(2);
+
+      // Already-expired caller (<100ms left) on cache miss must fail fast with 0 network calls,
+      // while an existing in-isolate cache hit still resolves immediately
+      let orphanedFetches = 0;
+      await expect(
+        runWithUpstreamBudget(100, async () => {
+          await new Promise((r) => setTimeout(r, 40));
+          return withTwoTierCache<string>({
+            key: "sf:expired-miss",
+            ttlMs: 60_000,
+            cache,
+            useEdgeCache: false,
+            fetcher: async () => {
+              orphanedFetches += 1;
+              return "should-not-run";
+            },
+          });
+        }),
+      ).rejects.toMatchObject({ code: "UPSTREAM_BUDGET_TIMEOUT" });
+      expect(orphanedFetches).toBe(0);
+
+      cache.set("sf:expired-hit", "cached-ok", 60_000);
+      const hitWhenExpired = await runWithUpstreamBudget(100, async () => {
+        await new Promise((r) => setTimeout(r, 120));
+        return withTwoTierCache<string>({
+          key: "sf:expired-hit",
+          ttlMs: 60_000,
+          cache,
+          useEdgeCache: false,
+          fetcher: async () => "unexpected",
+        });
+      });
+      expect(hitWhenExpired).toEqual({ value: "cached-ok", cacheHit: true });
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("constructs @coinbase/x402 facilitator auth headers cleanly under deduplicated zod 4", async () => {
+    const { createFacilitatorConfig } = await import("@coinbase/x402");
+    const cfg = createFacilitatorConfig();
+    expect(cfg.url).toBe("https://api.cdp.coinbase.com/platform/v2/x402");
+    expect(typeof cfg.createAuthHeaders).toBe("function");
+    const headers = await cfg.createAuthHeaders!();
+    expect(headers.verify?.["Correlation-Context"]).toContain("source=x402");
+    expect(headers.settle?.["Correlation-Context"]).toContain("source=x402");
+    expect(headers.supported?.["Correlation-Context"]).toContain("source=x402");
+  });
 });
 
 describe("Concurrency caps and Hyperliquid transient retry", () => {
@@ -840,6 +1474,34 @@ describe("Concurrency caps and Hyperliquid transient retry", () => {
       ),
     ).rejects.toMatchObject({ httpStatus: 429 });
     expect(mixedAttempts).toBe(2);
+
+    // Tight caller budget times out the expiring caller while shared Hyperliquid cache fill recovers on retry
+    let budgetAttempts = 0;
+    const sharedCache = new BoundedTtlCache(8);
+    await expect(
+      runWithUpstreamBudget(150, () =>
+        fetchHyperliquidMetaMap(
+          sharedCache,
+          async () => {
+            budgetAttempts += 1;
+            await new Promise((r) => setTimeout(r, 100));
+            if (budgetAttempts === 1) return new Response("Bad Gateway", { status: 502 });
+            return new Response(
+              JSON.stringify([
+                { universe: [{ name: "ETH", szDecimals: 4, maxLeverage: 50 }] },
+                [{ funding: "0.0001", openInterest: "1000", markPx: "3200", oraclePx: "3200" }],
+              ]),
+              { status: 200 },
+            );
+          },
+          undefined,
+          async () => {},
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "UPSTREAM_BUDGET_TIMEOUT" });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(budgetAttempts).toBe(2);
+    expect(sharedCache.get("hyperliquid:metaAndAssetCtxs").hit).toBe(true);
   });
 
   it("parallelizes IANA RDAP with batched 3-zone CAA waves under <= 5 connections and preserves NXDOMAIN 404 when IANA fails", async () => {

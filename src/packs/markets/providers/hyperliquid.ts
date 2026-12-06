@@ -5,7 +5,12 @@ import {
   referenceCache,
   withTwoTierCache,
 } from "../../../lib/cache";
-import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
+import {
+  fetchJsonWithTimeout,
+  hasRemainingUpstreamBudget,
+  MIN_UPSTREAM_TIMEOUT_MS,
+  UpstreamError,
+} from "../../../lib/http";
 import { toFiniteNumber } from "../../../lib/numbers";
 import type {
   HyperliquidAssetEntry,
@@ -65,7 +70,11 @@ async function fetchHyperliquidInfo(
       }
       const baseDelay = RETRY_429_DELAYS_MS[attempt] ?? 250;
       const jitter = Math.floor(Math.random() * 100);
-      await sleepImpl(baseDelay + jitter);
+      const delayMs = baseDelay + jitter;
+      if (!hasRemainingUpstreamBudget(delayMs + MIN_UPSTREAM_TIMEOUT_MS)) {
+        throw err;
+      }
+      await sleepImpl(delayMs);
     }
   }
 

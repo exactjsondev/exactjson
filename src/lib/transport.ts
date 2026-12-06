@@ -20,3 +20,15 @@ export function getMcpOuterRequest(req: Request): Request | null {
 export function detectRequestTransport(req: Request): RequestTransport {
   return internalMcpRequests.has(req) ? "mcp" : "http";
 }
+
+/**
+ * Checks whether the direct HTTP client or the outer Streamable HTTP /mcp
+ * request has aborted/disconnected.
+ */
+export function isClientDisconnected(req: Request): boolean {
+  if (req.signal?.aborted) {
+    return true;
+  }
+  const outer = internalMcpRequests.get(req);
+  return Boolean(outer?.signal?.aborted);
+}

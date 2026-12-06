@@ -36,6 +36,7 @@ export interface AppVariables {
   upstream_error?: string;
   query_target?: string;
   matched_endpoint?: import("./config/catalog").EndpointCatalogEntry;
+  payment_verified?: boolean;
 }
 
 export type AppBindings = {
