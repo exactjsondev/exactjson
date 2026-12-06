@@ -175,6 +175,7 @@ export function renderSetupHtml(
         idPrefix: "setup-gen",
         defaultPack: "all",
         networkLabel,
+        network,
       })}
     </section>
 
@@ -222,7 +223,7 @@ export function renderSetupHtml(
         <div class="spec-cell surface">
           <h3>Spend discipline</h3>
           <ul class="clean-list">
-            <li>Keep <code>MAX_PAYMENT_USD="$0.05"</code> (or <code>maxAmountPerPayment: "$0.05"</code>) enforced client-side.</li>
+            <li>Keep <code>MAX_PAYMENT_USD="$0.05"</code> per call (and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per stdio session, or <code>maxAmountPerPayment: "$0.05"</code> in the SDK) enforced client-side.</li>
             <li>Keep <code>BUYER_PRIVATE_KEY</code> in an ignored <code>.env</code> or local MCP config — ExactJSON never sees your key.</li>
             <li>Fund the signing address with only the operational balance your workflow needs.</li>
           </ul>
@@ -242,9 +243,9 @@ export function renderSetupHtml(
           </div>
         </details>
         <details class="faq-item">
-          <summary>Spend cap exceeded? Check MAX_PAYMENT_USD</summary>
+          <summary>Spend cap exceeded? Check MAX_PAYMENT_USD &amp; MAX_SESSION_SPEND_USD</summary>
           <div class="faq-answer">
-            Keep <code>MAX_PAYMENT_USD="$0.05"</code> in MCP (or <code>maxAmountPerPayment: "$0.05"</code> in the SDK). All ${CATALOG.length} ExactJSON endpoints are $0.005–$0.015.
+            Keep <code>MAX_PAYMENT_USD="$0.05"</code> per call and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per session in <code>exactjson-mcp</code> (raise <code>MAX_SESSION_SPEND_USD</code> for larger batch runs), or <code>maxAmountPerPayment: "$0.05"</code> in the SDK. All ${CATALOG.length} ExactJSON endpoints are $0.005–$0.015.
           </div>
         </details>
       </div>
@@ -273,7 +274,7 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     const meta = HUMAN_PACK_META[pack.id];
     const count = getPackEndpoints([pack.id]).length;
     const stdioCmd = `npx ${meta.stdioArgs.join(" ")}`;
-    return `- **${meta.label}** (${count} tools — ${meta.plainTitle}): Local \`${stdioCmd}\` | Remote \`${baseUrl}${meta.mcpRemotePath}\``;
+    return `- **${meta.label}** (${count} paid + 1 free tool — ${meta.plainTitle}): Local \`${stdioCmd}\` | Remote \`${baseUrl}${meta.mcpRemotePath}\``;
   });
 
   const lines = [
@@ -285,13 +286,9 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     "",
     "### MCP Packs (Single packs <= 15 tools give sharpest tool selection)",
     ...packLines,
-    `- **All packs** (${CATALOG.length} tools): Local \`npx -y exactjson-mcp --pack all\` | Remote \`${baseUrl}/mcp/all\``,
+    `- **All packs** (${CATALOG.length} paid + 1 free tool): Local \`npx -y exactjson-mcp --pack all\` | Remote \`${baseUrl}/mcp/all\``,
     "",
-    "Already using AgentCash or an x402-native MCP client? Point directly to `" +
-      baseUrl +
-      "` or `" +
-      baseUrl +
-      "/mcp/<pack>` — no local bridge needed.",
+    `Already using AgentCash or an x402-native MCP client? Point directly to \`${baseUrl}/mcp\` (or \`${baseUrl}/mcp/<pack>\` / \`${baseUrl}/mcp/all\`) — no local bridge needed.`,
     "",
     "### Option A: Agent Prompt (Cursor, Claude Code, Antigravity, Lovable, Bolt, Replit)",
     "```text",
@@ -310,7 +307,7 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     "",
     "### Option C: TypeScript SDK",
     "```ts",
-    buildSdkSnippet(baseUrl, "all"),
+    buildSdkSnippet(baseUrl, "all", network),
     "```",
     "",
     "## Step 2 — Add a Base USDC Signing Key",
@@ -325,7 +322,7 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     "",
     "## Step 3 — Verify Live",
     '- Run `exactjson_health` ($0.00) in MCP or probe any `/v1/*` route with `curl -i` to inspect `PAYMENT-REQUIRED`.',
-    '- Keep `MAX_PAYMENT_USD="$0.05"` (or `maxAmountPerPayment: "$0.05"`) enforced client-side.',
+    '- Keep `MAX_PAYMENT_USD="$0.05"` per call and `MAX_SESSION_SPEND_USD="$1.00"` per session in `exactjson-mcp` (or `maxAmountPerPayment: "$0.05"` in the SDK) enforced client-side.',
     "- **Pay-only-on-success:** HTTP `200` with `PAYMENT-RESPONSE` settles $0.005–$0.015; `400`, `404`, `502`, and `503` always cost **$0.00**.",
     `- **Troubleshooting:** Verify native Base USDC (\`${WALLET_LINKS.baseUsdcContract}\`), verify \`BUYER_PRIVATE_KEY\` starts with \`0x\`, and confirm your spend cap is \`$0.05\`.`,
     `- **Legal & Attributions:** Terms of Service (${baseUrl}/terms) · Privacy Policy (${baseUrl}/privacy) · Data Attributions (${baseUrl}/attributions).`,

@@ -152,7 +152,7 @@ export function buildTermsMarkdown(baseUrl: string, imprint: OperatorImprint): s
     "",
     "## 2. Pricing, Settlement, VAT & Spend Controls",
     "- Paid endpoints quote exact per-call prices (`$0.005–$0.015` USDC on Base Mainnet `eip155:8453`, **exclusive of VAT / excl. btw where applicable**, per `Art. 3:15d(2)` Dutch Civil Code) in HTTP `402` responses (`PAYMENT-REQUIRED` header).",
-    "- **Pay-only-on-success:** Only HTTP `200` responses settle payment. HTTP `400`, `402`, `404`, `405`, `502`, and `503` responses settle `$0.00`.",
+    "- **Pay-only-on-success:** ExactJSON submits payment settlement strictly after generating an HTTP `200` response; HTTP `400`, `402`, `404`, `405`, `408`, `502`, and `503` responses settle `$0.00`. Once an HTTP `200` settlement is broadcast to Base via the x402 facilitator, confirmed on-chain transfers are final even if a client-side timeout or network drop interrupts response delivery.",
     "- Payments are signed locally via gasless EIP-3009 authorizations. ExactJSON never custodies user funds or private keys. You are solely responsible for securing your signing keys and enforcing client-side spend caps (such as `MAX_PAYMENT_USD`).",
     "",
     "## 3. Informational Scope & Prohibited High-Risk Uses",
@@ -237,7 +237,7 @@ export function renderTermsHtml(baseUrl: string, imprint: OperatorImprint): stri
         <h2>Pay-only-on-success, VAT &amp; spend caps</h2>
         <ul class="clean-list">
           <li><strong>Upfront pricing (excl. VAT):</strong> Paid <code>/v1/*</code> routes quote exact Base Mainnet USDC terms ($0.005–$0.015, <strong>exclusive of VAT / excl. btw where applicable</strong>) in HTTP <code>402</code> headers before signing.</li>
-          <li><strong>HTTP 200 settlement only:</strong> <code>400</code>, <code>402</code>, <code>404</code>, <code>405</code>, <code>502</code>, and <code>503</code> responses never settle ($0.00 charged).</li>
+          <li><strong>HTTP 200 settlement only:</strong> ${escapeHtml(SERVICE_NAME)} submits settlement strictly after generating an HTTP <code>200</code> response; <code>400</code>, <code>402</code>, <code>404</code>, <code>405</code>, <code>408</code>, <code>502</code>, and <code>503</code> responses never settle ($0.00 charged). Once broadcast to Base via the facilitator, confirmed on-chain transfers are final even if a client-side timeout or network drop interrupts response delivery.</li>
           <li><strong>Non-custodial signing:</strong> EIP-3009 authorizations sign locally on your machine. You are responsible for securing signing keys and enforcing client spend caps (such as <code>MAX_PAYMENT_USD</code>).</li>
         </ul>
       </div>
@@ -336,7 +336,7 @@ export function buildPrivacyMarkdown(baseUrl: string, imprint: OperatorImprint):
     "- `CHALLENGED_402` (unpaid price quotes): automatically pruned daily after **7 days**.",
     "- `VERIFY_FAILED` (invalid signatures): automatically pruned daily after **14 days**.",
     "- `UNSETTLED_ERROR` (`400`, `404`, `405`, `503`): automatically pruned daily after **30 days**.",
-    "- `UNSETTLED_ERROR` (`500`, `502` server/upstream outages): automatically pruned daily after **90 days**.",
+    "- `UNSETTLED_ERROR` (`408` post-verification client disconnects and `500`/`502` server or upstream outages; pre-verification disconnects log zero rows): automatically pruned daily after **90 days**.",
     "- `SETTLED` (paid fiscal receipts): retained **7 years** under Dutch fiscal recordkeeping law (`Art. 52(4)` AWR), or **10 years** under `Art. 369k` Directive `2006/112/EC` where EU One-Stop Shop (OSS) rules apply.",
     "",
     "## 5. Your Rights, On-Chain Limits & Supervisory Authority",
@@ -423,7 +423,7 @@ export function renderPrivacyHtml(baseUrl: string, imprint: OperatorImprint): st
           <dt>Unpaid <code>402</code> quotes</dt><dd>Deleted daily after <strong>7 days</strong></dd>
           <dt><code>VERIFY_FAILED</code> rows</dt><dd>Deleted daily after <strong>14 days</strong></dd>
           <dt>Client / pause errors (<code>400/404/405/503</code>)</dt><dd>Deleted daily after <strong>30 days</strong></dd>
-          <dt>Server / upstream errors (<code>500/502</code>)</dt><dd>Deleted daily after <strong>90 days</strong></dd>
+          <dt>Post-verify disconnects &amp; server errors (<code>408/500/502</code>)</dt><dd>Deleted daily after <strong>90 days</strong> (pre-verify disconnects log zero rows)</dd>
           <dt>Paid fiscal records (<code>SETTLED</code>)</dt><dd>Retained <strong>7 years</strong> (Dutch Art. 52(4) AWR; or <strong>10 years</strong> under Art. 369k VAT Directive if EU OSS applies)</dd>
         </dl>
       </div>

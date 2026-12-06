@@ -136,6 +136,10 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     expect(termsHtml).toContain("Rechtbank Amsterdam");
     expect(termsHtml).toContain('href="https://exactjson.com/terms.md"');
     expect(termsHtml).toContain("exclusive of VAT");
+    expect(termsHtml).toContain("<code>408</code>");
+    expect(termsHtml).toContain(
+      "confirmed on-chain transfers are final even if a client-side timeout or network drop interrupts response delivery",
+    );
 
     const termsDownloadRes = await app.request(
       "https://exactjson.com/terms.md",
@@ -161,6 +165,10 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     ).text();
     expect(termsMd).toContain("# ExactJSON Terms of Service");
     expect(termsMd).toContain("ExactJSON Test B.V.");
+    expect(termsMd).toContain("`408`");
+    expect(termsMd).toContain(
+      "confirmed on-chain transfers are final even if a client-side timeout or network drop interrupts response delivery",
+    );
 
     const notFoundMdRes = await app.request(
       "https://exactjson.com/does-not-exist",
@@ -207,8 +215,23 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     expect(privacyHtml).toContain("Coinbase");
     expect(privacyHtml).toContain("EDPB Guidelines 02/2025 v2.0");
     expect(privacyHtml).toContain("90 days");
+    expect(privacyHtml).toContain("408/500/502");
+    expect(privacyHtml).toContain("pre-verify disconnects log zero rows");
     expect(privacyHtml).toContain("7 years");
     expect(privacyHtml).toContain("Art. 52(4) AWR");
+
+    const privacyMd = await (
+      await app.request("https://exactjson.com/privacy", { headers: { Accept: "text/markdown" } }, env)
+    ).text();
+    expect(privacyMd).toContain("`408` post-verification client disconnects");
+    expect(privacyMd).toContain("pre-verification disconnects log zero rows");
+
+    const uiJs = readFileSync(resolve(process.cwd(), "public/ui.js"), "utf8");
+    expect(uiJs).toContain('plainTitle: "Papers, Chemicals & Trials"');
+    expect(uiJs).not.toContain("Papers, Chemistry & Trials");
+    expect(uiJs).toContain("getBoundingClientRect()");
+    const uiHexCast = ["process.env.BUYER_PRIVATE_KEY as \\`0x\\$", "{string}\\`"].join("");
+    expect(uiJs).toContain(uiHexCast);
 
     const attrHtml = await (
       await app.request(

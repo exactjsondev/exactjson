@@ -357,8 +357,8 @@ export function renderPricingHtml(
       </div>
       <div class="spec-cell surface">
         <span class="coord">Client-side spend protection</span>
-        <h2>Hard per-call spend caps</h2>
-        <p>Set a hard limit on every call with <code>MAX_PAYMENT_USD="$0.05"</code> in <code>exactjson-mcp</code> or <code>.setSpendControls({ maxAmountPerPayment: "$0.05" })</code> in <code>@x402/fetch</code>.</p>
+        <h2>Hard client-side spend caps</h2>
+        <p>Set hard limits before signing with <code>MAX_PAYMENT_USD="$0.05"</code> per call and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per session in <code>exactjson-mcp</code>, or <code>.setSpendControls({ maxAmountPerPayment: "$0.05" })</code> in <code>@x402/fetch</code>.</p>
       </div>
     </section>`;
 
@@ -507,7 +507,7 @@ export function renderAboutHtml(
 
   return renderSwissShell({
     baseUrl,
-    title: "About ExactJSON — Live, deterministic x402 APIs for AI agents",
+    title: "About — ExactJSON: Live, deterministic x402 APIs",
     description:
       "Learn how ExactJSON delivers compact, deterministic, fail-closed JSON endpoints and MCP tools for AI agents on Cloudflare Workers and Base Mainnet USDC.",
     canonicalPath: "/about",

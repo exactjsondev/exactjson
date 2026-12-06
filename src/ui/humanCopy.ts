@@ -246,17 +246,21 @@ export function buildMcpConfigSnippet(_baseUrl: string, pack: SetupPackChoice): 
   );
 }
 
-export function buildSdkSnippet(baseUrl: string, pack: SetupPackChoice): string {
+export function buildSdkSnippet(
+  baseUrl: string,
+  pack: SetupPackChoice,
+  network = "eip155:8453",
+): string {
   const meta = HUMAN_PACK_META[pack];
   return `import { wrapFetchWithPayment, x402Client } from "${X402_FETCH_PKG}";
 import { registerExactEvmScheme } from "${X402_EVM_PKG}";
 import { privateKeyToAccount } from "viem/accounts";
 
+const key = process.env.BUYER_PRIVATE_KEY as \`0x\${string}\`;
 const client = new x402Client()
-  .setSpendControls({ maxAmountPerPayment: "$0.05" });
-registerExactEvmScheme(client, {
-  signer: privateKeyToAccount(process.env.BUYER_PRIVATE_KEY),
-});
+  .setSpendControls({ maxAmountPerPayment: "$0.05" })
+  .registerPolicy((_v, reqs) => reqs.filter((r) => r.network === "${network}"));
+registerExactEvmScheme(client, { signer: privateKeyToAccount(key) });
 
 const payFetch = wrapFetchWithPayment(fetch, client);
 const res = await payFetch("${baseUrl}${meta.samplePathWithQuery}");
@@ -281,7 +285,7 @@ export function renderDialog(opts: DialogOptions): string {
     ? `<div class="modal-foot">${opts.footerHtml}</div>`
     : "";
 
-  return `<dialog id="${safeId}" class="modal-dialog" aria-labelledby="${titleId}">
+  return `<dialog id="${safeId}" class="modal-dialog" closedby="any" aria-labelledby="${titleId}">
     <div class="modal-head">
       <div class="modal-head-copy">
         ${eyebrowHtml}
@@ -301,10 +305,12 @@ export interface PackSetupWidgetOptions {
   idPrefix: string;
   defaultPack?: SetupPackChoice;
   networkLabel: string;
+  network?: string;
 }
 
 export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
   const pack: SetupPackChoice = opts.defaultPack ?? "all";
+  const network = opts.network ?? "eip155:8453";
   const safeId = escapeHtml(opts.idPrefix);
   const activePacks = getActivePacks();
 
@@ -320,10 +326,10 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
 
   const promptRaw = buildVibePrompt(opts.baseUrl, pack);
   const mcpRaw = buildMcpConfigSnippet(opts.baseUrl, pack);
-  const sdkRaw = buildSdkSnippet(opts.baseUrl, pack);
+  const sdkRaw = buildSdkSnippet(opts.baseUrl, pack, network);
   const packMeta = HUMAN_PACK_META[pack];
 
-  return `<div class="setup-generator" data-setup-generator data-base-url="${escapeHtml(opts.baseUrl)}" data-network-label="${escapeHtml(opts.networkLabel)}">
+  return `<div class="setup-generator" data-setup-generator data-base-url="${escapeHtml(opts.baseUrl)}" data-network="${escapeHtml(network)}" data-network-label="${escapeHtml(opts.networkLabel)}">
     <div class="gen-pack-bar">
       <div class="gen-pack-group" role="group" aria-label="Choose a tool pack">
         <span class="gen-pack-label">Pack:</span>

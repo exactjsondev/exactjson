@@ -171,12 +171,12 @@ export function renderLandingHtml(
     wrap: true,
   });
 
-  // Hero Tab 3: MCP Config
+  // Hero Tab 3: MCP Config (all 24 paid + 1 free tool, matching Tab 2 & badge)
   const mcpWell = renderCodeWell({
     id: "hero-mcp-json",
-    label: "Local MCP · npx -y exactjson-mcp",
+    label: "Local MCP · npx -y exactjson-mcp --pack all",
     copyLabel: "Copy MCP client configuration JSON",
-    codeHtml: highlightJson(buildMcpConfigSnippet(baseUrl, "markets")),
+    codeHtml: highlightJson(buildMcpConfigSnippet(baseUrl, "all")),
     receiptLeft: "Local EIP-3009 signing · MAX_PAYMENT_USD=$0.05",
     receiptRight: "$0 ETH gas",
   });
@@ -440,7 +440,7 @@ export function renderLandingHtml(
           <a class="swiss-btn primary" href="${safeBase}/setup">Full Quickstart →</a>
         </div>
       </div>
-      ${renderPackSetupWidget({ baseUrl, idPrefix: "home-gen", defaultPack: "all", networkLabel })}
+      ${renderPackSetupWidget({ baseUrl, idPrefix: "home-gen", defaultPack: "all", networkLabel, network })}
     </section>
 
     <section class="swiss-section" aria-labelledby="faq-heading">

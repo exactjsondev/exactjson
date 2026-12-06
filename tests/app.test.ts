@@ -445,6 +445,11 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain("/v1/execution/quote-check?coin=BTC&amp;mode=perps");
     expect(html).toContain("$0.01");
     expect(html).toContain("npx -y exactjson-mcp");
+    expect(html).toContain("Local MCP · npx -y exactjson-mcp --pack all");
+    expect(html).toContain('closedby="any"');
+    expect(html).toContain("overflow-wrap: anywhere;");
+    const hexTypeSpan = ['as <span class="tok-str">`0x$', '{string}`</span>'].join("");
+    expect(html).toContain(hexTypeSpan);
     expect(html).toContain("hello@exactjson.com");
     expect(html).toContain(DISCLAIMER);
     expect(html).toContain('<main id="main-content">');
@@ -529,9 +534,14 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       expect(htmlPage.status, pagePath).toBe(200);
       expect(htmlPage.headers.get("content-type")).toContain("text/html");
       expect(htmlPage.headers.get("vary")).toContain("Accept");
+      expect(htmlPage.headers.get("access-control-allow-origin")).toBe("*");
       expect(htmlPage.headers.get("content-security-policy")).toContain("default-src 'none'");
       const body = await htmlPage.text();
       expect(body.length, pagePath).toBeGreaterThan(500);
+      const rawTitle = body.match(/<title>([^<]+)<\/title>/)?.[1] ?? "";
+      const decodedTitle = rawTitle.replace(/&amp;/g, "&");
+      expect(decodedTitle.length, `${pagePath} <title> length`).toBeGreaterThan(0);
+      expect(decodedTitle.length, `${pagePath} <title> length`).toBeLessThanOrEqual(60);
       expect(body).toContain("apple-touch-icon.png");
       expect(body).toContain('property="og:title"');
       expect(body).toContain('property="og:image"');
@@ -563,6 +573,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
         expect(body).toContain("https://nodejs.org/");
         expect(body).toContain("data-setup-generator");
         expect(body).toContain("MAX_PAYMENT_USD");
+        expect(body).toContain("MAX_SESSION_SPEND_USD");
       }
 
       if (pagePath === "/contact") {
@@ -579,7 +590,16 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       );
       expect(mdPage.status, `${pagePath} md`).toBe(200);
       expect(mdPage.headers.get("content-type")).toContain("text/markdown");
-      expect((await mdPage.text()).startsWith("# ")).toBe(true);
+      expect(mdPage.headers.get("access-control-allow-origin")).toBe("*");
+      const mdText = await mdPage.text();
+      expect(mdText.startsWith("# ")).toBe(true);
+      if (pagePath === "/setup") {
+        expect(mdText).toContain("Point directly to `http://localhost:8787/mcp`");
+        expect(mdText).toContain("MAX_SESSION_SPEND_USD");
+        const hexKeyCast = ["process.env.BUYER_PRIVATE_KEY as `0x$", "{string}`"].join("");
+        expect(mdText).toContain(hexKeyCast);
+        expect(mdText).toContain(".registerPolicy(");
+      }
     }
 
     // CORS on / (JSON), /health, and /llms-full.txt alias

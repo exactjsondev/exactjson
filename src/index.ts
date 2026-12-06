@@ -87,8 +87,13 @@ const mcpCors = cors({
   maxAge: 86400,
 });
 
-// CORS strictly on paid, MCP, legal, and discovery routes
+// CORS strictly on paid, MCP, legal, and discovery/content-negotiated routes
 app.use("/", x402Cors);
+app.use("/setup", x402Cors);
+app.use("/docs", x402Cors);
+app.use("/pricing", x402Cors);
+app.use("/about", x402Cors);
+app.use("/contact", x402Cors);
 app.use("/health", x402Cors);
 app.use("/terms", x402Cors);
 app.use("/terms.md", x402Cors);
@@ -283,7 +288,7 @@ export async function pruneOldChallengedRequests(db: Env["DB"]): Promise<number>
          LIMIT ?
        )`;
 
-  // Prunes 500/502 outage diagnostic rows after 90 days for GDPR storage limitation
+  // Prunes 408 post-verify disconnect and 500/502 outage diagnostic rows after 90 days via idx_api_requests_server_error_prune
   const deleteServerErrorSql = `DELETE FROM api_requests
        WHERE rowid IN (
          SELECT rowid FROM api_requests
@@ -336,7 +341,7 @@ export default {
         .then((deleted) => {
           if (deleted > 0) {
             console.log(
-              `Pruned ${deleted} unpaid rows (CHALLENGED_402 > ${RETENTION_DAYS_402}d, VERIFY_FAILED > ${RETENTION_DAYS_VERIFY_FAILED}d, 4xx/503 > ${RETENTION_DAYS_NON_REVENUE_ERROR}d, 5xx > ${RETENTION_DAYS_SERVER_ERROR}d)`,
+              `Pruned ${deleted} unpaid rows (CHALLENGED_402 > ${RETENTION_DAYS_402}d, VERIFY_FAILED > ${RETENTION_DAYS_VERIFY_FAILED}d, 4xx/503 > ${RETENTION_DAYS_NON_REVENUE_ERROR}d, 408/5xx > ${RETENTION_DAYS_SERVER_ERROR}d)`,
             );
           }
         })

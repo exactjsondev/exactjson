@@ -589,6 +589,11 @@ export const SWISS_CSS = `
       color: var(--ink-primary);
     }
 
+    h1.page-title code {
+      font-size: clamp(1.25rem, 2.8vw, 2.25rem);
+      overflow-wrap: anywhere;
+    }
+
     .lead {
       font-size: 1.0625rem;
       line-height: 1.62;
@@ -2117,6 +2122,11 @@ export const SWISS_CSS = `
       }
     }
     @media (max-width: 560px) {
+      .page-hero,
+      .protocol-hero,
+      .not-found-hero {
+        padding-inline: 1.25rem;
+      }
       .footer-grid {
         grid-template-columns: minmax(0, 1fr);
         padding: 2rem 1.25rem 1.75rem;

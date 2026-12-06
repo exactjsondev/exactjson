@@ -41,7 +41,7 @@ const PACK_SPECS = {
   },
   research: {
     label: "Research",
-    plainTitle: "Papers, Chemistry & Trials",
+    plainTitle: "Papers, Chemicals & Trials",
     samplePathWithQuery: "/v1/science/citation-verify?doi=10.1038/s41586-021-03819-2",
     mcpRemotePath: "/mcp/research",
     stdioArgs: ["-y", "exactjson-mcp", "--pack", "research"],
@@ -295,11 +295,20 @@ function initDialogs() {
     }
 
     if (
+      !("closedBy" in HTMLDialogElement.prototype) &&
       event.target instanceof HTMLDialogElement &&
       event.target.classList.contains("modal-dialog") &&
       event.target.open
     ) {
-      event.target.close();
+      const rect = event.target.getBoundingClientRect();
+      const isInsideDialog =
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width;
+      if (!isInsideDialog) {
+        event.target.close();
+      }
     }
   });
 }
@@ -442,17 +451,17 @@ function buildMcpConfig(packId) {
   );
 }
 
-function buildSdkSnippet(baseUrl, packId) {
+function buildSdkSnippet(baseUrl, packId, network) {
   const spec = PACK_SPECS[packId];
   return `import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 
+const key = process.env.BUYER_PRIVATE_KEY as \`0x\${string}\`;
 const client = new x402Client()
-  .setSpendControls({ maxAmountPerPayment: "$0.05" });
-registerExactEvmScheme(client, {
-  signer: privateKeyToAccount(process.env.BUYER_PRIVATE_KEY),
-});
+  .setSpendControls({ maxAmountPerPayment: "$0.05" })
+  .registerPolicy((_v, reqs) => reqs.filter((r) => r.network === "${network}"));
+registerExactEvmScheme(client, { signer: privateKeyToAccount(key) });
 
 const payFetch = wrapFetchWithPayment(fetch, client);
 const res = await payFetch("${baseUrl}${spec.samplePathWithQuery}");
@@ -467,6 +476,8 @@ function initSetupGenerator() {
 
     const rawBaseUrl = (gen.dataset.baseUrl || "").trim().replace(/\/+$/, "");
     const baseUrl = SAFE_HTTP_URL_RE.test(rawBaseUrl) ? rawBaseUrl : window.location.origin;
+    const rawNetwork = (gen.dataset.network || "").trim();
+    const network = /^eip155:\d+$/.test(rawNetwork) ? rawNetwork : "eip155:8453";
     const packButtons = Array.from(gen.querySelectorAll("[data-gen-pack]"));
     const statusEl = gen.querySelector("[data-gen-status]");
     const promptLabelEl = gen.querySelector('[data-gen-label="prompt"]');
@@ -508,7 +519,7 @@ function initSetupGenerator() {
         renderJsonTokens(mcpCodeEl, buildMcpConfig(packId));
       }
       if (sdkCodeEl) {
-        sdkCodeEl.textContent = buildSdkSnippet(baseUrl, packId);
+        sdkCodeEl.textContent = buildSdkSnippet(baseUrl, packId, network);
       }
       if (remoteUrlEl) {
         remoteUrlEl.textContent = `${baseUrl}${spec.mcpRemotePath}`;
