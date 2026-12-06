@@ -143,6 +143,7 @@ async function main() {
         reason: `Requested payment ${atomicAmount.toString()} atomic units exceeds hard $0.05 cap (${MAX_USDC_ATOMIC.toString()}).`,
       };
     }
+    return undefined;
   });
 
   const fetchWithPay = wrapFetchWithPayment(fetch, client);

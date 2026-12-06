@@ -14,6 +14,10 @@ dist/
 
 # Test & debug artifacts
 coverage/
+playwright-report/
+test-results/
+blob-report/
+.scannerwork/
 *.log
 
 # OS files

@@ -8,11 +8,14 @@
       "examples/**/*.mjs",
       "mcp/index.mjs",
       "mcp/catalog.generated.mjs",
-      "public/ui.js"
+      "public/ui.js",
+      "vitest.config.ts",
+      "playwright.config.ts"
     ]
   },
   "formatter": {
     "enabled": true,
+    "includes": ["**", "!mcp/catalog.generated.mjs"],
     "indentStyle": "space",
     "indentWidth": 2,
     "lineWidth": 100

@@ -69,6 +69,10 @@ const IGNORED_DIRS = new Set([
   ".worktrees",
   "dist",
   "coverage",
+  "playwright-report",
+  "test-results",
+  "blob-report",
+  ".scannerwork",
 ]);
 
 function collectFiles(targetPath: string, out: string[] = []): string[] {
