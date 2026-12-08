@@ -16,8 +16,8 @@ import {
 } from "../src/packs/world/validation";
 
 describe("world pack — catalog contract, static IATA/ISO tables, and input validation", () => {
-  it("defines 7 world endpoints at v2.0.1 within MCP tool-per-pack and Bazaar 500-char limits", () => {
-    expect(SERVICE_VERSION).toBe("2.0.1");
+  it("defines 7 world endpoints at v2.0.2 within MCP tool-per-pack and Bazaar 500-char limits", () => {
+    expect(SERVICE_VERSION).toBe("2.0.2");
     expect(WORLD_CATALOG.length).toBe(7);
     expect(1 + getPackEndpoints(["world"]).length).toBe(8);
     expect(1 + getPackEndpoints(["world"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
@@ -134,7 +134,9 @@ describe("world pack — catalog contract, static IATA/ISO tables, and input val
 
     // Reject missing, mixed, or out-of-bounds inputs
     expect(parseGeoHazardInput({})).toMatchObject({ ok: false });
-    expect(parseGeoHazardInput({ lat: "37.7", lon: "-122.4", address: "123 Main St" })).toMatchObject({
+    expect(
+      parseGeoHazardInput({ lat: "37.7", lon: "-122.4", address: "123 Main St" }),
+    ).toMatchObject({
       ok: false,
     });
     expect(parseGeoHazardInput({ lat: "37.7" })).toMatchObject({ ok: false });
@@ -184,12 +186,15 @@ describe("world pack — catalog contract, static IATA/ISO tables, and input val
   });
 
   it("validates solar site inputs including strict calendar dates, wind, daylight_only, and min_temp_c thresholds", () => {
-    const ok = parseSolarSiteInput({
-      lat: "52.3676",
-      lon: "4.9041",
-      date: "2026-06-21",
-      max_wind_ms: "8.5",
-    }, Date.UTC(2026, 10, 27));
+    const ok = parseSolarSiteInput(
+      {
+        lat: "52.3676",
+        lon: "4.9041",
+        date: "2026-06-21",
+        max_wind_ms: "8.5",
+      },
+      Date.UTC(2026, 10, 27),
+    );
     expect(ok).toEqual({
       ok: true,
       value: {
@@ -204,23 +209,29 @@ describe("world pack — catalog contract, static IATA/ISO tables, and input val
       },
     });
 
-    const filtered = parseSolarSiteInput({
-      iata: "AMS",
-      daylight_only: "true",
-      min_temp_c: "2.5",
-    }, Date.UTC(2026, 10, 27));
+    const filtered = parseSolarSiteInput(
+      {
+        iata: "AMS",
+        daylight_only: "true",
+        min_temp_c: "2.5",
+      },
+      Date.UTC(2026, 10, 27),
+    );
     expect(filtered.ok).toBe(true);
     if (filtered.ok && filtered.value.mode === "iata") {
       expect(filtered.value.daylightOnly).toBe(true);
       expect(filtered.value.minTempC).toBe(2.5);
     }
 
-    const freezing = parseSolarSiteInput({
-      lat: "52.3",
-      lon: "4.9",
-      daylight_only: "FALSE",
-      min_temp_c: "-15",
-    }, Date.UTC(2026, 10, 27));
+    const freezing = parseSolarSiteInput(
+      {
+        lat: "52.3",
+        lon: "4.9",
+        daylight_only: "FALSE",
+        min_temp_c: "-15",
+      },
+      Date.UTC(2026, 10, 27),
+    );
     expect(freezing.ok).toBe(true);
     if (freezing.ok && freezing.value.mode === "coords") {
       expect(freezing.value.daylightOnly).toBe(false);
@@ -229,19 +240,22 @@ describe("world pack — catalog contract, static IATA/ISO tables, and input val
 
     // Reject impossible calendar date 2026-02-30, out-of-range wind/temp, and invalid daylight_only
     expect(
-      parseSolarSiteInput({ lat: "52.3", lon: "4.9", date: "2026-02-30" }, Date.UTC(2026, 10, 27))
+      parseSolarSiteInput({ lat: "52.3", lon: "4.9", date: "2026-02-30" }, Date.UTC(2026, 10, 27)),
     ).toMatchObject({ ok: false });
     expect(
-      parseSolarSiteInput({ lat: "52.3", lon: "4.9", max_wind_ms: "0" }, Date.UTC(2026, 10, 27))
+      parseSolarSiteInput({ lat: "52.3", lon: "4.9", max_wind_ms: "0" }, Date.UTC(2026, 10, 27)),
     ).toMatchObject({ ok: false });
     expect(
-      parseSolarSiteInput({ lat: "52.3", lon: "4.9", daylight_only: "yes" }, Date.UTC(2026, 10, 27))
+      parseSolarSiteInput(
+        { lat: "52.3", lon: "4.9", daylight_only: "yes" },
+        Date.UTC(2026, 10, 27),
+      ),
     ).toMatchObject({ ok: false });
     expect(
-      parseSolarSiteInput({ lat: "52.3", lon: "4.9", min_temp_c: "-41" }, Date.UTC(2026, 10, 27))
+      parseSolarSiteInput({ lat: "52.3", lon: "4.9", min_temp_c: "-41" }, Date.UTC(2026, 10, 27)),
     ).toMatchObject({ ok: false });
     expect(
-      parseSolarSiteInput({ lat: "52.3", lon: "4.9", min_temp_c: "45" }, Date.UTC(2026, 10, 27))
+      parseSolarSiteInput({ lat: "52.3", lon: "4.9", min_temp_c: "45" }, Date.UTC(2026, 10, 27)),
     ).toMatchObject({ ok: false });
   });
 });

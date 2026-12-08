@@ -1,0 +1,19 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.exactjsondev/exactjson-commerce",
+  "title": "ExactJSON Commerce — Live, deterministic x402 APIs for AI agents",
+  "description": "Live, deterministic x402 APIs for AI agents: EU VIES VAT/IBAN, KYB, recalls & country risk.",
+  "websiteUrl": "https://exactjson.com",
+  "repository": {
+    "url": "https://github.com/exactjsondev/exactjson",
+    "source": "github",
+    "subfolder": "mcp"
+  },
+  "version": "2.0.2",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://exactjson.com/mcp/commerce"
+    }
+  ]
+}

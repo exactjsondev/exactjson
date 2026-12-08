@@ -12,7 +12,7 @@ import {
 export function buildMcpInstructions(
   packs: readonly PackId[] = ["markets"],
   isAll = false,
-  catalogEntries: readonly EndpointCatalogEntry[] = CATALOG
+  catalogEntries: readonly EndpointCatalogEntry[] = CATALOG,
 ): string {
   const activeSet = new Set<PackId>(catalogEntries.map((e) => e.pack));
   const effectivePacks = packs.filter((id) => activeSet.has(id));
@@ -39,23 +39,31 @@ export function buildMcpInstructions(
 export const MCP_INSTRUCTIONS = buildMcpInstructions(["markets"], false);
 
 export interface McpToolAnnotations {
-  readOnlyHint: true;
+  readOnlyHint: boolean;
   destructiveHint: false;
-  idempotentHint: true;
+  idempotentHint: boolean;
   openWorldHint: true;
 }
 
 export interface McpToolDescriptor {
   name: string;
+  title: string;
   description: string;
   inputSchema: Record<string, unknown>;
   annotations: McpToolAnnotations;
 }
 
-const READ_ONLY_TOOL_ANNOTATIONS: McpToolAnnotations = {
+export const FREE_READ_ONLY_TOOL_ANNOTATIONS: McpToolAnnotations = {
   readOnlyHint: true,
   destructiveHint: false,
   idempotentHint: true,
+  openWorldHint: true,
+};
+
+export const PAID_TOOL_ANNOTATIONS: McpToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
   openWorldHint: true,
 };
 
@@ -109,16 +117,18 @@ export function buildMcpTools(options: McpToolScopeOptions = {}): McpToolDescrip
   return [
     {
       name: "exactjson_health",
+      title: "ExactJSON Service Health",
       description:
         "Free: Check ExactJSON API availability, version, network (Base eip155:8453), and paused status before running paid workflows.",
       inputSchema: { type: "object", properties: {}, required: [] },
-      annotations: READ_ONLY_TOOL_ANNOTATIONS,
+      annotations: FREE_READ_ONLY_TOOL_ANNOTATIONS,
     },
     ...scopedEntries.map((entry) => ({
       name: `exactjson_${entry.id}`,
+      title: entry.summary,
       description: `Paid (${entry.priceFormatted} USDC): ${entry.description}`,
       inputSchema: toMcpToolInputSchema(entry.inputSchema),
-      annotations: READ_ONLY_TOOL_ANNOTATIONS,
+      annotations: PAID_TOOL_ANNOTATIONS,
     })),
   ];
 }
@@ -131,7 +141,7 @@ export type ResolvedMcpTool =
 
 export function resolveMcpToolEndpoint(
   toolName: string,
-  options: McpToolScopeOptions = {}
+  options: McpToolScopeOptions = {},
 ): ResolvedMcpTool {
   if (toolName === "exactjson_health") {
     return { kind: "health" };

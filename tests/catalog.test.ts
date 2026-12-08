@@ -5,6 +5,7 @@ import {
   DISCLAIMER,
   MAX_BAZAAR_DESCRIPTION_LENGTH,
   MAX_MCP_TOOLS_PER_PACK,
+  MAX_ROUTE_DESCRIPTION_LENGTH,
   PACKS,
   PACK_IDS,
   SERVICE_NAME,
@@ -43,7 +44,7 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
       const endpoints = getPackEndpoints([packId]);
       expect(
         1 + endpoints.length,
-        `Pack '${packId}' exceeds ${MAX_MCP_TOOLS_PER_PACK} MCP tool ceiling`
+        `Pack '${packId}' exceeds ${MAX_MCP_TOOLS_PER_PACK} MCP tool ceiling`,
       ).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
     }
 
@@ -52,8 +53,9 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
       const mcpWrappedDescription = `Paid (${entry.priceFormatted} USDC): ${entry.description}`;
 
       expect(PACK_IDS).toContain(entry.pack);
+      expect(MAX_ROUTE_DESCRIPTION_LENGTH).toBe(480);
       expect(entry.description.length).toBeGreaterThan(60);
-      expect(entry.description.length).toBeLessThanOrEqual(MAX_BAZAAR_DESCRIPTION_LENGTH);
+      expect(entry.description.length).toBeLessThanOrEqual(MAX_ROUTE_DESCRIPTION_LENGTH);
       expect(mcpWrappedDescription.length).toBeLessThanOrEqual(MAX_BAZAAR_DESCRIPTION_LENGTH);
       expect(entry.description).toContain(packDisclaimer);
       expect(entry.description).toMatch(/\bDo NOT use for\b/);
@@ -64,7 +66,7 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
       for (const key of requiredKeys) {
         expect(
           Object.hasOwn(entry.outputExample, key),
-          `Expected outputExample for ${entry.id} to contain required schema key '${key}'`
+          `Expected outputExample for ${entry.id} to contain required schema key '${key}'`,
         ).toBe(true);
       }
     }
@@ -131,7 +133,7 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
 
   it("uses exact root-app full paths, compliant upstream USER_AGENT, and typed numeric MCP param metadata", () => {
     expect(SERVICE_NAME).toBe("ExactJSON");
-    expect(SERVICE_VERSION).toBe("2.0.1");
+    expect(SERVICE_VERSION).toBe("2.0.2");
     expect(USER_AGENT).toBe("ExactJSON/2.0 (+https://exactjson.com; mailto:hello@exactjson.com)");
     expect(DISCLAIMER).toBe(
       "Informational metadata only; not financial, legal, tax, medical, or operational safety advice.",
@@ -197,13 +199,17 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
     );
   });
 
-  it("verifies all @x402/* dependencies are >= 2.27.0 and @x402/paywall is absent", () => {
+  it("verifies all @x402/* dependencies are >= 2.27.0 and @x402/paywall, @coinbase/x402, and runtime @x402/evm are absent", () => {
+    const prodDeps: Record<string, string> = pkg.dependencies ?? {};
     const allDeps: Record<string, string> = {
-      ...(pkg.dependencies ?? {}),
+      ...prodDeps,
       ...(pkg.devDependencies ?? {}),
     };
 
     expect(allDeps["@x402/paywall"]).toBeUndefined();
+    expect(allDeps["@coinbase/x402"]).toBeUndefined();
+    expect(prodDeps["@x402/evm"]).toBeUndefined();
+    expect(prodDeps.viem).toBeUndefined();
 
     const x402Deps = Object.entries(allDeps).filter(([name]) => name.startsWith("@x402/"));
     expect(x402Deps.length).toBeGreaterThanOrEqual(4);

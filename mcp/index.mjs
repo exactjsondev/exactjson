@@ -32,7 +32,8 @@ const ALLOWED_NETWORKS = new Set(
 );
 
 function parseUsdLimit(rawValue, envName, defaultFormatted) {
-  const raw = rawValue === undefined || rawValue.trim().length === 0 ? defaultFormatted : rawValue.trim();
+  const raw =
+    rawValue === undefined || rawValue.trim().length === 0 ? defaultFormatted : rawValue.trim();
   const match = /^\$?(?:(\d+)(?:\.(\d{1,6}))?|\.(\d{1,6}))$/.exec(raw);
   if (!match) {
     throw new Error(
@@ -263,13 +264,13 @@ async function getPaidFetch() {
   const rawKey = process.env.BUYER_PRIVATE_KEY?.trim();
   if (!rawKey) {
     throw new Error(
-      "BUYER_PRIVATE_KEY environment variable is required to call paid ExactJSON endpoints (Base Mainnet USDC). Set BUYER_PRIVATE_KEY to a dedicated low-balance Base wallet key (and MAX_PAYMENT_USD, e.g. $0.05) — or call exactjson_health for free. Docs: https://exactjson.com/#quickstart",
+      "BUYER_PRIVATE_KEY environment variable is required to call paid ExactJSON endpoints (Base Mainnet USDC). Set BUYER_PRIVATE_KEY to a dedicated low-balance Base wallet key (and MAX_PAYMENT_USD, e.g. $0.05) — or call exactjson_health for free. Docs: https://exactjson.com/setup",
     );
   }
   const normalizedKey = /^0x/i.test(rawKey) ? `0x${rawKey.slice(2)}` : `0x${rawKey}`;
   if (!/^0x[0-9a-fA-F]{64}$/.test(normalizedKey)) {
     throw new Error(
-      "Invalid BUYER_PRIVATE_KEY format: expected a 64-character hex EVM private key (with or without 0x prefix) for a low-balance Base Mainnet USDC wallet. Replace any placeholder value in your MCP config. Docs: https://exactjson.com/#quickstart",
+      "Invalid BUYER_PRIVATE_KEY format: expected a 64-character hex EVM private key (with or without 0x prefix) for a low-balance Base Mainnet USDC wallet. Replace any placeholder value in your MCP config. Docs: https://exactjson.com/setup",
     );
   }
 
@@ -494,18 +495,29 @@ const server = new McpServer(
   },
 );
 
-const READ_ONLY_ANNOTATIONS = {
+const FREE_READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
   destructiveHint: false,
   idempotentHint: true,
   openWorldHint: true,
 };
 
-server.tool(
+const PAID_TOOL_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+};
+
+server.registerTool(
   "exactjson_health",
-  "Free: Check ExactJSON API availability, version, network (Base eip155:8453), and paused status before running paid workflows.",
-  {},
-  READ_ONLY_ANNOTATIONS,
+  {
+    title: "ExactJSON Service Health",
+    description:
+      "Free: Check ExactJSON API availability, version, network (Base eip155:8453), and paused status before running paid workflows.",
+    inputSchema: {},
+    annotations: FREE_READ_ONLY_ANNOTATIONS,
+  },
   async () => {
     try {
       const res = await fetch(`${BASE_URL}/health`, {
@@ -540,11 +552,14 @@ server.tool(
 const allowedPackSet = new Set(packCtx.packs);
 for (const entry of ENDPOINTS) {
   if (!allowedPackSet.has(entry.pack)) continue;
-  server.tool(
+  server.registerTool(
     `exactjson_${entry.id}`,
-    `Paid (${entry.priceFormatted} USDC): ${entry.description}`,
-    buildZodShape(entry.inputSchema),
-    READ_ONLY_ANNOTATIONS,
+    {
+      title: entry.summary,
+      description: `Paid (${entry.priceFormatted} USDC): ${entry.description}`,
+      inputSchema: buildZodShape(entry.inputSchema),
+      annotations: PAID_TOOL_ANNOTATIONS,
+    },
     async (args) => callPaidEndpoint(entry.path, args),
   );
 }

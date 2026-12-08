@@ -16,6 +16,7 @@ export const TTL_MS = {
   MACRO_TREASURY: 1_800_000, // 30 min (daily official US Treasury release)
   MACRO_NYFED: 1_800_000, // 30 min (daily official NY Fed release)
   PAUSE_STATE: 15_000, // 15s (service_control.paused cache across edge isolates)
+  X402_FACILITATOR_SUPPORTED: 3_600_000, // 1 hr (CDP GET /supported capabilities across edge isolates)
   OSS_PACKAGE_AUDIT: 600_000, // 10 min
   OSS_RUNTIME_EOL: 43_200_000, // 12 hr
   SEC_CVE_DETAIL: 1_800_000, // 30 min
@@ -164,7 +165,9 @@ function buildEdgeCacheKey(key: string): Request {
  * Automatically activates across requests in the same PoP when a custom domain is attached,
  * and safely returns miss on *.workers.dev, local dev, and Node test runtimes.
  */
-export async function readEdgeCache<T>(key: string): Promise<{ hit: true; value: T } | { hit: false }> {
+export async function readEdgeCache<T>(
+  key: string,
+): Promise<{ hit: true; value: T } | { hit: false }> {
   const edgeCache = getDefaultEdgeCache();
   if (!edgeCache) return { hit: false };
   try {
@@ -216,7 +219,10 @@ export interface WithTwoTierCacheOptions<T, E = T> {
   fetcher: () => Promise<T>;
 }
 
-const inFlightByCache = new WeakMap<BoundedTtlCache, Map<string, Promise<TwoTierCacheResult<unknown>>>>();
+const inFlightByCache = new WeakMap<
+  BoundedTtlCache,
+  Map<string, Promise<TwoTierCacheResult<unknown>>>
+>();
 
 function getInFlightMap(cache: BoundedTtlCache): Map<string, Promise<TwoTierCacheResult<unknown>>> {
   let map = inFlightByCache.get(cache);
@@ -232,7 +238,7 @@ function getInFlightMap(cache: BoundedTtlCache): Map<string, Promise<TwoTierCach
  * with per-isolate singleflight coalescing and optional non-blocking waitUntil edge writes.
  */
 export async function withTwoTierCache<T, E = T>(
-  options: WithTwoTierCacheOptions<T, E>
+  options: WithTwoTierCacheOptions<T, E>,
 ): Promise<TwoTierCacheResult<T>> {
   const {
     key,
@@ -276,9 +282,7 @@ export async function withTwoTierCache<T, E = T>(
     if (useEdgeCache) {
       const edge = await readEdge(edgeKey);
       if (edge.hit) {
-        const value = deserializeEdge
-          ? deserializeEdge(edge.value)
-          : (edge.value as unknown as T);
+        const value = deserializeEdge ? deserializeEdge(edge.value) : (edge.value as unknown as T);
         if (value !== null) {
           cache.set(key, value, ttlMs);
           return { value, cacheHit: true };

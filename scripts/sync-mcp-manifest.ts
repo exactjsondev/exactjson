@@ -13,7 +13,7 @@ export function renderMcpManifestSource(): string {
         disclaimer: PACKS[id].disclaimer,
         workflows: PACKS[id].workflows,
       },
-    ])
+    ]),
   );
 
   const endpoints = CATALOG.map((entry) => ({
@@ -21,6 +21,7 @@ export function renderMcpManifestSource(): string {
     pack: entry.pack,
     path: entry.path,
     priceFormatted: entry.priceFormatted,
+    summary: entry.summary,
     description: entry.description,
     inputSchema: {
       properties: entry.inputSchema.properties,
@@ -39,13 +40,12 @@ export function renderMcpManifestSource(): string {
 }
 
 const isMain =
-  Boolean(process.argv[1]) &&
-  fileURLToPath(import.meta.url) === resolve(process.argv[1]!);
+  Boolean(process.argv[1]) && fileURLToPath(import.meta.url) === resolve(process.argv[1]!);
 
 if (isMain) {
   const outPath = resolve(process.cwd(), "mcp/catalog.generated.mjs");
   writeFileSync(outPath, renderMcpManifestSource(), "utf8");
   console.log(
-    `Generated ${pathToFileURL(outPath).pathname} (${CATALOG.length} endpoints across ${PACK_IDS.length} packs).`
+    `Generated ${pathToFileURL(outPath).pathname} (${CATALOG.length} endpoints across ${PACK_IDS.length} packs).`,
   );
 }

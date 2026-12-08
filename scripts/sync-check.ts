@@ -5,6 +5,7 @@ import {
   getPackEndpoints,
   MAX_BAZAAR_DESCRIPTION_LENGTH,
   MAX_MCP_TOOLS_PER_PACK,
+  MAX_ROUTE_DESCRIPTION_LENGTH,
   PACK_IDS,
   PACKS,
   SERVICE_VERSION,
@@ -68,6 +69,74 @@ function main() {
     failures.push("mcp/server.json packages[0].environmentVariables missing 'EXACTJSON_PACK'");
   }
 
+  const REMOTE_ONLY_PACK_IDS = ["security", "commerce", "world", "research"] as const;
+  for (const packId of REMOTE_ONLY_PACK_IDS) {
+    const manifestRel = `mcp/registry-packs/${packId}/server.json`;
+    try {
+      const packManifest = readJson<{
+        $schema?: string;
+        name?: string;
+        title?: string;
+        description?: string;
+        version?: string;
+        websiteUrl?: string;
+        remotes?: Array<{ type?: string; url?: string }>;
+        packages?: unknown;
+      }>(manifestRel);
+      if (
+        packManifest.$schema !==
+        "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json"
+      ) {
+        failures.push(`${manifestRel} must declare the 2025-12-11 Official MCP Registry schema`);
+      }
+      if (packManifest.name !== `io.github.exactjsondev/exactjson-${packId}`) {
+        failures.push(
+          `${manifestRel} name '${packManifest.name ?? ""}' !== 'io.github.exactjsondev/exactjson-${packId}'`,
+        );
+      }
+      if (packManifest.version !== SERVICE_VERSION) {
+        failures.push(
+          `${manifestRel} version '${packManifest.version ?? ""}' !== SERVICE_VERSION '${SERVICE_VERSION}'`,
+        );
+      }
+      if (
+        !packManifest.title ||
+        packManifest.title.length > 100 ||
+        !packManifest.title.includes("ExactJSON") ||
+        !packManifest.title.includes("Live, deterministic x402 APIs for AI agents")
+      ) {
+        failures.push(
+          `${manifestRel} title must be <= 100 chars and pair ExactJSON with the canonical tagline`,
+        );
+      }
+      if (
+        !packManifest.description ||
+        packManifest.description.length > 100 ||
+        !packManifest.description.includes("Live, deterministic x402 APIs for AI agents")
+      ) {
+        failures.push(
+          `${manifestRel} description must be <= 100 chars and include the canonical tagline`,
+        );
+      }
+      if (packManifest.packages !== undefined) {
+        failures.push(
+          `${manifestRel} must remain remote-only (omit 'packages' so npm 1:1 mcpName validation passes)`,
+        );
+      }
+      if (
+        packManifest.remotes?.length !== 1 ||
+        packManifest.remotes[0]?.type !== "streamable-http" ||
+        packManifest.remotes[0]?.url !== `https://exactjson.com/mcp/${packId}`
+      ) {
+        failures.push(
+          `${manifestRel} must expose exactly one streamable-http remote 'https://exactjson.com/mcp/${packId}'`,
+        );
+      }
+    } catch {
+      failures.push(`Missing or invalid JSON in ${manifestRel}`);
+    }
+  }
+
   // Enforce <= 15 tools per vertical MCP pack ceiling (1 health tool + paid pack tools)
   for (const packId of PACK_IDS) {
     const toolCount = 1 + getPackEndpoints([packId]).length;
@@ -78,8 +147,13 @@ function main() {
     }
   }
 
-  // Enforce Bazaar <= 500 char cap, explicit MCP negative-scope boundary, and pack disclaimer
+  // Enforce route description <= 480 chars, Bazaar <= 500 char cap, explicit MCP negative-scope boundary, and pack disclaimer
   for (const entry of CATALOG) {
+    if (entry.description.length > MAX_ROUTE_DESCRIPTION_LENGTH) {
+      failures.push(
+        `Endpoint '${entry.id}' route description is ${entry.description.length} chars (exceeds ${MAX_ROUTE_DESCRIPTION_LENGTH})`,
+      );
+    }
     const mcpDesc = `Paid (${entry.priceFormatted} USDC): ${entry.description}`;
     if (mcpDesc.length > MAX_BAZAAR_DESCRIPTION_LENGTH) {
       failures.push(
@@ -154,6 +228,12 @@ function main() {
   }
 
   const skillMd = readText("skills/exactjson/SKILL.md");
+  if (
+    !skillMd.includes(`(\`v${SERVICE_VERSION}\`)`) ||
+    !skillMd.includes(`exactjson-mcp@${SERVICE_VERSION}`)
+  ) {
+    failures.push(`skills/exactjson/SKILL.md version markers must match v${SERVICE_VERSION}`);
+  }
   for (const entry of CATALOG) {
     if (!skillMd.includes(entry.path)) {
       failures.push(`skills/exactjson/SKILL.md missing endpoint '${entry.path}'`);

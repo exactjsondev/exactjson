@@ -1,6 +1,6 @@
 {
   "name": "exactjson",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "private": true,
   "type": "module",
   "description": "ExactJSON — Live, deterministic x402 APIs for AI agents: 24 pay-per-call endpoints across markets (Hyperliquid perpetuals, L2 slippage, U.S. macro liquidity), security (OSS packages, domain trust & DNS/TLS posture, CVE triage, runtime EOL, AI models), world (airport delays, maritime port conditions, NOAA space weather, hazard briefs, GOV.UK FCDO travel advisories, solar windows, 27 European grid renewables), commerce (EU VIES VAT/IBAN/BIC, corporate KYB, World Bank country risk, Federal Register rules, CPSC/openFDA recalls), and research (Crossref/DataCite/Retraction Watch citation checks, PubChem GHS hazards, ClinicalTrials.gov catalysts) on Cloudflare Workers + D1.",
@@ -26,9 +26,7 @@
     "test:payment": "tsx scripts/test-payment.ts"
   },
   "dependencies": {
-    "@coinbase/x402": "^2.1.0",
     "@x402/core": "^2.32.0",
-    "@x402/evm": "^2.32.0",
     "@x402/extensions": "^2.32.0",
     "@x402/hono": "^2.32.0",
     "hono": "^4.13.23"
@@ -38,6 +36,7 @@
     "@cloudflare/workers-types": "^5.20261129.1",
     "@playwright/test": "^1.65.2",
     "@vitest/coverage-v8": "^5.1.2",
+    "@x402/evm": "^2.32.0",
     "@x402/fetch": "^2.32.0",
     "fast-check": "^4.11.0",
     "tsx": "^4.23.15",
@@ -47,10 +46,6 @@
     "wrangler": "^4.166.0"
   },
   "overrides": {
-    "ws": "^8.23.0",
-    "@coinbase/x402": {
-      "@coinbase/cdp-sdk": "^1.64.0",
-      "zod": "^4.6.7"
-    }
+    "ws": "^8.23.0"
   }
 }

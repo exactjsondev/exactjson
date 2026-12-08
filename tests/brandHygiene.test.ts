@@ -11,10 +11,7 @@ const FORBIDDEN_PATTERNS: readonly RegExp[] = [
   new RegExp(["x042", "ti"].join(""), "i"),
   new RegExp(["signal", "402"].join(""), "i"),
   new RegExp(["malwo", "war"].join(""), "i"),
-  new RegExp(
-    ["0x9478", "A3d557", "9a378E", "b91241", "B2ec03", "e8C014", "C244cF"].join(""),
-    "i"
-  ),
+  new RegExp(["0x9478", "A3d557", "9a378E", "b91241", "B2ec03", "e8C014", "C244cF"].join(""), "i"),
 ];
 
 const INTERNAL_LEAK_PATTERNS: readonly RegExp[] = [
@@ -42,7 +39,7 @@ const INTERNAL_DOC_REF_PATTERN = new RegExp(
     "AGENTS\\.md|",
     "CLAUDE\\.md",
     ")\\b|\\.agents\\/|\\.claude\\/",
-  ].join("")
+  ].join(""),
 );
 
 const SKIP_INTERNAL_DOC_REF_FILES = new Set([".gitignore", "tests/brandHygiene.test.ts"]);
@@ -115,7 +112,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     }
 
     expect(readFileSync(resolve(ROOT, "mcp/LICENSE"), "utf8").trim()).toBe(
-      readFileSync(resolve(ROOT, "LICENSE"), "utf8").trim()
+      readFileSync(resolve(ROOT, "LICENSE"), "utf8").trim(),
     );
 
     const files = collectFiles(ROOT);
@@ -182,7 +179,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
   it("enforces single-tag idempotent MCP release workflow and unique CATALOG entries", () => {
     const publishWorkflow = readFileSync(
       resolve(ROOT, ".github/workflows/publish-mcp.yml"),
-      "utf8"
+      "utf8",
     );
     expect(publishWorkflow).toContain('- "v*"');
     expect(publishWorkflow).not.toContain('"mcp-registry-v*"');
@@ -210,7 +207,8 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     expect(mcpSource).toContain("https://exactjson.com");
     expect(mcpSource).toContain("AbortSignal.timeout(");
     expect(mcpSource).toContain("/^0x/i.test(rawKey)");
-    expect(generatedSource).toContain('export const SERVICE_VERSION = "2.0.1";');
+    expect(mcpSource).toContain("https://exactjson.com/setup");
+    expect(generatedSource).toContain('export const SERVICE_VERSION = "2.0.2";');
     expect(generatedSource).toContain("Hyperliquid");
     expect(generatedSource).not.toContain("/v1/evm/safety");
 
@@ -228,7 +226,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       devDependencies?: Record<string, string>;
     };
     expect(mcpPkg.name).toBe("exactjson-mcp");
-    expect(mcpPkg.version).toBe("2.0.1");
+    expect(mcpPkg.version).toBe("2.0.2");
     expect(mcpPkg.mcpName).toBe("io.github.exactjsondev/exactjson");
     expect(mcpPkg.author).toContain("ExactJSON");
     expect(mcpPkg.bugs.url).toBe("https://github.com/exactjsondev/exactjson/issues");
@@ -243,7 +241,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     for (const [depName, spec] of Object.entries(allMcpDeps)) {
       expect(
         /^(?:file:|link:|workspace:|git\+)/i.test(spec),
-        `Forbidden non-registry dependency specifier in mcp/package.json: ${depName}@${spec}`
+        `Forbidden non-registry dependency specifier in mcp/package.json: ${depName}@${spec}`,
       ).toBe(false);
     }
 
@@ -251,7 +249,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       version: string;
       packages?: Record<string, { dependencies?: Record<string, string>; link?: boolean }>;
     };
-    expect(mcpLock.version).toBe("2.0.1");
+    expect(mcpLock.version).toBe("2.0.2");
     expect(Object.hasOwn(mcpLock.packages ?? {}, "..")).toBe(false);
     expect(Object.hasOwn(mcpLock.packages ?? {}, "node_modules/exactjson")).toBe(false);
     expect(Object.hasOwn(mcpLock.packages?.[""]?.dependencies ?? {}, "exactjson")).toBe(false);
@@ -270,17 +268,45 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     };
     expect(serverJson.name).toBe("io.github.exactjsondev/exactjson");
     expect(serverJson.description.length).toBeLessThanOrEqual(100);
-    expect(serverJson.version).toBe("2.0.1");
+    expect(serverJson.version).toBe("2.0.2");
     expect(serverJson.websiteUrl).toBe("https://exactjson.com");
     expect(serverJson.remotes[0]).toEqual({
       type: "streamable-http",
       url: "https://exactjson.com/mcp",
     });
     expect(serverJson.packages[0]?.identifier).toBe("exactjson-mcp");
-    expect(serverJson.packages[0]?.version).toBe("2.0.1");
+    expect(serverJson.packages[0]?.version).toBe("2.0.2");
     const envVarNames = serverJson.packages[0]?.environmentVariables?.map((v) => v.name) ?? [];
     expect(envVarNames).toContain("EXACTJSON_PACK");
     expect(envVarNames).toContain("MAX_SESSION_SPEND_USD");
+
+    for (const packId of ["security", "commerce", "world", "research"] as const) {
+      const packServerJson = JSON.parse(
+        readFileSync(resolve(ROOT, `mcp/registry-packs/${packId}/server.json`), "utf8"),
+      ) as {
+        name: string;
+        title: string;
+        description: string;
+        version: string;
+        websiteUrl: string;
+        remotes: Array<{ type: string; url: string }>;
+        packages?: unknown;
+      };
+      expect(packServerJson.name).toBe(`io.github.exactjsondev/exactjson-${packId}`);
+      expect(packServerJson.title).toContain("Live, deterministic x402 APIs for AI agents");
+      expect(packServerJson.title.length).toBeLessThanOrEqual(100);
+      expect(packServerJson.description).toContain("Live, deterministic x402 APIs for AI agents");
+      expect(packServerJson.description.length).toBeLessThanOrEqual(100);
+      expect(packServerJson.version).toBe("2.0.2");
+      expect(packServerJson.websiteUrl).toBe("https://exactjson.com");
+      expect(packServerJson.packages).toBeUndefined();
+      expect(packServerJson.remotes).toEqual([
+        {
+          type: "streamable-http",
+          url: `https://exactjson.com/mcp/${packId}`,
+        },
+      ]);
+    }
 
     const paymentScript = readFileSync(resolve(ROOT, "scripts/test-payment.ts"), "utf8");
     expect(paymentScript).toContain("Hyperliquid Perps Screener ($0.01)");
@@ -312,7 +338,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       {
         encoding: "utf8",
         timeout: 5000,
-      }
+      },
     );
     expect(invalidRun.status).toBe(1);
     expect(invalidRun.stderr).toContain("Unknown MCP pack 'bogus'");
@@ -323,7 +349,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       {
         encoding: "utf8",
         timeout: 5000,
-      }
+      },
     );
     expect(blankEqRun.status).toBe(1);
     expect(blankEqRun.stderr).toContain("Missing value");
@@ -334,20 +360,33 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       {
         encoding: "utf8",
         timeout: 5000,
-      }
+      },
     );
     expect(blankSpcRun.status).toBe(1);
     expect(blankSpcRun.stderr).toContain("Missing value");
 
     const listToolsViaStdio = (args: string[], extraEnv: Record<string, string> = {}) =>
-      new Promise<Array<{ name: string; description: string }>>((resolvePromise, rejectPromise) => {
+      new Promise<
+        Array<{
+          name: string;
+          title?: string;
+          description: string;
+          outputSchema?: unknown;
+          annotations?: {
+            readOnlyHint?: boolean;
+            destructiveHint?: boolean;
+            idempotentHint?: boolean;
+            openWorldHint?: boolean;
+          };
+        }>
+      >((resolvePromise, rejectPromise) => {
         const child = spawn(
           process.execPath,
           [...loaderArgs, resolve(ROOT, "mcp/index.mjs"), ...args],
           {
             env: { ...process.env, ...extraEnv },
             stdio: ["pipe", "pipe", "pipe"],
-          }
+          },
         );
 
         let stdout = "";
@@ -373,10 +412,10 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
             };
             if (msg.id === 1) {
               child.stdin.write(
-                `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`
+                `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
               );
               child.stdin.write(
-                `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`
+                `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`,
               );
             } else if (msg.id === 2 && msg.result?.tools) {
               clearTimeout(timer);
@@ -402,7 +441,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
               capabilities: {},
               clientInfo: { name: "vitest-stdio", version: "1.0.0" },
             },
-          })}\n`
+          })}\n`,
         );
       });
 
@@ -411,7 +450,23 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       "exactjson_health",
       ...getPackEndpoints(["markets"]).map((e) => `exactjson_${e.id}`),
     ]);
+    const healthStdio = defaultTools.find((t) => t.name === "exactjson_health");
+    expect(healthStdio?.title).toBe("ExactJSON Service Health");
+    expect(healthStdio?.annotations).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    });
     const screenerStdio = defaultTools.find((t) => t.name === "exactjson_perps_screener");
+    expect(screenerStdio?.title).toBeTruthy();
+    expect(screenerStdio?.outputSchema).toBeUndefined();
+    expect(screenerStdio?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    });
     expect(screenerStdio?.description).toContain("Paid ($0.01 USDC):");
     expect(screenerStdio?.description).toContain("Do NOT use for");
 

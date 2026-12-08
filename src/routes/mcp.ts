@@ -10,7 +10,12 @@ import {
   SERVICE_VERSION,
 } from "../config/catalog";
 import { prefersHtml } from "../lib/contentNegotiation";
-import { encodeBase64Json, extractPaymentRequired, extractPaymentResponse } from "../lib/headers";
+import {
+  encodeBase64Json,
+  extractPaymentRequired,
+  extractPaymentResponse,
+  hasPaymentSignatureHeader,
+} from "../lib/headers";
 import { buildMcpInstructions, buildMcpTools, resolveMcpToolEndpoint } from "../lib/mcpTools";
 import {
   applyHtmlSecurityHeaders,
@@ -23,7 +28,12 @@ import { renderMcpGuideHtml, resolveOperatorImprint } from "./landingHtml";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in this file to keep free MCP calls near 0ms cold start.
 
-const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]);
+const SUPPORTED_PROTOCOL_VERSIONS = new Set([
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+]);
 const DEFAULT_PROTOCOL_VERSION = "2025-11-25";
 const MCP_SERVER_NAME = "io.github.exactjsondev/exactjson";
 const MCP_SERVER_TITLE = "ExactJSON — Live, deterministic x402 APIs for AI agents";
@@ -449,10 +459,19 @@ async function handlePaidToolCall(
         x402Version: 2,
         error: "Payment required",
       };
+    const contentItems: Array<{ type: "text"; text: string }> = [
+      { type: "text", text: JSON.stringify(challengePayload) },
+    ];
+    if (!hasPaymentSignatureHeader(headers)) {
+      contentItems.push({
+        type: "text",
+        text: `x402 payment required (${entry.priceFormatted} Base USDC; $0.00 on errors). Retry with _meta["x402/payment"] via an x402 MCP client, connect locally with \`npx -y exactjson-mcp --pack ${entry.pack}\`, or use Coinbase Wallet MCP (https://wallet-mcp.coinbase.com). Quickstart: ${origin}/setup`,
+      });
+    }
     return {
       isError: true,
       structuredContent: challengePayload,
-      content: [{ type: "text", text: JSON.stringify(challengePayload) }],
+      content: contentItems,
     };
   }
 

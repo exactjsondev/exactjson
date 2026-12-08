@@ -18,8 +18,8 @@ import {
 } from "../src/packs/commerce/validation";
 
 describe("commerce pack — catalog contract, ISO financial checksums, and input validation", () => {
-  it("defines 5 commerce endpoints at v2.0.1 within MCP tool-per-pack and Bazaar 500-char limits", () => {
-    expect(SERVICE_VERSION).toBe("2.0.1");
+  it("defines 5 commerce endpoints at v2.0.2 within MCP tool-per-pack and Bazaar 500-char limits", () => {
+    expect(SERVICE_VERSION).toBe("2.0.2");
     expect(COMMERCE_CATALOG.length).toBe(5);
     expect(1 + getPackEndpoints(["commerce"]).length).toBe(6);
     expect(1 + getPackEndpoints(["commerce"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
@@ -196,7 +196,11 @@ describe("commerce pack — catalog contract, ISO financial checksums, and input
     expect(parseCompanyVerifyInput({ lei: "HWUPKR0MPOU8FGXBT395" })).toMatchObject({ ok: false });
 
     // Safety recall (requires >= 3 chars on query, alphanumeric characters in brand)
-    const sr = parseSafetyRecallInput({ query: "infant formula", brand: "Abbott", category: "food" });
+    const sr = parseSafetyRecallInput({
+      query: "infant formula",
+      brand: "Abbott",
+      category: "food",
+    });
     expect(sr).toEqual({
       ok: true,
       value: { query: "infant formula", brand: "Abbott", category: "food" },

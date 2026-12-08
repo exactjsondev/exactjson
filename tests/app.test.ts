@@ -90,7 +90,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       service: "ExactJSON",
       env: "testnet",
       network: "eip155:84532",
-      version: "2.0.1",
+      version: "2.0.2",
       paused: false,
     });
 
@@ -155,7 +155,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     };
     expect(oa.openapi).toBe("3.1.0");
     expect(oa.info.title).toContain("ExactJSON");
-    expect(oa.info.version).toBe("2.0.1");
+    expect(oa.info.version).toBe("2.0.2");
     expect(oa.info.contact.email).toBe("hello@exactjson.com");
     expect(oa.info.description).toContain(DISCLAIMER);
     expect(oa.info["x-guidance"]).toContain("x402 V2");
@@ -196,7 +196,9 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
           ?.schema?.$ref,
       ).toBe("#/components/schemas/ErrorResponse");
     }
-    expect(oa.paths["/v1/oss/package-audit"]?.get["x-payment-info"].protocols).toEqual([{ x402: {} }]);
+    expect(oa.paths["/v1/oss/package-audit"]?.get["x-payment-info"].protocols).toEqual([
+      { x402: {} },
+    ]);
     expect(oa.paths["/v1/oss/package-audit"]?.get["x-payment-info"].price.amount).toBe("0.01");
     expect(oa.paths["/v1/perps/snapshot"]?.get["x-payment-info"].price.amount).toBe("0.005");
     expect(oa.paths["/v1/perps/screener"]?.get["x-payment-info"].price.amount).toBe("0.01");
@@ -236,7 +238,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       authentication: { schemes: string[] };
     };
     expect(card.name).toBe("ExactJSON");
-    expect(card.version).toBe("2.0.1");
+    expect(card.version).toBe("2.0.2");
     expect(card.description).toContain("$0.005–$0.015");
     expect(card.description.length).toBeLessThan(450);
     const pkgSkill = card.skills.find((s) => s.id === "oss_package_audit");
@@ -278,7 +280,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       }>;
     };
     expect(mcpCard.serverInfo.name).toBe("io.github.exactjsondev/exactjson");
-    expect(mcpCard.serverInfo.version).toBe("2.0.1");
+    expect(mcpCard.serverInfo.version).toBe("2.0.2");
     expect(mcpCard.transport.type).toBe("streamable-http");
     expect(mcpCard.transport.endpoint).toBe("http://localhost:8787/mcp");
     expect(mcpCard.remotes).toEqual([
@@ -356,7 +358,9 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(securityTxt).toContain("Contact: mailto:security@exactjson.com");
     expect(securityTxt).toContain("Contact: http://localhost:8787/contact");
     expect(securityTxt).toContain("Canonical: http://localhost:8787/.well-known/security.txt");
-    expect(securityTxt).toContain("Policy: https://github.com/exactjsondev/exactjson/blob/main/SECURITY.md");
+    expect(securityTxt).toContain(
+      "Policy: https://github.com/exactjsondev/exactjson/blob/main/SECURITY.md",
+    );
     expect(securityTxt).toMatch(/^Expires: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/m);
 
     // Path normalization matches URL-encoded and trailing-slash variants for telemetry and rejects Object.prototype keys
@@ -383,7 +387,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       mcp: { package: string; registry_name: string; remote_url: string };
     };
     expect(jsonBody.service).toBe("ExactJSON");
-    expect(jsonBody.version).toBe("2.0.1");
+    expect(jsonBody.version).toBe("2.0.2");
     expect(jsonBody.mcp.package).toBe("exactjson-mcp");
     expect(jsonBody.mcp.registry_name).toBe("io.github.exactjsondev/exactjson");
     expect(jsonBody.mcp.remote_url).toBe("http://localhost:8787/mcp");
@@ -448,7 +452,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain("Local MCP · npx -y exactjson-mcp --pack all");
     expect(html).toContain('closedby="any"');
     expect(html).toContain("overflow-wrap: anywhere;");
-    const hexTypeSpan = ['as <span class="tok-str">`0x$', '{string}`</span>'].join("");
+    const hexTypeSpan = ['as <span class="tok-str">`0x$', "{string}`</span>"].join("");
     expect(html).toContain(hexTypeSpan);
     expect(html).toContain("hello@exactjson.com");
     expect(html).toContain(DISCLAIMER);
@@ -711,6 +715,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       const content = readFileSync(file, "utf8");
       expect(content).not.toMatch(/from\s+["']@x402\//);
       expect(content).not.toMatch(/from\s+["']@coinbase\/x402/);
+      expect(content).not.toMatch(/x402ServerPrimitives/);
     }
   });
 
@@ -757,7 +762,9 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(uiJs).not.toMatch(/\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML\b/);
 
     // Verify wrangler.jsonc routes /setup through Worker before static assets
-    const wranglerCfg = JSON.parse(readFileSync(resolve(process.cwd(), "wrangler.jsonc"), "utf8")) as {
+    const wranglerCfg = JSON.parse(
+      readFileSync(resolve(process.cwd(), "wrangler.jsonc"), "utf8"),
+    ) as {
       assets?: { run_worker_first?: string[] };
     };
     expect(wranglerCfg.assets?.run_worker_first).toContain("/setup");
@@ -1049,12 +1056,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
         if (c.sql.includes("outcome = 'UNSETTLED_ERROR'")) return "UNSETTLED_ERROR_4XX";
         return c.params[0];
       }),
-    ).toEqual([
-      "CHALLENGED_402",
-      "VERIFY_FAILED",
-      "UNSETTLED_ERROR_4XX",
-      "UNSETTLED_ERROR_5XX",
-    ]);
+    ).toEqual(["CHALLENGED_402", "VERIFY_FAILED", "UNSETTLED_ERROR_4XX", "UNSETTLED_ERROR_5XX"]);
   });
 
   it("sets strict static security headers on public/_headers and omits retired /dashboard assets", () => {

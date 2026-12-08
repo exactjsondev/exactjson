@@ -12,7 +12,7 @@ import type { AppBindings, RequestOutcome } from "../types";
 export function classifyOutcome(
   httpStatus: number,
   hadPaymentHeader: boolean,
-  paymentResponse: ReturnType<typeof extractPaymentResponse>
+  paymentResponse: ReturnType<typeof extractPaymentResponse>,
 ): RequestOutcome {
   if (paymentResponse !== null && paymentResponse.success === false) {
     return "UNSETTLED_ERROR";
@@ -45,9 +45,7 @@ export function safeWaitUntil(c: Context<AppBindings>, promise: Promise<unknown>
   });
 }
 
-export function createWaitUntil(
-  c: Context<AppBindings>
-): (promise: Promise<unknown>) => void {
+export function createWaitUntil(c: Context<AppBindings>): (promise: Promise<unknown>) => void {
   return (promise) => safeWaitUntil(c, promise);
 }
 
@@ -99,7 +97,7 @@ export function extractTelemetryError(
   explicitError: string | null | undefined,
   outcome: RequestOutcome,
   paymentResponse: ReturnType<typeof extractPaymentResponse>,
-  paymentRequired: ReturnType<typeof extractPaymentRequired>
+  paymentRequired: ReturnType<typeof extractPaymentRequired>,
 ): string | null {
   const explicit = truncate(explicitError, 64);
   if (explicit) {
@@ -111,11 +109,7 @@ export function extractTelemetryError(
     if (reason) return reason;
   }
 
-  if (
-    outcome === "VERIFY_FAILED" &&
-    paymentRequired &&
-    typeof paymentRequired.error === "string"
-  ) {
+  if (outcome === "VERIFY_FAILED" && paymentRequired && typeof paymentRequired.error === "string") {
     const rawErr = paymentRequired.error.trim();
     if (rawErr === "Payment required") {
       return "MALFORMED_PAYMENT_HEADER";
@@ -177,8 +171,7 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
   const endpoint = c.get("matched_endpoint") ?? getEndpointByPath(c.req.path);
   const methodMatches =
     endpoint !== undefined &&
-    (c.req.method === endpoint.method ||
-      (endpoint.method === "GET" && c.req.method === "HEAD"));
+    (c.req.method === endpoint.method || (endpoint.method === "GET" && c.req.method === "HEAD"));
   if (!endpoint || !methodMatches) {
     await next();
     return;
@@ -198,10 +191,11 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
   const outcome = classifyOutcome(httpStatus, hadPaymentHeader, paymentResponse);
   const explicitError = c.get("upstream_error");
 
-  // Skip D1 writes for unauthenticated rejected probes (paused/unavailable 503, signed HEAD 405, oversized payment header 400, unverified disconnect 408)
+  // Skip D1 writes for unauthenticated rejected probes and pre-verify single-wallet burst caps (paused/unavailable 503, signed HEAD 405, oversized payment header 400, unverified disconnect 408, payer concurrency 429)
   if (
     httpStatus === 405 ||
     explicitError === "PAYMENT_HEADER_TOO_LARGE" ||
+    explicitError === "PAYER_CONCURRENCY_LIMIT" ||
     (!c.get("payment_verified") && explicitError === "CLIENT_DISCONNECTED") ||
     (httpStatus === 503 &&
       (explicitError === "SERVICE_PAUSED" || explicitError === "SERVICE_CONTROL_UNAVAILABLE"))
@@ -224,14 +218,12 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
   const cacheStatus = c.get("cache_status") ?? null;
   const upstreamSource = truncate(c.get("upstream_source"), 64);
   const paymentRequired =
-    outcome === "VERIFY_FAILED" && !explicitError
-      ? extractPaymentRequired(res.headers)
-      : null;
+    outcome === "VERIFY_FAILED" && !explicitError ? extractPaymentRequired(res.headers) : null;
   const upstreamError = extractTelemetryError(
     explicitError,
     outcome,
     paymentResponse,
-    paymentRequired
+    paymentRequired,
   );
 
   const priceUsd = outcome === "SETTLED" ? endpoint.priceUsd : 0;
@@ -253,7 +245,7 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
             id, created_at, endpoint, query_target, http_status, outcome,
             price_usd, network, payer_address, payer_country, tx_hash, cache_status,
             upstream_source, upstream_error, extension_responses, latency_ms, transport
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           generateRequestId(),
@@ -272,7 +264,7 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
           upstreamError,
           extensionResponses,
           latencyMs,
-          transport
+          transport,
         )
         .run();
     } catch (err) {

@@ -11,7 +11,13 @@ import {
 } from "../src/lib/headers";
 import { clearServiceControlCache } from "../src/middleware/serviceControl";
 import { classifyOutcome } from "../src/middleware/telemetry";
-import { MAX_PAYMENT_HEADER_BYTES } from "../src/middleware/x402";
+import { isUint256DecimalString } from "../src/lib/x402ServerPrimitives";
+import {
+  enforceAuthorizationDeadlineSlack,
+  extractPayerAddressFromHeaders,
+  MAX_PAYMENT_HEADER_BYTES,
+  MIN_VALID_BEFORE_SLACK_SEC,
+} from "../src/middleware/x402";
 import type { Env } from "../src/types";
 
 function createNoopDb(): D1Database {
@@ -263,6 +269,74 @@ describe("x402 paywall, settlement classification, header codecs, and content ne
         expect(negotiateContentType(`text/markdown;q=${q}, text/html;q=${q}`)).toBe("markdown");
       }),
       { numRuns: 20 },
+    );
+  });
+
+  it("fuzzes uint256 decimal bounds, EIP-3009 validBefore slack guard, and payer header extraction", async () => {
+    const maxUint256 = (1n << 256n) - 1n;
+    fc.assert(
+      fc.property(fc.bigInt({ min: 0n, max: maxUint256 }), (validAmount) => {
+        expect(isUint256DecimalString(validAmount.toString(10))).toBe(true);
+      }),
+      { numRuns: 200 },
+    );
+    expect(isUint256DecimalString((maxUint256 + 1n).toString(10))).toBe(false);
+    expect(isUint256DecimalString("-1")).toBe(false);
+    expect(isUint256DecimalString("0x10")).toBe(false);
+    expect(isUint256DecimalString("10.5")).toBe(false);
+    expect(isUint256DecimalString("")).toBe(false);
+
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: -300, max: 600 }), async (offsetSec) => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const result = await enforceAuthorizationDeadlineSlack({
+          paymentPayload: {
+            x402Version: 2,
+            payload: {
+              authorization: {
+                validBefore: String(nowSec + offsetSec),
+              },
+            },
+          } as unknown as Parameters<typeof enforceAuthorizationDeadlineSlack>[0]["paymentPayload"],
+          requirements: {} as unknown as Parameters<
+            typeof enforceAuthorizationDeadlineSlack
+          >[0]["requirements"],
+          declaredExtensions: {},
+        });
+
+        if (offsetSec <= MIN_VALID_BEFORE_SLACK_SEC - 2) {
+          expect(result).toMatchObject({
+            abort: true,
+            reason: "authorization_deadline_too_short",
+          });
+        } else if (offsetSec >= MIN_VALID_BEFORE_SLACK_SEC + 2) {
+          expect(result).toBeUndefined();
+        }
+      }),
+      { numRuns: 150 },
+    );
+
+    const hexCharArb = fc.constantFrom(..."0123456789abcdefABCDEF".split(""));
+    const evmAddressArb = fc
+      .string({ unit: hexCharArb, minLength: 40, maxLength: 40 })
+      .map((hex) => `0x${hex}`);
+
+    fc.assert(
+      fc.property(
+        evmAddressArb,
+        fc.constantFrom("PAYMENT-SIGNATURE", "X-PAYMENT"),
+        fc.boolean(),
+        (addr, headerName, usePermit2) => {
+          const payload = usePermit2
+            ? { permit2Authorization: { from: addr } }
+            : { authorization: { from: addr } };
+          const headers = new Headers({
+            [headerName]: encodeBase64Json({ x402Version: 2, payload }),
+          });
+          expect(extractPayerAddressFromHeaders(headers)).toBe(addr.toLowerCase());
+        },
+      ),
+      { numRuns: 120 },
     );
   });
 });

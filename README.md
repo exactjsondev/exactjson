@@ -74,7 +74,7 @@
 ## Native MCP Quickstart (Pack-Scoped `<= 15` Tools/Pack)
 
 - **Remote Streamable HTTP:** `https://exactjson.com/mcp` (`markets`), `https://exactjson.com/mcp/security` (`security`), `https://exactjson.com/mcp/world` (`world`), `https://exactjson.com/mcp/commerce` (`commerce`), `https://exactjson.com/mcp/research` (`research`), or `https://exactjson.com/mcp/all` (`all`)
-- **Local Stdio (`exactjson-mcp@2.0.1`):**
+- **Local Stdio (`exactjson-mcp@2.0.2`):**
 
 ```json
 {
@@ -91,7 +91,7 @@
 }
 ```
 
-Official MCP Registry ID: `io.github.exactjsondev/exactjson`.
+Official MCP Registry IDs: `io.github.exactjsondev/exactjson` (`markets` + stdio) and remote packs `io.github.exactjsondev/exactjson-{security,commerce,world,research}`.
 
 ## Runnable Examples
 

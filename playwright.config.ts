@@ -22,7 +22,7 @@ export default defineConfig({
   ],
   webServer: {
     command: `npm run db:migrate:local && npx wrangler dev --local --ip 127.0.0.1 --port ${PORT} --var PUBLIC_BASE_URL:${BASE_URL}`,
-    url: `${BASE_URL}/health`,
+    port: PORT,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },

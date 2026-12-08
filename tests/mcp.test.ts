@@ -122,7 +122,7 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     expect(initJson.id).toBe(1);
     expect(initJson.result.protocolVersion).toBe("2025-03-26");
     expect(initJson.result.serverInfo.name).toBe("io.github.exactjsondev/exactjson");
-    expect(initJson.result.serverInfo.version).toBe("2.0.1");
+    expect(initJson.result.serverInfo.version).toBe("2.0.2");
     expect(initJson.result.instructions).toContain("https://exactjson.com/mcp");
 
     const initLatestRes = await rpcCall(
@@ -175,17 +175,37 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
       result: {
         tools: Array<{
           name: string;
+          title: string;
+          outputSchema?: unknown;
           inputSchema: { properties: Record<string, { type?: string }> };
-          annotations: { readOnlyHint: boolean; destructiveHint: boolean };
+          annotations: {
+            readOnlyHint: boolean;
+            destructiveHint: boolean;
+            idempotentHint: boolean;
+            openWorldHint: boolean;
+          };
         }>;
       };
     };
     expect(listJson.result.tools.length).toBe(1 + getPackEndpoints(["markets"]).length);
     expect(listJson.result.tools[0]?.name).toBe("exactjson_health");
-    expect(listJson.result.tools[0]?.annotations.readOnlyHint).toBe(true);
-    expect(listJson.result.tools[0]?.annotations.destructiveHint).toBe(false);
+    expect(listJson.result.tools[0]?.title).toBe("ExactJSON Service Health");
+    expect(listJson.result.tools[0]?.annotations).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    });
 
     const screener = listJson.result.tools.find((t) => t.name === "exactjson_perps_screener");
+    expect(screener?.title).toBeTruthy();
+    expect(screener?.outputSchema).toBeUndefined();
+    expect(screener?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    });
     expect(screener?.inputSchema.properties.limit?.type).toBe("integer");
     expect(screener?.inputSchema.properties.min_oi_usd?.type).toBe("number");
 
@@ -207,7 +227,7 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     };
     expect(healthJson.result.isError).toBe(false);
     expect(healthJson.result.structuredContent.status).toBe("ok");
-    expect(healthJson.result.structuredContent.version).toBe("2.0.1");
+    expect(healthJson.result.structuredContent.version).toBe("2.0.2");
 
     // Free MCP routes must never write paid /v1/* telemetry rows
     await new Promise((r) => setTimeout(r, 10));
@@ -442,6 +462,11 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     expect(unpaidJson.result.structuredContent.x402Version).toBe(2);
     expect(unpaidJson.result.structuredContent.accepts[0]?.network).toBe("eip155:8453");
     expect(JSON.parse(unpaidJson.result.content[0]!.text).x402Version).toBe(2);
+    expect(unpaidJson.result.content.length).toBe(2);
+    expect(unpaidJson.result.content[1]?.text).toContain("Base USDC");
+    expect(unpaidJson.result.content[1]?.text).toContain("/setup");
+    expect(unpaidJson.result.content[1]?.text).toContain("npx -y exactjson-mcp");
+    expect(unpaidJson.result.content[1]?.text).toContain("https://wallet-mcp.coinbase.com");
 
     // 2. Retried call with _meta["x402/payment"] object encodes to PAYMENT-SIGNATURE and returns _meta["x402/payment-response"]
     const paidRes = await rpcCall(

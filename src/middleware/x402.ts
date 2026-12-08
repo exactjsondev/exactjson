@@ -1,11 +1,20 @@
-import type { PaywallProvider, RoutesConfig, x402ResourceServer } from "@x402/core/server";
-import type { Network, PaymentRequired } from "@x402/core/types";
+import type {
+  BeforeVerifyHook,
+  FacilitatorClient,
+  PaywallConfig,
+  PaywallProvider,
+  RoutesConfig,
+  x402ResourceServer,
+} from "@x402/core/server";
+import type { Network, PaymentRequired, ResourceServerExtension } from "@x402/core/types";
 import type { MiddlewareHandler } from "hono";
 import { CATALOG, getEndpointByPath, SERVICE_NAME, toHttpInputSchema } from "../config/catalog";
-import { hasPaymentSignatureHeader } from "../lib/headers";
+import { decodeBase64Json, hasPaymentSignatureHeader } from "../lib/headers";
 import {
   DEFAULT_UPSTREAM_HANDLER_BUDGET_MS,
   getRemainingUpstreamBudgetMs,
+  raceWithCallerUpstreamBudget,
+  runWithStandaloneUpstreamBudget,
   runWithUpstreamBudget,
 } from "../lib/http";
 import { applyHtmlSecurityHeaders, resolveBaseUrl } from "../lib/securityHeaders";
@@ -17,9 +26,22 @@ import {
 } from "../routes/landingHtml";
 import type { AppBindings } from "../types";
 
+type PaymentMiddlewareFactory = (
+  routes: RoutesConfig,
+  server: x402ResourceServer,
+  paywallConfig?: PaywallConfig,
+  paywall?: PaywallProvider,
+  syncFacilitatorOnStart?: boolean,
+) => MiddlewareHandler;
+
 interface MemoizedX402Instance {
+  network: Network;
+  routes: RoutesConfig;
+  paywallProvider: PaywallProvider;
   resourceServer: x402ResourceServer;
   middleware: MiddlewareHandler;
+  unpaidFallbackMiddleware: MiddlewareHandler | null;
+  buildUnpaidFallbackMiddleware: () => Promise<MiddlewareHandler>;
   initialized: boolean;
   initPromise: Promise<void> | null;
   imprint: OperatorImprint;
@@ -28,11 +50,119 @@ interface MemoizedX402Instance {
 const MAX_ISOLATE_INSTANCES = 4;
 export const MAX_PAYMENT_HEADER_BYTES = 16_384;
 export const FACILITATOR_TIMEOUT_MS = 12_000;
+export const ROUTE_MAX_TIMEOUT_SECONDS = 300;
+export const MIN_VALID_BEFORE_SLACK_SEC = 25;
+export const MAX_IN_FLIGHT_PER_PAYER = 3;
+const MAX_TRACKED_IN_FLIGHT_PAYERS = 1_024;
 const MIN_PRE_VERIFY_BUDGET_MS = 500;
 const PRE_SETTLEMENT_DEADLINE_GRACE_MS = 500;
 const EVM_NETWORK_RE = /^eip155:\d+$/;
+const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+const UINT_DECIMAL_RE = /^[0-9]{1,78}$/;
+
 const isolateInstances = new Map<string, MemoizedX402Instance>();
 const isolateCreationPromises = new Map<string, Promise<MemoizedX402Instance>>();
+const inFlightByPayer = new Map<string, number>();
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseUnixSeconds(raw: unknown): bigint | null {
+  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0) {
+    return BigInt(raw);
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (UINT_DECIMAL_RE.test(trimmed)) {
+      return BigInt(trimmed);
+    }
+  }
+  return null;
+}
+
+/**
+ * Rejects payment authorizations whose `validBefore` / `deadline` leaves fewer than 25 seconds
+ * before on-chain expiry, avoiding wasted 10–12s upstream fetches that would fail `settle()`.
+ */
+export const enforceAuthorizationDeadlineSlack: BeforeVerifyHook = async ({ paymentPayload }) => {
+  const payload = paymentPayload?.payload;
+  if (!isPlainRecord(payload)) {
+    return;
+  }
+
+  let rawDeadline: unknown;
+  let hasDeadlineField = false;
+  if ("authorization" in payload && isPlainRecord(payload.authorization)) {
+    rawDeadline = payload.authorization.validBefore;
+    hasDeadlineField = true;
+  } else if ("permit2Authorization" in payload && isPlainRecord(payload.permit2Authorization)) {
+    rawDeadline = payload.permit2Authorization.deadline;
+    hasDeadlineField = true;
+  }
+
+  if (!hasDeadlineField) {
+    return;
+  }
+
+  const deadlineSec = parseUnixSeconds(rawDeadline);
+  const minAllowedSec = BigInt(Math.floor(Date.now() / 1000) + MIN_VALID_BEFORE_SLACK_SEC);
+  if (deadlineSec === null || deadlineSec < minAllowedSec) {
+    return {
+      abort: true,
+      reason: "authorization_deadline_too_short",
+      message: `Payment authorization validBefore must allow at least ${MIN_VALID_BEFORE_SLACK_SEC} seconds before expiration.`,
+    };
+  }
+  return undefined;
+};
+
+export function extractPayerAddressFromHeaders(headers: Headers): string | null {
+  const raw = headers.get("PAYMENT-SIGNATURE") ?? headers.get("X-PAYMENT");
+  if (!raw) return null;
+  const decoded = decodeBase64Json<Record<string, unknown>>(raw);
+  if (!decoded || !isPlainRecord(decoded.payload)) {
+    return null;
+  }
+  const inner = decoded.payload;
+  let rawFrom: unknown;
+  if ("authorization" in inner && isPlainRecord(inner.authorization)) {
+    rawFrom = inner.authorization.from;
+  } else if ("permit2Authorization" in inner && isPlainRecord(inner.permit2Authorization)) {
+    rawFrom = inner.permit2Authorization.from;
+  }
+  if (typeof rawFrom !== "string") {
+    return null;
+  }
+  const trimmed = rawFrom.trim();
+  return EVM_ADDRESS_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+function tryAcquireInFlightPayerSlot(payerAddress: string): "acquired" | "untracked" | "rejected" {
+  const active = inFlightByPayer.get(payerAddress) ?? 0;
+  if (active >= MAX_IN_FLIGHT_PER_PAYER) {
+    return "rejected";
+  }
+  if (active === 0 && inFlightByPayer.size >= MAX_TRACKED_IN_FLIGHT_PAYERS) {
+    // Table-full safety valve: skip burst tracking rather than locking new honest wallets out with 429
+    return "untracked";
+  }
+  inFlightByPayer.set(payerAddress, active + 1);
+  return "acquired";
+}
+
+function releaseInFlightPayerSlot(payerAddress: string): void {
+  const active = inFlightByPayer.get(payerAddress);
+  if (active === undefined || active <= 1) {
+    inFlightByPayer.delete(payerAddress);
+  } else {
+    inFlightByPayer.set(payerAddress, active - 1);
+  }
+}
+
+export function getInFlightPayerCount(payerAddress: string): number {
+  return inFlightByPayer.get(payerAddress.trim().toLowerCase()) ?? 0;
+}
 
 async function buildX402Instance(
   network: Network,
@@ -42,31 +172,32 @@ async function buildX402Instance(
   cdpApiKeySecret: string | undefined,
   initialImprint: OperatorImprint,
 ): Promise<MemoizedX402Instance> {
-  // Dynamic imports keep free/discovery/dashboard routes near 0ms cold-start CPU
+  // Dynamic imports keep free/discovery/MCP routes near 0ms cold-start CPU
   const [
     { paymentMiddleware },
-    { HTTPFacilitatorClient, x402ResourceServer },
-    { ExactEvmScheme },
+    { x402ResourceServer },
     { declareDiscoveryExtension, bazaarResourceServerExtension },
-    { createFacilitatorConfig },
+    { CachedCdpFacilitatorClient, ExactBaseUsdcServerScheme },
   ] = await Promise.all([
     import("@x402/hono"),
     import("@x402/core/server"),
-    import("@x402/evm/exact/server"),
     import("@x402/extensions/bazaar"),
-    import("@coinbase/x402"),
+    import("../lib/x402ServerPrimitives"),
   ]);
 
-  const facilitatorConfig = createFacilitatorConfig(cdpApiKeyId, cdpApiKeySecret);
-  const facilitatorClient = new HTTPFacilitatorClient({
-    ...facilitatorConfig,
+  const facilitatorClient = new CachedCdpFacilitatorClient({
+    network,
     timeoutMs: FACILITATOR_TIMEOUT_MS,
+    apiKeyId: cdpApiKeyId,
+    apiKeySecret: cdpApiKeySecret,
   });
 
   const resourceServer = new x402ResourceServer(facilitatorClient)
-    .register(network, new ExactEvmScheme())
-    .registerExtension(bazaarResourceServerExtension);
+    .register(network, new ExactBaseUsdcServerScheme())
+    .registerExtension(bazaarResourceServerExtension)
+    .onBeforeVerify(enforceAuthorizationDeadlineSlack);
 
+  const iconUrl = `${baseUrl}/apple-touch-icon.png`;
   const routes: RoutesConfig = {};
   for (const entry of CATALOG) {
     routes[entry.routeKey] = {
@@ -75,10 +206,12 @@ async function buildX402Instance(
         price: entry.priceFormatted,
         network,
         payTo,
+        maxTimeoutSeconds: ROUTE_MAX_TIMEOUT_SECONDS,
       },
       description: entry.description,
       mimeType: "application/json",
       serviceName: SERVICE_NAME,
+      iconUrl,
       tags: [...entry.tags],
       unpaidResponseBody: () => ({
         contentType: "application/json",
@@ -89,10 +222,11 @@ async function buildX402Instance(
           price_usd: entry.priceAmount,
           network,
           asset: "USDC",
+          pay_to: payTo,
           pay_only_on_success: true,
           how_to_pay:
-            "Inspect the base64 PAYMENT-REQUIRED header (curl -i) and retry with PAYMENT-SIGNATURE via @x402/fetch, or connect via MCP: npx -y exactjson-mcp",
-          docs: `${baseUrl}/#quickstart`,
+            "Inspect the base64 PAYMENT-REQUIRED header (curl -i) and retry with PAYMENT-SIGNATURE via @x402/fetch, run `npx agentcash@latest fetch`, or connect via MCP: `npx -y exactjson-mcp`.",
+          docs: `${baseUrl}/setup`,
           openapi: `${baseUrl}/openapi.json`,
           terms_of_service: `${baseUrl}/terms`,
         },
@@ -126,16 +260,51 @@ async function buildX402Instance(
         canonicalRequestedUrl = baseUrl;
       }
       const matched = getEndpointByPath(pathname) ?? CATALOG[0]!;
-      return renderPaywallHtml(matched, baseUrl, network, canonicalRequestedUrl, imprintRef.current);
+      return renderPaywallHtml(
+        matched,
+        baseUrl,
+        network,
+        canonicalRequestedUrl,
+        imprintRef.current,
+      );
     },
   };
 
+  const paymentMiddlewareFn = paymentMiddleware as PaymentMiddlewareFactory;
+
   // Explicitly pass syncFacilitatorOnStart = false (5th arg) and manage initialize() safely below
-  const middleware = paymentMiddleware(routes, resourceServer, undefined, paywallProvider, false);
+  const middleware = paymentMiddlewareFn(routes, resourceServer, undefined, paywallProvider, false);
+
+  const buildUnpaidFallbackMiddleware = async (): Promise<MiddlewareHandler> => {
+    const staticFacilitator: FacilitatorClient = {
+      verify: async () => ({ isValid: false, invalidReason: "facilitator_unavailable" }),
+      settle: async () => ({
+        success: false,
+        errorReason: "facilitator_unavailable",
+        transaction: "",
+        network,
+      }),
+      getSupported: async () => ({
+        kinds: [{ x402Version: 2, scheme: "exact", network }],
+        extensions: ["bazaar"],
+        signers: {},
+      }),
+    };
+    const fallbackServer = new x402ResourceServer(staticFacilitator)
+      .register(network, new ExactBaseUsdcServerScheme())
+      .registerExtension(bazaarResourceServerExtension as ResourceServerExtension);
+    await fallbackServer.initialize();
+    return paymentMiddlewareFn(routes, fallbackServer, undefined, paywallProvider, false);
+  };
 
   return {
+    network,
+    routes,
+    paywallProvider,
     resourceServer,
     middleware,
+    unpaidFallbackMiddleware: null,
+    buildUnpaidFallbackMiddleware,
     initialized: false,
     initPromise: null,
     get imprint() {
@@ -155,7 +324,7 @@ async function getOrCreateInstance(
   cdpApiKeySecret: string | undefined,
   imprint: OperatorImprint,
 ): Promise<MemoizedX402Instance> {
-  const cacheKey = `${network}:${payTo}:${baseUrl}`;
+  const cacheKey = `${network}:${payTo}:${baseUrl}:${cdpApiKeyId?.trim() ?? ""}`;
   const existing = isolateInstances.get(cacheKey);
   if (existing) {
     existing.imprint = imprint;
@@ -164,14 +333,7 @@ async function getOrCreateInstance(
 
   let creating = isolateCreationPromises.get(cacheKey);
   if (!creating) {
-    creating = buildX402Instance(
-      network,
-      payTo,
-      baseUrl,
-      cdpApiKeyId,
-      cdpApiKeySecret,
-      imprint,
-    )
+    creating = buildX402Instance(network, payTo, baseUrl, cdpApiKeyId, cdpApiKeySecret, imprint)
       .then((instance) => {
         while (isolateInstances.size >= MAX_ISOLATE_INSTANCES) {
           const oldestKey = isolateInstances.keys().next().value;
@@ -274,7 +436,9 @@ async function ensureInitialized(instance: MemoizedX402Instance): Promise<void> 
     return;
   }
   if (!instance.initPromise) {
-    instance.initPromise = initializeWithRetry(instance.resourceServer)
+    instance.initPromise = runWithStandaloneUpstreamBudget(FACILITATOR_TIMEOUT_MS * 2, () =>
+      initializeWithRetry(instance.resourceServer),
+    )
       .then(() => {
         instance.initialized = true;
       })
@@ -284,7 +448,36 @@ async function ensureInitialized(instance: MemoizedX402Instance): Promise<void> 
         throw err;
       });
   }
-  await instance.initPromise;
+  await raceWithCallerUpstreamBudget(instance.initPromise);
+}
+
+async function getUnpaidFallbackMiddleware(
+  instance: MemoizedX402Instance,
+): Promise<MiddlewareHandler> {
+  if (!instance.unpaidFallbackMiddleware) {
+    instance.unpaidFallbackMiddleware = await instance.buildUnpaidFallbackMiddleware();
+  }
+  return instance.unpaidFallbackMiddleware;
+}
+
+export async function resetX402IsolateState(): Promise<void> {
+  isolateInstances.clear();
+  isolateCreationPromises.clear();
+  inFlightByPayer.clear();
+  const { clearX402FacilitatorCache } = await import("../lib/x402ServerPrimitives");
+  clearX402FacilitatorCache();
+}
+
+function finalizePaywallHeaders(targetRes: Response, baseUrl: string): void {
+  const contentType = targetRes.headers.get("content-type") || "";
+  targetRes.headers.set("Cache-Control", "no-store");
+  if (targetRes.status === 402) {
+    targetRes.headers.set("Vary", "Accept");
+    targetRes.headers.set("Link", `<${baseUrl}/terms>; rel="terms-of-service"`);
+    if (contentType.includes("text/html")) {
+      applyHtmlSecurityHeaders(targetRes.headers);
+    }
+  }
 }
 
 /**
@@ -300,8 +493,10 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
     return next();
   }
 
+  const hasPaymentHeader = hasPaymentSignatureHeader(c.req.raw.headers);
+
   // Unpaid HEAD is permitted for 402 header discovery, but signed HEAD must never settle payment for an empty body
-  if (c.req.method === "HEAD" && hasPaymentSignatureHeader(c.req.raw.headers)) {
+  if (c.req.method === "HEAD" && hasPaymentHeader) {
     c.set("cache_status", "NONE");
     c.set("upstream_error", "HEAD_PAYMENT_NOT_ALLOWED");
     c.header("Allow", "GET, HEAD, OPTIONS");
@@ -340,14 +535,15 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
     !networkRaw ||
     !EVM_NETWORK_RE.test(networkRaw) ||
     !payTo ||
-    !/^0x[0-9a-fA-F]{40}$/.test(payTo) ||
+    !EVM_ADDRESS_RE.test(payTo) ||
     /^0x0{40}$/i.test(payTo)
   ) {
     c.set("upstream_error", "X402_MISCONFIGURED");
     return c.json(
       {
         error: "SERVER_MISCONFIGURED",
-        message: "X402_NETWORK (eip155:<chainId>) and a non-zero EVM X402_PAY_TO address must be configured.",
+        message:
+          "X402_NETWORK (eip155:<chainId>) and a non-zero EVM X402_PAY_TO address must be configured.",
       },
       500,
     );
@@ -370,6 +566,7 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
   }
 
   let instance: MemoizedX402Instance;
+  let activeMiddleware: MiddlewareHandler;
   try {
     instance = await getOrCreateInstance(
       network,
@@ -381,7 +578,21 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
     );
     instance.imprint = imprint;
     await ensureInitialized(instance);
+    activeMiddleware = instance.middleware;
   } catch (err) {
+    // Unpaid 402 discovery/uptime probes remain 100% resilient even on cold PoPs during CDP /supported blips
+    if (!hasPaymentHeader && instance! !== undefined) {
+      try {
+        const fallbackMiddleware = await getUnpaidFallbackMiddleware(instance!);
+        const fallbackRes = await fallbackMiddleware(c, async () => {});
+        const targetRes = fallbackRes instanceof Response ? fallbackRes : c.res;
+        finalizePaywallHeaders(targetRes, baseUrl);
+        return fallbackRes;
+      } catch {
+        // Fall through to 502 FACILITATOR_UNAVAILABLE if network lacks a local USDC asset definition
+      }
+    }
+
     const detail = err instanceof Error ? err.message : "Facilitator initialization failed";
     console.error("x402 facilitator error:", detail);
     c.set("upstream_error", classifyFacilitatorInitError(err));
@@ -408,7 +619,7 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
 
   const preVerifyRemainingMs = getRemainingUpstreamBudgetMs();
   if (
-    hasPaymentSignatureHeader(c.req.raw.headers) &&
+    hasPaymentHeader &&
     preVerifyRemainingMs !== null &&
     preVerifyRemainingMs < MIN_PRE_VERIFY_BUDGET_MS
   ) {
@@ -425,81 +636,105 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
     );
   }
 
-  const response = await instance.middleware(c, async () => {
-    c.set("payment_verified", true);
-    if (isClientDisconnected(c.req.raw)) {
-      c.set("cache_status", "NONE");
-      c.set("upstream_error", "CLIENT_DISCONNECTED");
-      c.res = c.json(
-        {
-          error: "CLIENT_DISCONNECTED",
-          message: "Client disconnected before paid route execution. Payment was not settled.",
-        },
-        408,
-      );
-      return;
-    }
+  const payerAddress = hasPaymentHeader ? extractPayerAddressFromHeaders(c.req.raw.headers) : null;
+  let trackedVerifiedPayer: string | null = null;
 
-    const preHandlerRemainingMs = getRemainingUpstreamBudgetMs();
-    if (preHandlerRemainingMs !== null && preHandlerRemainingMs <= 0) {
-      c.set("cache_status", "NONE");
-      c.set("upstream_error", "UPSTREAM_BUDGET_TIMEOUT");
-      c.res = c.json(
-        {
-          error: "UPSTREAM_UNAVAILABLE",
-          upstream_error: "UPSTREAM_BUDGET_TIMEOUT",
-          message:
-            "Request exceeded pre-settlement deadline before route execution. Payment was not settled.",
-        },
-        502,
-      );
-      return;
-    }
+  try {
+    const response = await activeMiddleware(c, async () => {
+      c.set("payment_verified", true);
 
-    await runWithUpstreamBudget(DEFAULT_UPSTREAM_HANDLER_BUDGET_MS, () => next());
+      // Acquire concurrency slot strictly after signature verification succeeds so forged headers
+      // can never consume a victim wallet's slots or fill the tracking table.
+      if (payerAddress !== null) {
+        const slot = tryAcquireInFlightPayerSlot(payerAddress);
+        if (slot === "rejected") {
+          c.set("cache_status", "NONE");
+          c.set("upstream_error", "PAYER_CONCURRENCY_LIMIT");
+          c.header("Retry-After", "2");
+          c.res = c.json(
+            {
+              error: "PAYER_CONCURRENCY_LIMIT_EXCEEDED",
+              message:
+                "Too many concurrent paid requests from this wallet; retry shortly. Payment was not settled.",
+            },
+            429,
+          );
+          return;
+        }
+        if (slot === "acquired") {
+          trackedVerifiedPayer = payerAddress;
+        }
+      }
 
-    if (c.res.status < 400 && isClientDisconnected(c.req.raw)) {
-      c.set("cache_status", "NONE");
-      c.set("upstream_error", "CLIENT_DISCONNECTED");
-      c.res = c.json(
-        {
-          error: "CLIENT_DISCONNECTED",
-          message:
-            "Client disconnected before paid response delivery. Payment was not settled.",
-        },
-        408,
-      );
-      return;
-    }
+      if (isClientDisconnected(c.req.raw)) {
+        c.set("cache_status", "NONE");
+        c.set("upstream_error", "CLIENT_DISCONNECTED");
+        c.res = c.json(
+          {
+            error: "CLIENT_DISCONNECTED",
+            message: "Client disconnected before paid route execution. Payment was not settled.",
+          },
+          408,
+        );
+        return;
+      }
 
-    const postHandlerRemainingMs = getRemainingUpstreamBudgetMs();
-    if (
-      c.res.status < 400 &&
-      postHandlerRemainingMs !== null &&
-      postHandlerRemainingMs < -PRE_SETTLEMENT_DEADLINE_GRACE_MS
-    ) {
-      c.set("cache_status", "NONE");
-      c.set("upstream_error", "UPSTREAM_BUDGET_TIMEOUT");
-      c.res = c.json(
-        {
-          error: "UPSTREAM_UNAVAILABLE",
-          upstream_error: "UPSTREAM_BUDGET_TIMEOUT",
-          message:
-            "Request exceeded pre-settlement deadline before paid response delivery. Payment was not settled.",
-        },
-        502,
-      );
-    }
-  });
-  const targetRes = response instanceof Response ? response : c.res;
-  const contentType = targetRes.headers.get("content-type") || "";
-  targetRes.headers.set("Cache-Control", "no-store");
-  if (targetRes.status === 402) {
-    targetRes.headers.set("Vary", "Accept");
-    targetRes.headers.set("Link", `<${baseUrl}/terms>; rel="terms-of-service"`);
-    if (contentType.includes("text/html")) {
-      applyHtmlSecurityHeaders(targetRes.headers);
+      const preHandlerRemainingMs = getRemainingUpstreamBudgetMs();
+      if (preHandlerRemainingMs !== null && preHandlerRemainingMs <= 0) {
+        c.set("cache_status", "NONE");
+        c.set("upstream_error", "UPSTREAM_BUDGET_TIMEOUT");
+        c.res = c.json(
+          {
+            error: "UPSTREAM_UNAVAILABLE",
+            upstream_error: "UPSTREAM_BUDGET_TIMEOUT",
+            message:
+              "Request exceeded pre-settlement deadline before route execution. Payment was not settled.",
+          },
+          502,
+        );
+        return;
+      }
+
+      await runWithUpstreamBudget(DEFAULT_UPSTREAM_HANDLER_BUDGET_MS, () => next());
+
+      if (c.res.status < 400 && isClientDisconnected(c.req.raw)) {
+        c.set("cache_status", "NONE");
+        c.set("upstream_error", "CLIENT_DISCONNECTED");
+        c.res = c.json(
+          {
+            error: "CLIENT_DISCONNECTED",
+            message: "Client disconnected before paid response delivery. Payment was not settled.",
+          },
+          408,
+        );
+        return;
+      }
+
+      const postHandlerRemainingMs = getRemainingUpstreamBudgetMs();
+      if (
+        c.res.status < 400 &&
+        postHandlerRemainingMs !== null &&
+        postHandlerRemainingMs < -PRE_SETTLEMENT_DEADLINE_GRACE_MS
+      ) {
+        c.set("cache_status", "NONE");
+        c.set("upstream_error", "UPSTREAM_BUDGET_TIMEOUT");
+        c.res = c.json(
+          {
+            error: "UPSTREAM_UNAVAILABLE",
+            upstream_error: "UPSTREAM_BUDGET_TIMEOUT",
+            message:
+              "Request exceeded pre-settlement deadline before paid response delivery. Payment was not settled.",
+          },
+          502,
+        );
+      }
+    });
+    const targetRes = response instanceof Response ? response : c.res;
+    finalizePaywallHeaders(targetRes, baseUrl);
+    return response;
+  } finally {
+    if (trackedVerifiedPayer !== null) {
+      releaseInFlightPayerSlot(trackedVerifiedPayer);
     }
   }
-  return response;
 };

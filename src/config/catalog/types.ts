@@ -1,10 +1,11 @@
 export const SERVICE_NAME = "ExactJSON" as const;
-export const SERVICE_VERSION = "2.0.1" as const;
+export const SERVICE_VERSION = "2.0.2" as const;
 export const USER_AGENT =
   "ExactJSON/2.0 (+https://exactjson.com; mailto:hello@exactjson.com)" as const;
 export const DISCLAIMER =
   "Informational metadata only; not financial, legal, tax, medical, or operational safety advice." as const;
 
+export const MAX_ROUTE_DESCRIPTION_LENGTH = 480;
 export const MAX_BAZAAR_DESCRIPTION_LENGTH = 500;
 export const MAX_MCP_TOOLS_PER_PACK = 15;
 

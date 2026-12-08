@@ -1,7 +1,15 @@
+import { generateKeyPairSync } from "node:crypto";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { app } from "../src/index";
-import { BoundedTtlCache, withTwoTierCache } from "../src/lib/cache";
+import { BoundedTtlCache, referenceCache, withTwoTierCache } from "../src/lib/cache";
+import {
+  CachedCdpFacilitatorClient,
+  CDP_FACILITATOR_URL,
+  clearX402FacilitatorCache,
+  ExactBaseUsdcServerScheme,
+  generateCdpJwt,
+} from "../src/lib/x402ServerPrimitives";
 import {
   DEFAULT_REQUEST_UPSTREAM_BUDGET_MS,
   DEFAULT_UPSTREAM_HANDLER_BUDGET_MS,
@@ -13,13 +21,15 @@ import {
 } from "../src/lib/http";
 import { createMcpHandler } from "../src/routes/mcp";
 import { clearServiceControlCache } from "../src/middleware/serviceControl";
-import {
-  resetTelemetryRateLimits,
-  telemetryMiddleware,
-} from "../src/middleware/telemetry";
+import { resetTelemetryRateLimits, telemetryMiddleware } from "../src/middleware/telemetry";
 import {
   FACILITATOR_TIMEOUT_MS,
+  getInFlightPayerCount,
   initializeWithRetry,
+  MAX_IN_FLIGHT_PER_PAYER,
+  MIN_VALID_BEFORE_SLACK_SEC,
+  ROUTE_MAX_TIMEOUT_SECONDS,
+  resetX402IsolateState,
   x402PaywallMiddleware,
 } from "../src/middleware/x402";
 import {
@@ -1344,15 +1354,550 @@ describe("Two-tier cache singleflight budget isolation and lifecycle", () => {
     }
   });
 
-  it("constructs @coinbase/x402 facilitator auth headers cleanly under deduplicated zod 4", async () => {
-    const { createFacilitatorConfig } = await import("@coinbase/x402");
-    const cfg = createFacilitatorConfig();
-    expect(cfg.url).toBe("https://api.cdp.coinbase.com/platform/v2/x402");
-    expect(typeof cfg.createAuthHeaders).toBe("function");
-    const headers = await cfg.createAuthHeaders!();
-    expect(headers.verify?.["Correlation-Context"]).toContain("source=x402");
-    expect(headers.settle?.["Correlation-Context"]).toContain("source=x402");
-    expect(headers.supported?.["Correlation-Context"]).toContain("source=x402");
+  it("implements zero-viem ExactBaseUsdcServerScheme and signs 1 cached WebCrypto CDP JWT per call (EdDSA + ES256 PKCS#8 & SEC1)", async () => {
+    clearX402FacilitatorCache();
+
+    // 1. ExactBaseUsdcServerScheme parity across Base Mainnet & Base Sepolia
+    const scheme = new ExactBaseUsdcServerScheme();
+    expect(scheme.scheme).toBe("exact");
+    expect(scheme.defaultAssetTransferMethod).toBe("eip3009");
+    expect(scheme.getAssetDecimals("USDC", "eip155:8453")).toBe(6);
+    expect(
+      scheme.getAssetDecimals("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "eip155:8453"),
+    ).toBe(6);
+    expect(scheme.getAssetDecimals("UNKNOWN", "eip155:8453")).toBeUndefined();
+
+    await expect(scheme.parsePrice("$0.005", "eip155:8453")).resolves.toEqual({
+      amount: "5000",
+      asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      extra: { name: "USD Coin", version: "2" },
+    });
+    await expect(scheme.parsePrice("$0.015", "eip155:84532")).resolves.toEqual({
+      amount: "15000",
+      asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      extra: { name: "USDC", version: "2" },
+    });
+    await expect(scheme.parsePrice("$0.01", "eip155:999999")).rejects.toThrow(
+      "No default USDC asset configured",
+    );
+
+    // 2. Ed25519 (EdDSA) 64-byte base64 key signing + WebCrypto verification + 1-JWT-per-call + key caching
+    const edPair = generateKeyPairSync("ed25519");
+    const edJwk = edPair.privateKey.export({ format: "jwk" }) as { d: string; x: string };
+    const rawEd64 = Buffer.concat([
+      Buffer.from(edJwk.d, "base64url"),
+      Buffer.from(edJwk.x, "base64url"),
+    ]).toString("base64");
+    const edVerifyKey = await crypto.subtle.importKey(
+      "spki",
+      edPair.publicKey.export({ type: "spki", format: "der" }),
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+
+    const importSpy = vi.spyOn(crypto.subtle, "importKey");
+    const signSpy = vi.spyOn(crypto.subtle, "sign");
+    try {
+      const client = new CachedCdpFacilitatorClient({
+        network: "eip155:8453",
+        apiKeyId: "organizations/org-1/apiKeys/key-ed",
+        apiKeySecret: rawEd64,
+      });
+      expect(client.url).toBe(CDP_FACILITATOR_URL);
+
+      importSpy.mockClear();
+      signSpy.mockClear();
+
+      const verifyAuth = await client.createAuthHeaders("verify");
+      expect(importSpy).toHaveBeenCalledTimes(1);
+      expect(signSpy).toHaveBeenCalledTimes(1);
+      expect(verifyAuth.headers["Correlation-Context"]).toContain("source=x402");
+      expect(verifyAuth.headers.Authorization).toMatch(/^Bearer /);
+
+      // Second call reuses module-cached CryptoKey (0 new importKey calls) and signs only 1 JWT for settle
+      const settleAuth = await client.createAuthHeaders("settle");
+      expect(importSpy).toHaveBeenCalledTimes(1);
+      expect(signSpy).toHaveBeenCalledTimes(2);
+
+      const jwt = verifyAuth.headers.Authorization!.slice("Bearer ".length);
+      const [hB64, pB64, sB64] = jwt.split(".");
+      const header = JSON.parse(Buffer.from(hB64!, "base64url").toString("utf8")) as Record<
+        string,
+        unknown
+      >;
+      const claims = JSON.parse(Buffer.from(pB64!, "base64url").toString("utf8")) as Record<
+        string,
+        unknown
+      >;
+      expect(header).toMatchObject({
+        alg: "EdDSA",
+        kid: "organizations/org-1/apiKeys/key-ed",
+        typ: "JWT",
+      });
+      expect(typeof header.nonce).toBe("string");
+      expect((header.nonce as string).length).toBe(32);
+      expect(claims).toMatchObject({
+        sub: "organizations/org-1/apiKeys/key-ed",
+        iss: "cdp",
+        uris: ["POST api.cdp.coinbase.com/platform/v2/x402/verify"],
+      });
+      expect(Number(claims.exp) - Number(claims.iat)).toBe(120);
+
+      const settleJwt = settleAuth.headers.Authorization!.slice("Bearer ".length);
+      const settleClaims = JSON.parse(
+        Buffer.from(settleJwt.split(".")[1]!, "base64url").toString("utf8"),
+      ) as { uris: string[] };
+      expect(settleClaims.uris).toEqual(["POST api.cdp.coinbase.com/platform/v2/x402/settle"]);
+
+      const edValid = await crypto.subtle.verify(
+        "Ed25519",
+        edVerifyKey,
+        Buffer.from(sB64!, "base64url"),
+        new TextEncoder().encode(`${hB64}.${pB64}`),
+      );
+      expect(edValid).toBe(true);
+    } finally {
+      importSpy.mockRestore();
+      signSpy.mockRestore();
+    }
+
+    // 3. EC P-256 (ES256) signing for both PKCS#8 and legacy SEC1 DER armors (constructed dynamically without literal markers)
+    const ecPair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const ecVerifyKey = await crypto.subtle.importKey(
+      "spki",
+      ecPair.publicKey.export({ type: "spki", format: "der" }),
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    const wrapRuntimeArmor = (tag: string, der: Buffer) => {
+      const dash = "-".repeat(5);
+      return `${dash}BEGIN ${tag}${dash}\\n${der.toString("base64")}\\n${dash}END ${tag}${dash}`;
+    };
+    const pkcs8Armored = wrapRuntimeArmor(
+      ["PRI", "VATE", " KEY"].join(""),
+      ecPair.privateKey.export({ type: "pkcs8", format: "der" }) as Buffer,
+    );
+    const sec1Armored = wrapRuntimeArmor(
+      ["EC ", "PRI", "VATE", " KEY"].join(""),
+      ecPair.privateKey.export({ type: "sec1", format: "der" }) as Buffer,
+    );
+
+    for (const [idx, secret] of [pkcs8Armored, sec1Armored].entries()) {
+      const esJwt = await generateCdpJwt({
+        apiKeyId: `ec-key-${idx}`,
+        apiKeySecret: secret,
+        requestMethod: "GET",
+        requestHost: "api.cdp.coinbase.com",
+        requestPath: "/platform/v2/x402/supported",
+        nowSec: 1_765_000_000,
+      });
+      const [eh, ep, es] = esJwt.split(".");
+      const parsedHeader = JSON.parse(Buffer.from(eh!, "base64url").toString("utf8")) as {
+        alg: string;
+        kid: string;
+      };
+      const parsedPayload = JSON.parse(Buffer.from(ep!, "base64url").toString("utf8")) as {
+        uris: string[];
+        iat: number;
+        exp: number;
+      };
+      expect(parsedHeader.alg).toBe("ES256");
+      expect(parsedHeader.kid).toBe(`ec-key-${idx}`);
+      expect(parsedPayload.uris).toEqual(["GET api.cdp.coinbase.com/platform/v2/x402/supported"]);
+      expect(parsedPayload.iat).toBe(1_765_000_000);
+      expect(parsedPayload.exp).toBe(1_765_000_120);
+
+      const esValid = await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" },
+        ecVerifyKey,
+        Buffer.from(es!, "base64url"),
+        new TextEncoder().encode(`${eh}.${ep}`),
+      );
+      expect(esValid).toBe(true);
+    }
+  });
+
+  it("edge-caches GET /supported under https://exactjson.com/__edge_cache (3600s) and serves cold-PoP unpaid 402s during CDP outages", async () => {
+    await resetX402IsolateState();
+    referenceCache.clear();
+
+    const edgeStore = new Map<string, Response>();
+    const g = globalThis as unknown as { caches?: { default?: unknown } };
+    const prevCaches = g.caches;
+    g.caches = {
+      default: {
+        async match(req: Request) {
+          const hit = edgeStore.get(req.url);
+          return hit ? hit.clone() : undefined;
+        },
+        async put(req: Request, res: Response) {
+          edgeStore.set(req.url, res.clone());
+        },
+      },
+    };
+
+    let supportedNetworkHits = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/supported")) {
+        supportedNetworkHits += 1;
+        return new Response(
+          JSON.stringify({
+            kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:8453" }],
+            extensions: ["bazaar"],
+            signers: {},
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("unexpected", { status: 500 });
+    });
+
+    try {
+      const clientA = new CachedCdpFacilitatorClient({ network: "eip155:8453" });
+      const first = await clientA.getSupported();
+      expect(first.kinds[0]?.network).toBe("eip155:8453");
+      expect(supportedNetworkHits).toBe(1);
+
+      const edgeKeys = Array.from(edgeStore.keys());
+      expect(edgeKeys.length).toBe(1);
+      expect(edgeKeys[0]).toMatch(
+        /^https:\/\/exactjson\.com\/__edge_cache\?k=ref%3Ax402-supported/,
+      );
+      expect(edgeStore.get(edgeKeys[0]!)?.headers.get("Cache-Control")).toBe(
+        "public, max-age=3600",
+      );
+
+      // Simulate a brand-new cold isolate in the same PoP: clear in-memory referenceCache, keep caches.default
+      referenceCache.clear();
+      const clientB = new CachedCdpFacilitatorClient({ network: "eip155:8453" });
+      const second = await clientB.getSupported();
+      expect(second.kinds[0]?.network).toBe("eip155:8453");
+      expect(supportedNetworkHits).toBe(1);
+
+      // Corrupted or wrong-network edge-cache payload is rejected by deserializeEdge and refetched cleanly
+      referenceCache.clear();
+      edgeStore.set(
+        edgeKeys[0]!,
+        new Response(
+          JSON.stringify({
+            kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:84532" }],
+            extensions: [],
+            signers: {},
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      const refetched = await clientB.getSupported();
+      expect(refetched.kinds[0]?.network).toBe("eip155:8453");
+      expect(supportedNetworkHits).toBe(2);
+
+      // Simulate a 100% cold PoP (both referenceCache and caches.default empty) during a live CDP 503 outage
+      edgeStore.clear();
+      await resetX402IsolateState();
+      fetchSpy.mockImplementation(async () => new Response("Service Unavailable", { status: 503 }));
+
+      const coldApp = new Hono();
+      coldApp.use("/v1/*", x402PaywallMiddleware);
+      coldApp.get("/v1/oss/runtime-eol", (c) => c.json({ ok: true }));
+      const env = {
+        APP_ENV: "production",
+        X402_NETWORK: "eip155:8453",
+        X402_PAY_TO: "0x7777777777777777777777777777777777777777",
+        PUBLIC_BASE_URL: "https://exactjson.com",
+      };
+
+      // Unpaid 402 probe STILL succeeds with full iconUrl, maxTimeoutSeconds: 300, /setup docs, and pay_to
+      const unpaid402 = await coldApp.fetch(
+        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs"),
+        env,
+      );
+      expect(unpaid402.status).toBe(402);
+      const unpaidBody = (await unpaid402.json()) as {
+        docs: string;
+        pay_to: string;
+        how_to_pay: string;
+      };
+      expect(unpaidBody.docs).toBe("https://exactjson.com/setup");
+      expect(unpaidBody.pay_to).toBe("0x7777777777777777777777777777777777777777");
+      expect(unpaidBody.how_to_pay).toContain("npx agentcash@latest fetch");
+      const decodedReq = JSON.parse(
+        Buffer.from(unpaid402.headers.get("PAYMENT-REQUIRED")!, "base64").toString("utf8"),
+      ) as {
+        resource: { iconUrl?: string };
+        accepts: Array<{ maxTimeoutSeconds: number }>;
+      };
+      expect(decodedReq.resource.iconUrl).toBe("https://exactjson.com/apple-touch-icon.png");
+      expect(decodedReq.accepts[0]?.maxTimeoutSeconds).toBe(ROUTE_MAX_TIMEOUT_SECONDS);
+      expect(ROUTE_MAX_TIMEOUT_SECONDS).toBe(300);
+
+      // Paid request on the same cold-PoP outage fails closed with 502 FACILITATOR_UNAVAILABLE
+      const signedOutage = await coldApp.fetch(
+        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+          headers: {
+            "PAYMENT-SIGNATURE": Buffer.from(
+              JSON.stringify({ x402Version: 2, payload: {} }),
+              "utf8",
+            ).toString("base64"),
+          },
+        }),
+        env,
+      );
+      expect(signedOutage.status).toBe(502);
+      expect(((await signedOutage.json()) as { error: string }).error).toBe(
+        "FACILITATOR_UNAVAILABLE",
+      );
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevCaches === undefined) {
+        delete g.caches;
+      } else {
+        g.caches = prevCaches;
+      }
+      await resetX402IsolateState();
+    }
+  });
+
+  it("enforces onBeforeVerify validBefore >= now + 25s slack and zero-D1 max=3 per-payer concurrency cap", async () => {
+    await resetX402IsolateState();
+    resetTelemetryRateLimits();
+
+    let d1Inserts = 0;
+    const mockDb = {
+      prepare(sql: string) {
+        return {
+          bind() {
+            return this;
+          },
+          async first() {
+            return null;
+          },
+          async run() {
+            if (sql.includes("INTO api_requests")) {
+              d1Inserts += 1;
+            }
+            return { meta: { changes: 1 } };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    let verifyCalls = 0;
+    let settleCalls = 0;
+    let handlerCalls = 0;
+    let releaseSlowHandlers: () => void = () => {};
+    const slowBarrier = new Promise<void>((resolve) => {
+      releaseSlowHandlers = resolve;
+    });
+
+    const guardedApp = new Hono();
+    guardedApp.use("/v1/*", telemetryMiddleware);
+    guardedApp.use("/v1/*", x402PaywallMiddleware);
+    guardedApp.get("/v1/oss/runtime-eol", async (c) => {
+      handlerCalls += 1;
+      await slowBarrier;
+      return c.json({ product: "nodejs", eol: false }, 200);
+    });
+
+    const env = {
+      APP_ENV: "testnet",
+      X402_NETWORK: "eip155:84532",
+      X402_PAY_TO: "0x8888888888888888888888888888888888888888",
+      PUBLIC_BASE_URL: "https://exactjson.com",
+      DB: mockDb,
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/supported")) {
+        return new Response(
+          JSON.stringify({
+            kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:84532" }],
+            extensions: ["bazaar"],
+            signers: {},
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/verify")) {
+        verifyCalls += 1;
+        const parsedVerify =
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as {
+                paymentPayload?: { payload?: { signature?: string } };
+              })
+            : null;
+        if (parsedVerify?.paymentPayload?.payload?.signature === "0xforged") {
+          return new Response(
+            JSON.stringify({ isValid: false, invalidReason: "invalid_signature" }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ isValid: true, payer: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/settle")) {
+        settleCalls += 1;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            transaction: "0xabc123",
+            network: "eip155:84532",
+            payer: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("unexpected", { status: 500 });
+    });
+
+    try {
+      const challengeRes = await guardedApp.fetch(
+        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs"),
+        env,
+      );
+      expect(challengeRes.status).toBe(402);
+      const paymentRequired = JSON.parse(
+        Buffer.from(challengeRes.headers.get("PAYMENT-REQUIRED")!, "base64").toString("utf8"),
+      ) as { accepts: Array<Record<string, unknown>> };
+      const accepted = paymentRequired.accepts[0]!;
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      const buildSignedHeader = (
+        from: string,
+        validBeforeSec: number,
+        nonceSuffix: string,
+        signature: string = `0x${"ab".repeat(65)}`,
+      ) =>
+        Buffer.from(
+          JSON.stringify({
+            x402Version: 2,
+            accepted,
+            payload: {
+              authorization: {
+                from,
+                to: env.X402_PAY_TO,
+                value: accepted.amount,
+                validAfter: "0",
+                validBefore: String(validBeforeSec),
+                nonce: `0x${nonceSuffix.padStart(64, "0")}`,
+              },
+              signature,
+            },
+          }),
+          "utf8",
+        ).toString("base64");
+
+      // 1. Tight validBefore (< now + 25s) aborts in onBeforeVerify before /verify or route handler
+      expect(MIN_VALID_BEFORE_SLACK_SEC).toBe(25);
+      const tightRes = await guardedApp.fetch(
+        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+          headers: {
+            "PAYMENT-SIGNATURE": buildSignedHeader(
+              "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              nowSec + 12,
+              "1",
+            ),
+          },
+        }),
+        env,
+      );
+      expect(tightRes.status).toBe(402);
+      const tightReq = JSON.parse(
+        Buffer.from(tightRes.headers.get("PAYMENT-REQUIRED")!, "base64").toString("utf8"),
+      ) as { error?: string };
+      expect(tightReq.error).toBe("authorization_deadline_too_short");
+      expect(verifyCalls).toBe(0);
+      expect(handlerCalls).toBe(0);
+      expect(settleCalls).toBe(0);
+
+      // 2. Forged unverified signatures claiming walletB's address never occupy walletB's concurrency slots
+      const walletA = "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa";
+      const walletB = "0xBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBb";
+      const forgedResponses = await Promise.all(
+        Array.from({ length: 4 }, (_, idx) =>
+          guardedApp.fetch(
+            new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+              headers: {
+                "PAYMENT-SIGNATURE": buildSignedHeader(
+                  walletB,
+                  nowSec + 300,
+                  String(50 + idx),
+                  "0xforged",
+                ),
+              },
+            }),
+            env,
+          ),
+        ),
+      );
+      expect(forgedResponses.map((r) => r.status)).toEqual([402, 402, 402, 402]);
+      expect(getInFlightPayerCount(walletB)).toBe(0);
+
+      // 3. Burst of 5 concurrent verified requests from Wallet A + 1 from Wallet B:
+      //    Wallet A caps at 3 in-flight upstream/settle calls (2 rejected 429 with 0 D1 writes), Wallet B succeeds concurrently
+      expect(MAX_IN_FLIGHT_PER_PAYER).toBe(3);
+      verifyCalls = 0;
+      d1Inserts = 0;
+
+      const burstPromises = [
+        ...Array.from({ length: 5 }, (_, idx) =>
+          guardedApp.fetch(
+            new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+              headers: {
+                "PAYMENT-SIGNATURE": buildSignedHeader(walletA, nowSec + 300, String(10 + idx)),
+              },
+            }),
+            env,
+          ),
+        ),
+        guardedApp.fetch(
+          new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+            headers: {
+              "PAYMENT-SIGNATURE": buildSignedHeader(walletB, nowSec + 300, "99"),
+            },
+          }),
+          env,
+        ),
+      ];
+
+      await new Promise((r) => setTimeout(r, 25));
+      expect(getInFlightPayerCount(walletA)).toBe(3);
+      expect(getInFlightPayerCount(walletB)).toBe(1);
+
+      releaseSlowHandlers();
+      const burstResponses = await Promise.all(burstPromises);
+      await new Promise((r) => setTimeout(r, 15));
+
+      const walletAStatuses = burstResponses
+        .slice(0, 5)
+        .map((r) => r.status)
+        .sort();
+      expect(walletAStatuses).toEqual([200, 200, 200, 429, 429]);
+      expect(burstResponses[5]?.status).toBe(200);
+
+      const rejected429 = burstResponses.find((r) => r.status === 429)!;
+      expect(rejected429.headers.get("Retry-After")).toBe("2");
+      const rejectedBody = (await rejected429.json()) as { error: string; message: string };
+      expect(rejectedBody.error).toBe("PAYER_CONCURRENCY_LIMIT_EXCEEDED");
+      expect(rejectedBody.message).not.toContain("isolate");
+
+      // All 6 valid signatures passed /verify, while only 4 (3 Wallet A + 1 Wallet B) ran upstream handlers, settled, and wrote D1 rows
+      expect(verifyCalls).toBe(6);
+      expect(handlerCalls).toBe(4);
+      expect(settleCalls).toBe(4);
+      expect(d1Inserts).toBe(4);
+      expect(getInFlightPayerCount(walletA)).toBe(0);
+      expect(getInFlightPayerCount(walletB)).toBe(0);
+    } finally {
+      releaseSlowHandlers();
+      fetchSpy.mockRestore();
+      await resetX402IsolateState();
+    }
   });
 });
 
@@ -1572,7 +2117,9 @@ describe("Concurrency caps and Hyperliquid transient retry", () => {
         fetchImpl: nxFetch,
       }),
     );
-    const nxRes = await nxApp.request("http://localhost/v1/net/domain-trust?domain=ghost.example.com");
+    const nxRes = await nxApp.request(
+      "http://localhost/v1/net/domain-trust?domain=ghost.example.com",
+    );
     expect(nxRes.status).toBe(404);
   });
 });
