@@ -423,9 +423,9 @@ function buildVibePrompt(baseUrl, packId) {
   return `Read ${baseUrl}/llms.txt and connect my app to ${scopeNote}.
 
 Requirements:
-1. Use @x402/fetch with @x402/evm/exact/client (or exactjson-mcp if wiring an MCP client).
-2. Read BUYER_PRIVATE_KEY from process.env (.env only, add .env to .gitignore, never hardcode keys).
-3. Enforce a hard spend limit of maxAmountPerPayment: "$0.05".
+1. Use @x402/fetch with @x402/evm/exact/client in TypeScript, x402[httpx,evm] (x402HttpxClient) in Python, or exactjson-mcp if wiring an MCP client.
+2. Read BUYER_PRIVATE_KEY from environment variables (.env only, add .env to .gitignore, never hardcode keys).
+3. Enforce a hard spend limit of maxAmountPerPayment: "$0.05" (or max_amount_per_payment: "$0.05" in Python).
 4. Handle non-200 responses cleanly (400/404/502/503 cost $0.00 — never treat 502 as safe).
 5. Start by testing ${baseUrl}${spec.samplePathWithQuery} and show me the parsed JSON result.`;
 }
@@ -468,6 +468,31 @@ const res = await payFetch("${baseUrl}${spec.samplePathWithQuery}");
 console.log(await res.json());`;
 }
 
+function buildPythonSdkSnippet(baseUrl, packId, network) {
+  const spec = PACK_SPECS[packId];
+  return `import asyncio, os
+from eth_account import Account
+from x402 import x402Client
+from x402.http.clients import x402HttpxClient
+from x402.mechanisms.evm import EthAccountSigner
+from x402.mechanisms.evm.exact.register import register_exact_evm_client
+
+signer = EthAccountSigner(Account.from_key(os.environ["BUYER_PRIVATE_KEY"]))
+client = (
+    x402Client()
+    .set_spend_controls({"max_amount_per_payment": "$0.05"})
+    .register_policy(lambda _v, reqs: [r for r in reqs if r.network == "${network}"])
+)
+register_exact_evm_client(client, signer, networks="${network}")
+
+async def main() -> None:
+    async with x402HttpxClient(client) as http:
+        res = await http.get("${baseUrl}${spec.samplePathWithQuery}")
+        print(res.json())
+
+asyncio.run(main())`;
+}
+
 function initSetupGenerator() {
   const generators = Array.from(document.querySelectorAll("[data-setup-generator]"));
 
@@ -483,9 +508,11 @@ function initSetupGenerator() {
     const promptLabelEl = gen.querySelector('[data-gen-label="prompt"]');
     const mcpLabelEl = gen.querySelector('[data-gen-label="mcp"]');
     const sdkLabelEl = gen.querySelector('[data-gen-label="sdk"]');
+    const pythonLabelEl = gen.querySelector('[data-gen-label="python"]');
     const promptCodeEl = gen.querySelector('[data-gen-code="prompt"]');
     const mcpCodeEl = gen.querySelector('[data-gen-code="mcp"]');
     const sdkCodeEl = gen.querySelector('[data-gen-code="sdk"]');
+    const pythonCodeEl = gen.querySelector('[data-gen-code="python"]');
     const remoteUrlEl = gen.querySelector("[data-gen-remote-url]");
 
     const selectPack = (packId) => {
@@ -512,6 +539,9 @@ function initSetupGenerator() {
       if (sdkLabelEl) {
         sdkLabelEl.textContent = `TypeScript · ${spec.plainTitle}`;
       }
+      if (pythonLabelEl) {
+        pythonLabelEl.textContent = `Python · ${spec.plainTitle}`;
+      }
       if (promptCodeEl) {
         promptCodeEl.textContent = buildVibePrompt(baseUrl, packId);
       }
@@ -520,6 +550,9 @@ function initSetupGenerator() {
       }
       if (sdkCodeEl) {
         sdkCodeEl.textContent = buildSdkSnippet(baseUrl, packId, network);
+      }
+      if (pythonCodeEl) {
+        pythonCodeEl.textContent = buildPythonSdkSnippet(baseUrl, packId, network);
       }
       if (remoteUrlEl) {
         remoteUrlEl.textContent = `${baseUrl}${spec.mcpRemotePath}`;

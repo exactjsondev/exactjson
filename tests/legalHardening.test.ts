@@ -161,7 +161,11 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     expect(termsDownloadText).toContain("ExactJSON Test B.V.");
 
     const termsMd = await (
-      await app.request("https://exactjson.com/terms", { headers: { Accept: "text/markdown" } }, env)
+      await app.request(
+        "https://exactjson.com/terms",
+        { headers: { Accept: "text/markdown" } },
+        env,
+      )
     ).text();
     expect(termsMd).toContain("# ExactJSON Terms of Service");
     expect(termsMd).toContain("ExactJSON Test B.V.");
@@ -221,7 +225,11 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     expect(privacyHtml).toContain("Art. 52(4) AWR");
 
     const privacyMd = await (
-      await app.request("https://exactjson.com/privacy", { headers: { Accept: "text/markdown" } }, env)
+      await app.request(
+        "https://exactjson.com/privacy",
+        { headers: { Accept: "text/markdown" } },
+        env,
+      )
     ).text();
     expect(privacyMd).toContain("`408` post-verification client disconnects");
     expect(privacyMd).toContain("pre-verification disconnects log zero rows");
@@ -240,7 +248,7 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
         env,
       )
     ).text();
-    expect(attrHtml).toContain("<cite class=\"legal-cite\">");
+    expect(attrHtml).toContain('<cite class="legal-cite">');
     for (const entry of UPSTREAM_ATTRIBUTIONS) {
       expect(attrHtml).toContain(entry.provider.replace(/&/g, "&amp;"));
     }
@@ -274,7 +282,16 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     expect(unsafeImprint.secondContactUrl).not.toContain("javascript:");
 
     // Verify zero inline style="..." attributes across all SSR HTML pages and 404/405/402 pages
-    for (const pagePath of ["/", "/setup", "/docs", "/pricing", "/about", "/contact", "/does-not-exist", "/mcp"]) {
+    for (const pagePath of [
+      "/",
+      "/setup",
+      "/docs",
+      "/pricing",
+      "/about",
+      "/contact",
+      "/does-not-exist",
+      "/mcp",
+    ]) {
       const pageRes = await app.request(
         `https://exactjson.com${pagePath}`,
         { headers: { Accept: "text/html" } },
@@ -705,11 +722,9 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
       const failLogApp = new Hono<AppBindings>();
       failLogApp.use("/v1/*", telemetryMiddleware);
       failLogApp.get("/v1/perps/snapshot", (c) =>
-        c.json(
-          { ok: true },
-          200,
-          { "PAYMENT-RESPONSE": btoa(JSON.stringify({ success: true, payer: "0xabc123" })) },
-        ),
+        c.json({ ok: true }, 200, {
+          "PAYMENT-RESPONSE": btoa(JSON.stringify({ success: true, payer: "0xabc123" })),
+        }),
       );
       const okRes = await failLogApp.fetch(
         new Request("https://exactjson.com/v1/perps/snapshot?coin=BTC"),
@@ -851,8 +866,143 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
       const serialized = JSON.stringify(entry);
       expect(serialized.toLowerCase()).not.toContain("observatory");
       for (const badUrl of brokenAttributionUrls) {
-        expect(serialized, `Broken attribution URL '${badUrl}' in ${entry.id}`).not.toContain(badUrl);
+        expect(serialized, `Broken attribution URL '${badUrl}' in ${entry.id}`).not.toContain(
+          badUrl,
+        );
       }
+    }
+  });
+
+  it("surfaces consistent stateless privacy posture across human pages, docs, and discovery manifests without claiming blanket zero data retention", async () => {
+    const { db } = createMockDb();
+    const env = makeEnv(db);
+
+    const indexJsonRes = await app.request(
+      "https://exactjson.com/",
+      { headers: { Accept: "application/json" } },
+      env,
+    );
+    const indexJson = (await indexJsonRes.json()) as {
+      privacy: {
+        policy_url: string;
+        stateless: boolean;
+        stores_response_payloads: boolean;
+        stores_prompts: boolean;
+        stores_cookies: boolean;
+        stores_raw_ip: boolean;
+        unpaid_query_strings_logged: boolean;
+        pii_query_scrubbing: string[];
+        unpaid_retention_days: Record<string, number>;
+        settled_fiscal_receipts: string;
+      };
+    };
+    expect(indexJson.privacy.policy_url).toBe("https://exactjson.com/privacy");
+    expect(indexJson.privacy.stateless).toBe(true);
+    expect(indexJson.privacy.stores_response_payloads).toBe(false);
+    expect(indexJson.privacy.stores_prompts).toBe(false);
+    expect(indexJson.privacy.stores_cookies).toBe(false);
+    expect(indexJson.privacy.stores_raw_ip).toBe(false);
+    expect(indexJson.privacy.unpaid_query_strings_logged).toBe(false);
+    expect(indexJson.privacy.pii_query_scrubbing).toEqual(
+      expect.arrayContaining([
+        "vat:<CC>",
+        "iban:<CC>",
+        "addr:us_redacted",
+        "coords:0.1deg",
+        "entity:query",
+      ]),
+    );
+    expect(indexJson.privacy.unpaid_retention_days).toEqual({
+      challenged_402: 7,
+      verify_failed: 14,
+      client_error_4xx_503: 30,
+      server_error_408_5xx: 90,
+    });
+    expect(indexJson.privacy.settled_fiscal_receipts).toContain("Art. 52(4) AWR");
+
+    const oaJson = (await (
+      await app.request("https://exactjson.com/openapi.json", {}, env)
+    ).json()) as {
+      info: { "x-privacy": unknown; "x-guidance": string };
+    };
+    expect(oaJson.info["x-privacy"]).toEqual(indexJson.privacy);
+    expect(oaJson.info["x-guidance"]).toContain("Art. 52(4) AWR");
+
+    const serverCardJson = (await (
+      await app.request("https://exactjson.com/.well-known/mcp/server-card.json", {}, env)
+    ).json()) as { privacy: unknown };
+    expect(serverCardJson.privacy).toEqual(indexJson.privacy);
+
+    const agentCardJson = (await (
+      await app.request("https://exactjson.com/.well-known/agent-card.json", {}, env)
+    ).json()) as { description: string; privacy: unknown };
+    expect(agentCardJson.privacy).toEqual(indexJson.privacy);
+    expect(agentCardJson.description.length).toBeLessThan(450);
+
+    const llmsTxt = await (await app.request("https://exactjson.com/llms.txt", {}, env)).text();
+    expect(llmsTxt).toContain("## Privacy & Data Retention");
+    expect(llmsTxt).toContain("vat:<CC>");
+    expect(llmsTxt).toContain("Art. 52(4)");
+
+    const homeHtml = await (
+      await app.request("https://exactjson.com/", { headers: { Accept: "text/html" } }, env)
+    ).text();
+    expect(homeHtml).toContain("03 · Stateless &amp; private");
+    expect(homeHtml).toContain('id="faq-privacy-retention"');
+
+    const setupHtml = await (
+      await app.request("https://exactjson.com/setup", { headers: { Accept: "text/html" } }, env)
+    ).text();
+    expect(setupHtml).toContain("Spend &amp; privacy posture");
+    expect(setupHtml).toContain("Stateless by design");
+
+    const docsHtml = await (
+      await app.request("https://exactjson.com/docs", { headers: { Accept: "text/html" } }, env)
+    ).text();
+    expect(docsHtml).toContain('id="privacy"');
+    expect(docsHtml).toContain("Privacy &amp; data retention");
+
+    const aboutHtml = await (
+      await app.request("https://exactjson.com/about", { headers: { Accept: "text/html" } }, env)
+    ).text();
+    expect(aboutHtml).toContain("Stateless &amp; PII-scrubbed");
+
+    const aboutMd = await (
+      await app.request(
+        "https://exactjson.com/about",
+        { headers: { Accept: "text/markdown" } },
+        env,
+      )
+    ).text();
+    expect(aboutMd).toContain("Stateless privacy by design");
+
+    const readmeMd = readFileSync(resolve(process.cwd(), "README.md"), "utf8");
+    const mcpReadmeMd = readFileSync(resolve(process.cwd(), "mcp/README.md"), "utf8");
+    const skillMd = readFileSync(resolve(process.cwd(), "skills/exactjson/SKILL.md"), "utf8");
+    expect(readmeMd).toContain("Stateless & PII-Scrubbed");
+    expect(mcpReadmeMd).toContain("Stateless & PII-scrubbed server telemetry");
+    expect(skillMd).toContain("Privacy & Retention:");
+
+    // Enforce truthfulness: never claim blanket Zero Data Retention (ZDR) because SETTLED rows retain statutory fiscal receipts
+    const auditedSurfaces: ReadonlyArray<[string, string]> = [
+      ["GET / JSON", JSON.stringify(indexJson)],
+      ["GET /openapi.json", JSON.stringify(oaJson)],
+      ["GET /.well-known/mcp/server-card.json", JSON.stringify(serverCardJson)],
+      ["GET /.well-known/agent-card.json", JSON.stringify(agentCardJson)],
+      ["GET /llms.txt", llmsTxt],
+      ["GET / HTML", homeHtml],
+      ["GET /setup HTML", setupHtml],
+      ["GET /docs HTML", docsHtml],
+      ["GET /about HTML", aboutHtml],
+      ["GET /about Markdown", aboutMd],
+      ["README.md", readmeMd],
+      ["mcp/README.md", mcpReadmeMd],
+      ["skills/exactjson/SKILL.md", skillMd],
+    ];
+    for (const [surfaceName, text] of auditedSurfaces) {
+      expect(text, `${surfaceName} must not claim blanket Zero Data Retention`).not.toMatch(
+        /zero[- ]data[- ]retention|\bZDR\b/i,
+      );
     }
   });
 });

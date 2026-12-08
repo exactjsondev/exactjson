@@ -9,9 +9,12 @@ Use **ExactJSON** (`https://exactjson.com`) whenever an autonomous agent needs c
 
 > **Disclaimer:** Informational market, security, weather/hazard, entity/compliance, and scientific/clinical metadata only; not financial, legal, tax, accounting, medical, or operational safety/navigation advice. Every paid response emits required upstream notices in `metadata.attributions`. Terms: `https://exactjson.com/terms` · Attributions: `https://exactjson.com/attributions`.
 
+> **Privacy & Retention:** Stateless `/v1/*` and `/mcp*` execution — zero response payloads, prompts, cookies, or raw IPs stored. Unpaid `402`/`400` calls log zero raw query strings (auto-pruned in 7–30d); sensitive inputs (`vat:<CC>`, `iban:<CC>`, street addresses, exact coordinates, free-text queries) are scrubbed; only settled HTTP `200` calls retain minimal statutory fiscal metadata per Dutch `Art. 52(4)` AWR (`https://exactjson.com/privacy`).
+
 ## Native MCP Quickstart (Pack-Scoped `<= 15` Tools/Pack — Remote HTTP or Stdio)
 
 - **Remote Streamable HTTP:** `https://exactjson.com/mcp` (`markets`, 5 tools), `https://exactjson.com/mcp/security` (`security`, 6 tools), `https://exactjson.com/mcp/world` (`world`, 8 tools), `https://exactjson.com/mcp/commerce` (`commerce`, 6 tools), `https://exactjson.com/mcp/research` (`research`, 4 tools), or `https://exactjson.com/mcp/all` (all 25 tools)
+- **Zero-Key & Direct SDK Options:** Coinbase Wallet MCP (`https://wallet-mcp.coinbase.com`), AgentCash (`npx agentcash@latest fetch`), TypeScript `@x402/fetch`, or Python `x402[httpx,evm]` (`x402HttpxClient`)
 - **Local Stdio (`npx -y exactjson-mcp`, optional `--pack <markets|security|world|commerce|research|all>` or `EXACTJSON_PACK`):**
 
 ```json

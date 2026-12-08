@@ -27,6 +27,9 @@ export const WALLET_LINKS = {
   baseDocs: "https://docs.base.org/",
   x402: "https://x402.org",
   nodejs: "https://nodejs.org/",
+  walletMcpDocs: "https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/wallet-mcp",
+  walletMcpEndpoint: "https://wallet-mcp.coinbase.com",
+  agentCash: "https://agentcash.dev",
   baseUsdcContract: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
 } as const;
 
@@ -64,7 +67,8 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
     id: "all",
     label: "All packs",
     plainTitle: `All ${CATALOG.length} live tools`,
-    plainSummary: "Every market, security, physical-world, business, and research check in one setup.",
+    plainSummary:
+      "Every market, security, physical-world, business, and research check in one setup.",
     highlights: ["5 Packs", "Base USDC", "MCP + HTTP"],
     exampleQuestion: "Check an npm package, Hyperliquid book depth, an EU VAT ID, or a paper DOI.",
     exampleAnswer: "Clean ~2 KB JSON from official live sources.",
@@ -81,7 +85,8 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
       "Inspect Hyperliquid L2 orderbook depth, funding APR, multi-tier slippage ladders, and U.S. Treasury + NY Fed USD liquidity.",
     highlights: ["L2 Orderbooks", "Funding Screener", "Slippage Ladders", "U.S. Macro Liquidity"],
     exampleQuestion: "What is live BTC perp funding and $50k L2 slippage right now?",
-    exampleAnswer: "Mark/oracle basis, funding APR, depth imbalance, and tier-by-tier VWAP slippage.",
+    exampleAnswer:
+      "Mark/oracle basis, funding APR, depth imbalance, and tier-by-tier VWAP slippage.",
     examplePrice: "$0.005–$0.01",
     samplePathWithQuery: "/v1/perps/snapshot?coin=BTC",
     mcpRemotePath: "/mcp",
@@ -150,26 +155,39 @@ export const HUMAN_ENDPOINT_ONE_LINER: Readonly<Record<EndpointId, string>> = {
   perps_screener: "Scan 180+ Hyperliquid perpetual markets for extreme funding or volume.",
   execution_quote_check: "Measure Hyperliquid L2 perp price impact across custom USD size tiers.",
   macro_liquidity: "Track live U.S. Treasury cash, NY Fed reverse repo, and net USD liquidity.",
-  oss_package_audit: "Check an npm, PyPI, or Rust package for vulnerabilities, hooks, or typosquats.",
-  net_domain_trust: "Check malware sinkholes, DNSSEC, SPF/DMARC, CAA/HTTP3/DANE TLS, and domain age.",
+  oss_package_audit:
+    "Check an npm, PyPI, or Rust package for vulnerabilities, hooks, or typosquats.",
+  net_domain_trust:
+    "Check malware sinkholes, DNSSEC, SPF/DMARC, CAA/HTTP3/DANE TLS, and domain age.",
   sec_cve_triage: "See if a CVE is in CISA KEV, its EPSS score, and which version fixes it.",
   oss_runtime_eol: "Check if a Node, Python, Postgres, or OS version is past end-of-life.",
   ai_model_audit: "Inspect Hugging Face model licenses, safetensors/GGUF format, and VRAM sizing.",
-  aviation_airport_delays: "Check live airport METAR/TAF weather, flight category, and FAA ground stops.",
-  maritime_port_conditions: "Check harbor wave height, swell, wind gusts, and U.S. NOAA tide/buoy data.",
-  space_weather_gnss: "Check NOAA SWPC solar storms, Kp forecast, GNSS disturbance, and F10.7 flux.",
-  geo_hazard_brief: "Get active earthquakes, GDACS alerts, weather, and site hazards for coordinates.",
-  travel_destination_brief: "Get official GOV.UK FCDO travel advisories and active regional GDACS alerts.",
+  aviation_airport_delays:
+    "Check live airport METAR/TAF weather, flight category, and FAA ground stops.",
+  maritime_port_conditions:
+    "Check harbor wave height, swell, wind gusts, and U.S. NOAA tide/buoy data.",
+  space_weather_gnss:
+    "Check NOAA SWPC solar storms, Kp forecast, GNSS disturbance, and F10.7 flux.",
+  geo_hazard_brief:
+    "Get active earthquakes, GDACS alerts, weather, and site hazards for coordinates.",
+  travel_destination_brief:
+    "Get official GOV.UK FCDO travel advisories and active regional GDACS alerts.",
   solar_site_window: "Check NASA POWER solar irradiance and 7-day low-wind weather windows.",
-  energy_grid_carbon: "Check 27-country European grid renewable share and optimal upcoming compute window.",
-  commerce_vat_verify: "Check EU VIES VAT registration and validate IBAN, BIC, and LEI consistency.",
+  energy_grid_carbon:
+    "Check 27-country European grid renewable share and optimal upcoming compute window.",
+  commerce_vat_verify:
+    "Check EU VIES VAT registration and validate IBAN, BIC, and LEI consistency.",
   entity_company_verify: "Verify a company's GLEIF LEI status, ownership tree, and SEC filings.",
-  consumer_safety_recall: "Search official U.S. CPSC and openFDA consumer, food, drug, and device recalls.",
-  gov_regulatory_pulse: "Track live U.S. Federal Register rules, comment deadlines, and effective dates.",
+  consumer_safety_recall:
+    "Search official U.S. CPSC and openFDA consumer, food, drug, and device recalls.",
+  gov_regulatory_pulse:
+    "Track live U.S. Federal Register rules, comment deadlines, and effective dates.",
   macro_country_risk: "Score sovereign macro resilience and World Bank governance indicators.",
-  science_citation_verify: "Verify a paper DOI or arXiv link and catch hallucinations or retractions.",
+  science_citation_verify:
+    "Verify a paper DOI or arXiv link and catch hallucinations or retractions.",
   chem_hazard_profile: "Look up NIH PubChem properties and ECHA GHS hazard classifications.",
-  bio_drug_trial_brief: "Track active Phase 2/3 ClinicalTrials.gov milestones and NIH RxNorm records.",
+  bio_drug_trial_brief:
+    "Track active Phase 2/3 ClinicalTrials.gov milestones and NIH RxNorm records.",
 };
 
 export interface HumanFaqItem {
@@ -201,7 +219,13 @@ export const HUMAN_FAQ: readonly HumanFaqItem[] = [
     id: "faq-keys-limits",
     question: "How do signing keys, gas fees, and spend limits work?",
     answer:
-      "Payments sign locally on your machine via gasless Base USDC (EIP-3009), so no ETH is required for gas and ExactJSON never sees your key. Use a dedicated low-balance address and keep MAX_PAYMENT_USD set to $0.05 in your client.",
+      "Payments sign locally on your machine via gasless Base USDC (EIP-3009), so no ETH is required for gas and ExactJSON never sees your key. Use a dedicated low-balance address with MAX_PAYMENT_USD set to $0.05, or connect via Coinbase Wallet MCP or AgentCash if you prefer zero exported private keys.",
+  },
+  {
+    id: "faq-privacy-retention",
+    question: "What request data or logs does ExactJSON retain?",
+    answer:
+      "ExactJSON is stateless across /v1/* and /mcp* and never stores response payloads, LLM prompts, cookies, or raw IP addresses. Unpaid 402 and rejected 400 calls log no raw query strings and auto-delete after 7–30 days, while sensitive inputs (EU VAT, IBAN, U.S. street addresses, exact coordinates, and free-text queries) are scrubbed before logging. Only settled HTTP 200 calls retain minimal statutory fiscal metadata (endpoint, scrubbed non-PII target, price, public Base payer address, tx hash, and coarse ISO-2 country) under Dutch bookkeeping law — see exactjson.com/privacy.",
   },
 ];
 
@@ -218,9 +242,9 @@ export function buildVibePrompt(baseUrl: string, pack: SetupPackChoice): string 
   return `Read ${baseUrl}/llms.txt and connect my app to ${scopeNote}.
 
 Requirements:
-1. Use ${X402_FETCH_PKG} with ${X402_EVM_PKG} (or exactjson-mcp if wiring an MCP client).
-2. Read BUYER_PRIVATE_KEY from process.env (.env only, add .env to .gitignore, never hardcode keys).
-3. Enforce a hard spend limit of maxAmountPerPayment: "$0.05".
+1. Use ${X402_FETCH_PKG} with ${X402_EVM_PKG} in TypeScript, x402[httpx,evm] (x402HttpxClient) in Python, or exactjson-mcp if wiring an MCP client.
+2. Read BUYER_PRIVATE_KEY from environment variables (.env only, add .env to .gitignore, never hardcode keys).
+3. Enforce a hard spend limit of maxAmountPerPayment: "$0.05" (or max_amount_per_payment: "$0.05" in Python).
 4. Handle non-200 responses cleanly (400/404/502/503 cost $0.00 — never treat 502 as safe).
 5. Start by testing ${baseUrl}${meta.samplePathWithQuery} and show me the parsed JSON result.`;
 }
@@ -267,6 +291,35 @@ const res = await payFetch("${baseUrl}${meta.samplePathWithQuery}");
 console.log(await res.json());`;
 }
 
+export function buildPythonSdkSnippet(
+  baseUrl: string,
+  pack: SetupPackChoice,
+  network = "eip155:8453",
+): string {
+  const meta = HUMAN_PACK_META[pack];
+  return `import asyncio, os
+from eth_account import Account
+from x402 import x402Client
+from x402.http.clients import x402HttpxClient
+from x402.mechanisms.evm import EthAccountSigner
+from x402.mechanisms.evm.exact.register import register_exact_evm_client
+
+signer = EthAccountSigner(Account.from_key(os.environ["BUYER_PRIVATE_KEY"]))
+client = (
+    x402Client()
+    .set_spend_controls({"max_amount_per_payment": "$0.05"})
+    .register_policy(lambda _v, reqs: [r for r in reqs if r.network == "${network}"])
+)
+register_exact_evm_client(client, signer, networks="${network}")
+
+async def main() -> None:
+    async with x402HttpxClient(client) as http:
+        res = await http.get("${baseUrl}${meta.samplePathWithQuery}")
+        print(res.json())
+
+asyncio.run(main())`;
+}
+
 export interface DialogOptions {
   id: string;
   title: string;
@@ -281,9 +334,7 @@ export function renderDialog(opts: DialogOptions): string {
   const eyebrowHtml = opts.eyebrow
     ? `<span class="modal-eyebrow">${escapeHtml(opts.eyebrow)}</span>`
     : "";
-  const footerHtml = opts.footerHtml
-    ? `<div class="modal-foot">${opts.footerHtml}</div>`
-    : "";
+  const footerHtml = opts.footerHtml ? `<div class="modal-foot">${opts.footerHtml}</div>` : "";
 
   return `<dialog id="${safeId}" class="modal-dialog" closedby="any" aria-labelledby="${titleId}">
     <div class="modal-head">
@@ -327,7 +378,12 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
   const promptRaw = buildVibePrompt(opts.baseUrl, pack);
   const mcpRaw = buildMcpConfigSnippet(opts.baseUrl, pack);
   const sdkRaw = buildSdkSnippet(opts.baseUrl, pack, network);
+  const pythonRaw = buildPythonSdkSnippet(opts.baseUrl, pack, network);
   const packMeta = HUMAN_PACK_META[pack];
+  const statusText =
+    pack === "all"
+      ? `Selected: ${packMeta.plainTitle} · Single packs (≤ 15 tools) give sharpest MCP tool selection`
+      : `Selected: ${packMeta.label} (${packMeta.plainTitle}) · Remote MCP: ${packMeta.mcpRemotePath}`;
 
   return `<div class="setup-generator" data-setup-generator data-base-url="${escapeHtml(opts.baseUrl)}" data-network="${escapeHtml(network)}" data-network-label="${escapeHtml(opts.networkLabel)}">
     <div class="gen-pack-bar">
@@ -335,7 +391,7 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
         <span class="gen-pack-label">Pack:</span>
         ${packButtons}
       </div>
-      <span class="gen-status" data-gen-status role="status" aria-live="polite">Selected: ${escapeHtml(packMeta.plainTitle)} · Single packs (≤ 15 tools) give sharpest MCP tool selection</span>
+      <span class="gen-status" data-gen-status role="status" aria-live="polite">${escapeHtml(statusText)}</span>
     </div>
 
     <div class="gen-tabs" role="radiogroup" aria-label="Choose integration method">
@@ -345,6 +401,8 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
       <label class="tab-trigger" for="${safeId}-mode-mcp">2. MCP Config</label>
       <input type="radio" name="${safeId}-mode" id="${safeId}-mode-sdk" data-gen-radio="sdk" class="sr-control">
       <label class="tab-trigger" for="${safeId}-mode-sdk">3. TypeScript SDK</label>
+      <input type="radio" name="${safeId}-mode" id="${safeId}-mode-python" data-gen-radio="python" class="sr-control">
+      <label class="tab-trigger" for="${safeId}-mode-python">4. Python SDK</label>
     </div>
 
     <div class="gen-pane" data-gen-pane="prompt">
@@ -374,7 +432,7 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
         codeDataAttr: 'data-gen-code="mcp"',
         labelDataAttr: 'data-gen-label="mcp"',
       })}
-      <p class="gen-remote-note">Already using <strong>AgentCash</strong> or an x402-native MCP client? Point directly to <code data-gen-remote-url>${escapeHtml(opts.baseUrl)}${escapeHtml(packMeta.mcpRemotePath)}</code> — no local bridge needed.</p>
+      <p class="gen-remote-note">Prefer zero exported private keys? Pair with <strong><a href="${WALLET_LINKS.walletMcpDocs}" target="_blank" rel="noopener noreferrer">Coinbase Wallet MCP ↗</a></strong> (<code>${WALLET_LINKS.walletMcpEndpoint}</code>) or <strong><a href="${WALLET_LINKS.agentCash}" target="_blank" rel="noopener noreferrer">AgentCash ↗</a></strong> (<code>npx agentcash@latest fetch</code>) to call <code>/v1/*</code> directly, or point any x402-native MCP client directly to <code data-gen-remote-url>${escapeHtml(opts.baseUrl)}${escapeHtml(packMeta.mcpRemotePath)}</code> — no local bridge needed.</p>
     </div>
 
     <div class="gen-pane" data-gen-pane="sdk">
@@ -388,6 +446,20 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
         receiptRight: "Payment is authentication",
         codeDataAttr: 'data-gen-code="sdk"',
         labelDataAttr: 'data-gen-label="sdk"',
+      })}
+    </div>
+
+    <div class="gen-pane" data-gen-pane="python">
+      <p class="gen-note">Install <code>pip install "x402[httpx,evm]"</code> for LangGraph, CrewAI, PydanticAI, or OpenAI Agents SDK pipelines.</p>
+      ${renderCodeWell({
+        id: `${opts.idPrefix}-code-python`,
+        label: `Python · ${packMeta.plainTitle}`,
+        copyLabel: "Copy Python SDK quickstart",
+        codeHtml: highlightCode(pythonRaw, "py"),
+        receiptLeft: "Client cap: max_amount_per_payment = $0.05",
+        receiptRight: "Payment is authentication",
+        codeDataAttr: 'data-gen-code="python"',
+        labelDataAttr: 'data-gen-label="python"',
       })}
     </div>
   </div>`;

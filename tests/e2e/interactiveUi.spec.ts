@@ -66,13 +66,17 @@ test.describe("Interactive public/ui.js client behaviors under strict CSP", () =
     await expect(previewDialog).not.toHaveAttribute("open", "");
   });
 
-  test("switches Quickstart pack snippets and opens progressive-disclosure wallet dialogs on /setup", async ({
+  test("switches Quickstart pack snippets, Python SDK tab, and progressive-disclosure wallet dialogs on /setup", async ({
     page,
   }) => {
     await page.goto("/setup", { waitUntil: "networkidle" });
 
     const generator = page.locator("[data-setup-generator]").first();
     await expect(generator).toBeVisible();
+    await expect(generator.locator('[data-gen-pack="security"]')).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
 
     const researchBtn = generator.locator('[data-gen-pack="research"]');
     await researchBtn.click();
@@ -90,6 +94,13 @@ test.describe("Interactive public/ui.js client behaviors under strict CSP", () =
       "--pack",
       "research",
     ]);
+
+    const pythonTabLabel = generator.locator('label[for="setup-gen-mode-python"]');
+    await pythonTabLabel.click();
+    const pythonCode = generator.locator('[data-gen-code="python"]');
+    await expect(pythonCode).toBeVisible();
+    await expect(pythonCode).toContainText("x402HttpxClient");
+    await expect(pythonCode).toContainText("/v1/science/citation-verify");
 
     const openRabby = page.locator('[data-open-dialog="guide-rabby-dialog"]').first();
     await openRabby.click();

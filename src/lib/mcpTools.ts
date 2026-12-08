@@ -26,7 +26,7 @@ export function buildMcpInstructions(
     "ExactJSON provides live, deterministic x402 V2 APIs for AI agents paid per call in Base USDC ($0.005-$0.015/call; exactjson_health is free) via Remote Streamable HTTP (https://exactjson.com/mcp) or stdio (npx -y exactjson-mcp).",
     `Active MCP pack scope: '${scopeLabel}'. Other vertical packs are available at https://exactjson.com/mcp/<pack>, ?pack=<a,b>, or /mcp/all (stdio: --pack <pack|all> or EXACTJSON_PACK).`,
     "Pay-only-on-success: HTTP 400/404/502/503 responses are never settled. Do not blindly retry invalid inputs or 502 upstream errors.",
-    "Terms of Service: https://exactjson.com/terms · Data Attributions: https://exactjson.com/attributions.",
+    "Terms of Service: https://exactjson.com/terms · Privacy (stateless, zero response/prompt/IP storage, PII-scrubbed logs, 200-only statutory fiscal receipts): https://exactjson.com/privacy · Data Attributions: https://exactjson.com/attributions.",
     workflows.length > 0
       ? `Recommended workflows: ${workflows.map((w, idx) => `(${idx + 1}) ${w}`).join(" ")}`
       : "",

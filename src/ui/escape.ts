@@ -83,9 +83,11 @@ export function highlightJson(rawJson: string): string {
 const BASH_TOKEN_RE = /(#[^\n]*)|("(?:\\.|[^"\\])*"|'[^']*')|\b(curl|npx)\b/g;
 const TS_TOKEN_RE =
   /(\/\/[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\b(import|from|const|await|new|console)\b/g;
+const PY_TOKEN_RE =
+  /(#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(import|from|async|def|with|await|print|if|as|lambda|for|in)\b/g;
 
-export function highlightCode(rawCode: string, lang: "bash" | "ts"): string {
-  const regex = lang === "bash" ? BASH_TOKEN_RE : TS_TOKEN_RE;
+export function highlightCode(rawCode: string, lang: "bash" | "ts" | "py"): string {
+  const regex = lang === "bash" ? BASH_TOKEN_RE : lang === "py" ? PY_TOKEN_RE : TS_TOKEN_RE;
   let out = "";
   let lastIndex = 0;
 

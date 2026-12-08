@@ -45,6 +45,39 @@ const BRAND_HEADLINE = "ExactJSON — Live, deterministic x402 APIs for AI agent
 
 export { resolveBaseUrl };
 
+export function buildPrivacyPosture(baseUrl: string) {
+  return {
+    policy_url: `${baseUrl}/privacy`,
+    stateless: true,
+    stores_response_payloads: false,
+    stores_prompts: false,
+    stores_cookies: false,
+    stores_raw_ip: false,
+    unpaid_query_strings_logged: false,
+    pii_query_scrubbing: [
+      "vat:<CC>",
+      "iban:<CC>",
+      "addr:us_redacted",
+      "coords:0.1deg",
+      "lat:0.1deg",
+      "entity:query",
+      "citation:query",
+      "trial:query",
+      "chem:name",
+      "recall:<category>",
+      "<agency>:filtered",
+    ],
+    unpaid_retention_days: {
+      challenged_402: 7,
+      verify_failed: 14,
+      client_error_4xx_503: 30,
+      server_error_408_5xx: 90,
+    },
+    settled_fiscal_receipts:
+      "Only settled HTTP 200 calls retain minimal statutory fiscal metadata (endpoint, scrubbed non-PII target, USD price, public Base payer address, tx hash, transport, latency, coarse ISO-2 payer_country) for 7 years per Dutch Art. 52(4) AWR (10 years where EU OSS Art. 369k applies).",
+  } as const;
+}
+
 export async function indexHandler(c: Context<AppBindings>) {
   const baseUrl = resolveBaseUrl(c);
   const network = c.env.X402_NETWORK || "eip155:8453";
@@ -84,6 +117,7 @@ export async function indexHandler(c: Context<AppBindings>) {
     headline: BRAND_HEADLINE,
     description: `${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call endpoints across 5 vertical MCP packs (markets, security, world, commerce, research), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.015 Base USDC. Pay only on HTTP 200; errors settle $0.00.`,
     disclaimer: DISCLAIMER,
+    privacy: buildPrivacyPosture(baseUrl),
     contact: CONTACT_EMAIL,
     security_contact: SECURITY_EMAIL,
     social: {
@@ -289,7 +323,8 @@ export function openApiHandler(c: Context<AppBindings>) {
       version: SERVICE_VERSION,
       termsOfService: `${baseUrl}/terms`,
       description: `${BRAND_HEADLINE}. ${CATALOG.length} pay-per-call endpoints across 5 vertical MCP packs (markets, security, world, commerce, research), distilling primary-source registry and exchange feeds into ~2 KB deterministic JSON for $0.005–$0.015 Base USDC. Pay only on HTTP 200; errors settle $0.00. ${DISCLAIMER}`,
-      "x-guidance": `Pay per request via x402 V2 (exact EVM USDC in PAYMENT-SIGNATURE header), Remote Streamable HTTP MCP (${baseUrl}/mcp for markets, ${baseUrl}/mcp/security for security, ${baseUrl}/mcp/world for world, ${baseUrl}/mcp/commerce for commerce, ${baseUrl}/mcp/research for research, ${baseUrl}/mcp/all for all packs), or stdio MCP (\`npx -y ${MCP_PACKAGE}\` / \`--pack security\` / \`--pack world\` / \`--pack commerce\` / \`--pack research\`). Unpaid probes return HTTP 402 with PAYMENT-REQUIRED terms and a terms-of-service link (${baseUrl}/terms). Only HTTP 200 settles; 400/404/502/503 never settle. Recommended chains: call /v1/perps/snapshot (${p("perps_snapshot")}) + /v1/execution/quote-check (${p("execution_quote_check")}) for Hyperliquid funding and multi-tier L2 slippage, /v1/perps/screener (${p("perps_screener")}) to rank perp carry/OI, and /v1/macro/liquidity (${p("macro_liquidity")}) for U.S. Treasury TGA and NY Fed SOFR/RRP liquidity; call /v1/oss/package-audit (${p("oss_package_audit")}) + /v1/oss/runtime-eol (${p("oss_runtime_eol")}) before installing dependencies; call /v1/net/domain-trust (${p("net_domain_trust")}) for malware sinkhole, SPF/DMARC, RFC 8659 CAA, HTTP/3 ECH, DANE TLSA, and RDAP age; call /v1/sec/cve-triage (${p("sec_cve_triage")}) for CISA KEV + EPSS triage and /v1/ai/model-audit (${p("ai_model_audit")}) for Hugging Face weight/license checks; call /v1/entity/company-verify (${p("entity_company_verify")}) + /v1/commerce/vat-verify (${p("commerce_vat_verify")}) + /v1/macro/country-risk (${p("macro_country_risk")}) for B2B entity/VAT/sovereign data; track U.S. rulemaking via /v1/gov/regulatory-pulse (${p("gov_regulatory_pulse")}) and U.S. CPSC/openFDA recalls via /v1/consumer/safety-recall (${p("consumer_safety_recall")}); check citations via /v1/science/citation-verify (${p("science_citation_verify")}), clinical trials via /v1/bio/drug-trial-brief (${p("bio_drug_trial_brief")}), and PubChem GHS metadata via /v1/chem/hazard-profile (${p("chem_hazard_profile")}); monitor physical telemetry via /v1/aviation/airport-delays (${p("aviation_airport_delays")}), /v1/maritime/port-conditions (${p("maritime_port_conditions")}), /v1/travel/destination-brief (${p("travel_destination_brief")}), /v1/space/weather-gnss (${p("space_weather_gnss")}), /v1/solar/site-window (${p("solar_site_window")}), /v1/energy/grid-carbon (${p("energy_grid_carbon")}), and /v1/geo/hazard-brief (${p("geo_hazard_brief")}). Data attributions: ${baseUrl}/attributions. ${DISCLAIMER}`,
+      "x-guidance": `Pay per request via x402 V2 (exact EVM USDC in PAYMENT-SIGNATURE header via @x402/fetch, Python x402[httpx,evm], Coinbase Wallet MCP at https://wallet-mcp.coinbase.com, or npx agentcash@latest fetch against /v1/*), Remote Streamable HTTP MCP (${baseUrl}/mcp for markets, ${baseUrl}/mcp/security for security, ${baseUrl}/mcp/world for world, ${baseUrl}/mcp/commerce for commerce, ${baseUrl}/mcp/research for research, ${baseUrl}/mcp/all for all packs), or stdio MCP (\`npx -y ${MCP_PACKAGE}\` / \`--pack security\` / \`--pack world\` / \`--pack commerce\` / \`--pack research\`). Unpaid probes return HTTP 402 with PAYMENT-REQUIRED terms and a terms-of-service link (${baseUrl}/terms). Only HTTP 200 settles; 400/404/502/503 never settle. Recommended chains: call /v1/perps/snapshot (${p("perps_snapshot")}) + /v1/execution/quote-check (${p("execution_quote_check")}) for Hyperliquid funding and multi-tier L2 slippage, /v1/perps/screener (${p("perps_screener")}) to rank perp carry/OI, and /v1/macro/liquidity (${p("macro_liquidity")}) for U.S. Treasury TGA and NY Fed SOFR/RRP liquidity; call /v1/oss/package-audit (${p("oss_package_audit")}) + /v1/oss/runtime-eol (${p("oss_runtime_eol")}) before installing dependencies; call /v1/net/domain-trust (${p("net_domain_trust")}) for malware sinkhole, SPF/DMARC, RFC 8659 CAA, HTTP/3 ECH, DANE TLSA, and RDAP age; call /v1/sec/cve-triage (${p("sec_cve_triage")}) for CISA KEV + EPSS triage and /v1/ai/model-audit (${p("ai_model_audit")}) for Hugging Face weight/license checks; call /v1/entity/company-verify (${p("entity_company_verify")}) + /v1/commerce/vat-verify (${p("commerce_vat_verify")}) + /v1/macro/country-risk (${p("macro_country_risk")}) for B2B entity/VAT/sovereign data; track U.S. rulemaking via /v1/gov/regulatory-pulse (${p("gov_regulatory_pulse")}) and U.S. CPSC/openFDA recalls via /v1/consumer/safety-recall (${p("consumer_safety_recall")}); check citations via /v1/science/citation-verify (${p("science_citation_verify")}), clinical trials via /v1/bio/drug-trial-brief (${p("bio_drug_trial_brief")}), and PubChem GHS metadata via /v1/chem/hazard-profile (${p("chem_hazard_profile")}); monitor physical telemetry via /v1/aviation/airport-delays (${p("aviation_airport_delays")}), /v1/maritime/port-conditions (${p("maritime_port_conditions")}), /v1/travel/destination-brief (${p("travel_destination_brief")}), /v1/space/weather-gnss (${p("space_weather_gnss")}), /v1/solar/site-window (${p("solar_site_window")}), /v1/energy/grid-carbon (${p("energy_grid_carbon")}), and /v1/geo/hazard-brief (${p("geo_hazard_brief")}). Stateless privacy posture (${baseUrl}/privacy): zero response payloads, prompts, cookies, or raw IPs stored; unpaid 402/400 calls log zero raw query strings (auto-pruned in 7–30d); sensitive inputs (vat:<CC>, iban:<CC>, addresses, exact coordinates, free-text queries) are scrubbed; only settled HTTP 200 calls retain minimal statutory fiscal metadata per Dutch Art. 52(4) AWR. Data attributions: ${baseUrl}/attributions. ${DISCLAIMER}`,
+      "x-privacy": buildPrivacyPosture(baseUrl),
       contact: {
         name: `${SERVICE_NAME} Support`,
         url: `${baseUrl}/contact`,
@@ -361,6 +396,7 @@ export function buildLlmsTxt(baseUrl: string, network: string): string {
     "## Quickstart for AI Agents",
     `- Remote Streamable HTTP MCP (x402 V2 native clients): \`${baseUrl}/mcp\` (\`markets\` pack, <=15 tools), \`${baseUrl}/mcp/security\` (\`security\` pack, <=15 tools), \`${baseUrl}/mcp/world\` (\`world\` pack, <=15 tools), \`${baseUrl}/mcp/commerce\` (\`commerce\` pack, <=15 tools), \`${baseUrl}/mcp/research\` (\`research\` pack, <=15 tools), or \`${baseUrl}/mcp/all\``,
     `- Local Stdio MCP (Claude Desktop / Cursor / OpenClaw): \`npx -y ${MCP_PACKAGE}\` (default \`markets\`; pass \`--pack security\`, \`--pack world\`, \`--pack commerce\`, \`--pack research\`, or \`--pack all\`; set \`BUYER_PRIVATE_KEY\` and \`MAX_PAYMENT_USD=$0.05\`)`,
+    `- Zero-Key & SDK Clients: Coinbase Wallet MCP (\`https://wallet-mcp.coinbase.com\`, docs: \`https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/wallet-mcp\`), AgentCash (\`npx agentcash@latest fetch\`), TypeScript \`@x402/fetch\`, or Python \`x402[httpx,evm]\` (\`x402HttpxClient\` with \`x402Client().set_spend_controls({"max_amount_per_payment": "$0.05"})\`).`,
     `- Free Health Check: \`GET ${baseUrl}/health\``,
     `- Paid HTTP Protocol: x402 V2 (\`exact\` EVM scheme, USDC on \`${network}\`). Send payment via \`PAYMENT-SIGNATURE\`; inspect \`PAYMENT-REQUIRED\` on \`402\` and \`PAYMENT-RESPONSE\` on \`200\`.`,
     `- Pay-Only-On-Success: \`400\`, \`404\`, \`502\`, and \`503\` responses are never settled. Submitting a signed authorization constitutes acceptance of ${baseUrl}/terms.`,
@@ -377,6 +413,11 @@ export function buildLlmsTxt(baseUrl: string, network: string): string {
     "## Retry & Spend Discipline",
     '- Set a client spend cap (e.g. `maxAmountPerPayment: "$0.05"`).',
     "- Do not retry `400` or `404` without fixing query parameters; back off on `502`/`503`. None of `400`/`404`/`502`/`503` settle payment.",
+    "",
+    "## Privacy & Data Retention",
+    "- **Stateless & zero payload logging:** `/v1/*` and `/mcp*` are stateless and set zero cookies. ExactJSON never stores response JSON bodies, LLM prompts, or raw client IP addresses.",
+    "- **PII input scrubbing & auto-pruning:** Unpaid `402` and rejected `400` calls log no raw query strings (`CHALLENGED_402` auto-pruned after 7d, `VERIFY_FAILED` after 14d, `4xx/503` after 30d, `408/5xx` after 90d). Sensitive query targets are scrubbed before logging (`vat:<CC>`, `iban:<CC>`, `addr:us_redacted`, `0.1°` coarsened coordinates, and free-text entity/research/recall/regulatory queries).",
+    `- **Statutory fiscal receipts (\`HTTP 200\` only):** Only settled paid calls retain minimal fiscal metadata (endpoint, scrubbed non-PII target, USD price, public Base payer address, tx hash, transport, latency, coarse ISO-2 \`payer_country\`) for 7 years per Dutch \`Art. 52(4)\` AWR (10 years if EU OSS applies). Full policy: ${baseUrl}/privacy.`,
     "",
     "## Versioning & Deprecation Policy",
     "- Paid endpoints are path-versioned (`/v1/*`). Additive fields within `v1` are non-breaking; planned breaking changes ship under `/v2/*` with 90 days notice via HTTP `Deprecation` and `Sunset` headers where practicable, excluding urgent changes or removals required by upstream outages, third-party terms/licensing changes, security advisories, or legal obligations.",
@@ -468,6 +509,7 @@ export function agentCardHandler(c: Context<AppBindings>) {
         `${entry.method} ${baseUrl}${entry.path}?${new URLSearchParams(entry.exampleQueryParams).toString()}`,
       ],
     })),
+    privacy: buildPrivacyPosture(baseUrl),
     links: {
       terms: `${baseUrl}/terms`,
       privacy: `${baseUrl}/privacy`,
@@ -596,6 +638,7 @@ export function mcpServerCardHandler(c: Context<AppBindings>) {
       prompts: false,
     },
     tools: buildMcpTools(),
+    privacy: buildPrivacyPosture(baseUrl),
     links: {
       docs: `${baseUrl}/docs`,
       pricing: `${baseUrl}/pricing`,
@@ -690,6 +733,7 @@ export function aboutPageHandler(c: Context<AppBindings>) {
     `ExactJSON provides ${CATALOG.length} live, deterministic, compact JSON APIs and MCP tools for AI agents on Base USDC (${network}) via Cloudflare Workers + D1.`,
     "",
     `- Fail-closed primary sources: endpoints query live public registries and open feeds (OSV, CISA KEV, EU Commission VIES, FAA, NOAA, GLEIF, Crossref, ClinicalTrials.gov) and fail closed with HTTP 502 ($0.00 charged) whenever a primary upstream is unavailable.`,
+    `- Stateless privacy by design: never stores response payloads, prompts, cookies, or raw IPs; unpaid 402/400 calls log zero raw query strings (auto-pruned in 7–30 days), sensitive inputs (vat:<CC>, iban:<CC>, street addresses, exact coordinates, free-text queries) are scrubbed, and only settled HTTP 200 calls retain minimal statutory fiscal metadata per Dutch Art. 52(4) AWR (${baseUrl}/privacy).`,
     `- Data Sources & Attributions: ${baseUrl}/attributions`,
     `- Terms of Service: ${baseUrl}/terms`,
     `- Privacy Policy: ${baseUrl}/privacy`,
@@ -757,10 +801,7 @@ export function termsMarkdownFileHandler(c: Context<AppBindings>) {
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "DENY");
   c.header("Content-Security-Policy", "default-src 'none'; sandbox");
-  c.header(
-    "Content-Disposition",
-    `attachment; filename="exactjson-terms-v${SERVICE_VERSION}.md"`,
-  );
+  c.header("Content-Disposition", `attachment; filename="exactjson-terms-v${SERVICE_VERSION}.md"`);
   return c.text(buildTermsMarkdown(baseUrl, imprint), 200, {
     "Content-Type": "text/markdown; charset=utf-8",
   });

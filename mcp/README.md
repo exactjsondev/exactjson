@@ -25,7 +25,7 @@ Give your AI live facts and exact math in ~2 KB JSON — **24 Base USDC pay-per-
 
 ## Quickstart (Remote Streamable HTTP or Stdio)
 
-For x402-native MCP clients, connect directly to the stateless Remote Streamable HTTP endpoints (`https://exactjson.com/mcp`, `https://exactjson.com/mcp/security`, `https://exactjson.com/mcp/world`, `https://exactjson.com/mcp/commerce`, `https://exactjson.com/mcp/research`, or `https://exactjson.com/mcp/all`).
+For x402-native MCP clients (`@x402/mcp`, Python `x402.mcp`), connect directly to the stateless Remote Streamable HTTP endpoints (`https://exactjson.com/mcp`, `https://exactjson.com/mcp/security`, `https://exactjson.com/mcp/world`, `https://exactjson.com/mcp/commerce`, `https://exactjson.com/mcp/research`, or `https://exactjson.com/mcp/all`). Prefer zero exported private keys? Pair your assistant with [Coinbase Wallet MCP](https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/wallet-mcp) (`https://wallet-mcp.coinbase.com`) or [AgentCash](https://agentcash.dev) (`npx agentcash@latest fetch`) to pay ExactJSON's HTTP `/v1/*` endpoints directly.
 
 For local desktop hosts (Claude Desktop / Cursor / OpenClaw):
 
@@ -86,11 +86,12 @@ For local desktop hosts (Claude Desktop / Cursor / OpenClaw):
 | `EXACTJSON_BASE_URL` | No | `https://exactjson.com` | Optional base URL override when self-hosting ExactJSON. |
 | `EXACTJSON_PACK` | No | `markets` | Vertical tool pack filter (`markets`, `security`, `world`, `commerce`, `research`, comma-separated, or `all`; also available via `--pack`). |
 
-## Security & Spend Controls
+## Security, Privacy & Spend Controls
 
 - **Local-only signing:** `BUYER_PRIVATE_KEY` never leaves your local `exactjson-mcp` process. EIP-3009 payment authorizations are signed client-side via `viem` + `@x402/fetch`; ExactJSON never custodies user funds.
 - **Hard client-side caps & network allowlist:** `MAX_PAYMENT_USD` (default `$0.05`) bounds each call, `MAX_SESSION_SPEND_USD` (default `$1.00`) caps cumulative session spend, and non-localhost runs only authorize Base Mainnet (`eip155:8453`) USDC. Use a dedicated low-balance operational wallet.
 - **Pay-Only-On-Success:** Unpaid probes (`402`), bad inputs (`400`/`404`), fail-closed upstream outages (`502`), and operator pauses (`503`) never settle payment.
+- **Stateless & PII-scrubbed server telemetry:** ExactJSON is stateless across `/mcp*` and `/v1/*` and never stores response JSON payloads, LLM prompts, cookies, or raw IPs. Unpaid `402`/`400` calls log zero raw query strings (auto-pruned in 7–30 days), sensitive inputs (`vat:<CC>`, `iban:<CC>`, street addresses, exact coordinates, free-text queries) are scrubbed, and only settled HTTP `200` calls retain minimal statutory fiscal metadata per Dutch `Art. 52(4)` AWR ([Privacy Policy](https://exactjson.com/privacy)).
 
 ## Tools (25 Total Across All 5 Active Packs)
 

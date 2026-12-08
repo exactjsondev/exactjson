@@ -124,6 +124,8 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     expect(initJson.result.serverInfo.name).toBe("io.github.exactjsondev/exactjson");
     expect(initJson.result.serverInfo.version).toBe("2.0.2");
     expect(initJson.result.instructions).toContain("https://exactjson.com/mcp");
+    expect(initJson.result.instructions).toContain("https://exactjson.com/privacy");
+    expect(initJson.result.instructions).toContain("PII-scrubbed");
 
     const initLatestRes = await rpcCall(
       {

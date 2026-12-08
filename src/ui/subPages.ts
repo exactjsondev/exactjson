@@ -89,6 +89,7 @@ export function renderDocsHtml(
           <a class="toc-link" href="#mcp-packs">MCP &amp; Agent Prompt</a>
           ${tocPackLinks}
           <a class="toc-link" href="#errors">Errors &amp; retries</a>
+          <a class="toc-link" href="#privacy">Privacy &amp; logs</a>
           <a class="toc-link" href="#versioning">Versioning</a>
         </div>
       </aside>
@@ -138,7 +139,7 @@ export function renderDocsHtml(
           </div>
           <div class="spec-cell surface">
             <div class="callout-box ok">
-              <strong>Fastest way to wire a client:</strong> Use the <a href="${safeBase}/setup">Quickstart</a> for copy-paste MCP configs, TypeScript SDK snippets, AgentCash direct URLs, and Base USDC signing setup ($0 ETH gas).
+              <strong>Fastest way to wire a client:</strong> Use the <a href="${safeBase}/setup">Quickstart</a> for copy-paste MCP configs, TypeScript and Python SDK snippets, Coinbase Wallet MCP / AgentCash zero-key URLs, and Base USDC signing setup ($0 ETH gas).
             </div>
             <p>Connect x402-native MCP clients directly to our stateless Remote Streamable HTTP routes (each pack stays <code>≤ 15</code> tools for sharp tool selection), or run <code>npx -y exactjson-mcp</code> locally with <code>BUYER_PRIVATE_KEY</code> and <code>MAX_PAYMENT_USD="$0.05"</code>. Listed on <a href="${NPM_URL}" target="_blank" rel="noopener noreferrer">npm</a>, <a href="${GLAMA_URL}" target="_blank" rel="noopener noreferrer">Glama</a>, and <a href="${escapeHtml(X402SCAN_URL)}" target="_blank" rel="noopener noreferrer">x402scan</a>.</p>
             ${renderCodeWell({
@@ -162,11 +163,16 @@ export function renderDocsHtml(
           ${packTablesHtml}
         </section>
 
-        <section class="grid-2 no-bottom-border">
+        <section class="grid-3 no-bottom-border">
           <div id="errors" class="spec-cell">
             <span class="coord warn">Non-settling errors ($0.00)</span>
             <h2>Errors &amp; retries</h2>
             <p>Errors return clean JSON with machine-readable <code>error</code> and human-readable <code>message</code> fields. Fix inputs before retrying <code>400</code> (bad input), <code>404</code> (not found), or <code>405</code> (wrong method). Back off exponentially on <code>502</code> (fail-closed upstream outage) and <code>503</code> (maintenance pause).</p>
+          </div>
+          <div id="privacy" class="spec-cell">
+            <span class="coord ok">Stateless &amp; scrubbed</span>
+            <h2>Privacy &amp; data retention</h2>
+            <p>Stateless <code>/v1/*</code> and <code>/mcp*</code> execution: zero response payloads, prompts, cookies, or raw IPs stored. Unpaid <code>402</code>/<code>400</code> calls log no raw query strings (auto-pruned in 7–30 days), sensitive inputs (<code>vat:&lt;CC&gt;</code>, <code>iban:&lt;CC&gt;</code>, addresses, exact coordinates) are scrubbed, and settled <code>200</code> calls retain only minimal statutory fiscal receipts — see <a href="${safeBase}/privacy">Privacy</a>.</p>
           </div>
           <div id="versioning" class="spec-cell">
             <span class="coord">Contract stability</span>
@@ -391,7 +397,7 @@ export function renderAboutHtml(
       </p>
     </section>
 
-    <section class="swiss-section grid-2">
+    <section class="swiss-section grid-3">
       <div class="spec-cell surface">
         <span class="coord">Why we built it</span>
         <h2>Sharp answers, ~99% smaller payloads</h2>
@@ -401,6 +407,11 @@ export function renderAboutHtml(
         <span class="coord warn">Safety first</span>
         <h2>Fail-closed primary-source boundary</h2>
         <p>ExactJSON runs on Cloudflare Workers and D1 with gasless USDC settlement on ${escapeHtml(formatHumanNetwork(network))}. Every endpoint queries primary public registries and open feeds (such as OSV, CISA KEV, EU Commission VIES, FAA, NOAA, GLEIF, Crossref, and ClinicalTrials.gov), embeds required source notices in <code>metadata.attributions</code>, and fails closed with HTTP 502 ($0.00 charged) whenever a primary source is offline.</p>
+      </div>
+      <div class="spec-cell surface">
+        <span class="coord ok">Stateless &amp; PII-scrubbed</span>
+        <h2>Zero payloads, prompts, or raw IPs</h2>
+        <p>Endpoints execute statelessly across <code>/v1/*</code> and <code>/mcp*</code> with zero cookies, response payload logs, or raw IP storage. Unpaid <code>402</code>/<code>400</code> calls log no raw query strings (auto-pruned in 7–30 days), sensitive inputs (<code>vat:&lt;CC&gt;</code>, <code>iban:&lt;CC&gt;</code>, addresses, exact coordinates) are scrubbed, and settled <code>200</code> calls retain only minimal statutory <a href="${safeBase}/privacy">fiscal receipts</a>.</p>
       </div>
     </section>
 

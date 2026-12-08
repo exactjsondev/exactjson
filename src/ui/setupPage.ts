@@ -2,6 +2,7 @@ import { CATALOG, getActivePacks, getPackEndpoints, SERVICE_NAME } from "../conf
 import { escapeHtml, formatHumanNetwork, formatNetworkLabel, renderCodeWell } from "./escape";
 import {
   buildMcpConfigSnippet,
+  buildPythonSdkSnippet,
   buildSdkSnippet,
   buildVibePrompt,
   HUMAN_PACK_META,
@@ -19,6 +20,7 @@ export function renderSetupHtml(
   network: string,
   imprint?: OperatorImprint,
 ): string {
+  const safeBase = escapeHtml(baseUrl);
   const networkLabel = formatNetworkLabel(network);
   const humanNet = formatHumanNetwork(network);
 
@@ -143,7 +145,7 @@ export function renderSetupHtml(
       </div>
       <h1 class="page-title">Connect your agent in minutes.</h1>
       <p class="lead">
-        Plug ExactJSON into Claude, Cursor, or your own TypeScript runtime via MCP, <code>@x402/fetch</code>, or any x402 wallet. No accounts, no API keys, and no subscriptions.
+        Plug ExactJSON into Claude, Cursor, or your own TypeScript or Python runtime via MCP, <code>@x402/fetch</code>, <code>x402[httpx,evm]</code>, Coinbase Wallet MCP, or AgentCash. No accounts, no API keys, and no subscriptions.
       </p>
     </section>
 
@@ -173,7 +175,7 @@ export function renderSetupHtml(
       ${renderPackSetupWidget({
         baseUrl,
         idPrefix: "setup-gen",
-        defaultPack: "all",
+        defaultPack: "security",
         networkLabel,
         network,
       })}
@@ -197,7 +199,7 @@ export function renderSetupHtml(
           receiptRight: "Base Mainnet",
         })}
         <div class="callout-box warn">
-          <strong>Key format:</strong> Local signing requires an exportable EOA private key (<code>0x...</code>). Passkey-only smart wallets do not export a raw private key.
+          <strong>Key format &amp; zero-key options:</strong> Local signing requires an exportable EOA private key (<code>0x...</code>). Passkey-only smart wallets do not export a raw private key — connect via <a href="${WALLET_LINKS.walletMcpDocs}" target="_blank" rel="noopener noreferrer">Coinbase Wallet MCP ↗</a> (<code>${WALLET_LINKS.walletMcpEndpoint}</code>) or <a href="${WALLET_LINKS.agentCash}" target="_blank" rel="noopener noreferrer">AgentCash ↗</a> (<code>npx agentcash@latest fetch</code>) instead for zero-exported-key Base USDC payments.
         </div>
         <div class="btn-row">
           <button type="button" class="swiss-btn" data-open-dialog="guide-rabby-dialog">Rabby guide</button>
@@ -221,11 +223,12 @@ export function renderSetupHtml(
           </div>
         </div>
         <div class="spec-cell surface">
-          <h3>Spend discipline</h3>
+          <h3>Spend &amp; privacy posture</h3>
           <ul class="clean-list">
-            <li>Keep <code>MAX_PAYMENT_USD="$0.05"</code> per call (and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per stdio session, or <code>maxAmountPerPayment: "$0.05"</code> in the SDK) enforced client-side.</li>
+            <li>Keep <code>MAX_PAYMENT_USD="$0.05"</code> per call (and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per stdio session, or <code>maxAmountPerPayment: "$0.05"</code> / <code>max_amount_per_payment: "$0.05"</code> in the SDKs) enforced client-side.</li>
             <li>Keep <code>BUYER_PRIVATE_KEY</code> in an ignored <code>.env</code> or local MCP config — ExactJSON never sees your key.</li>
             <li>Fund the signing address with only the operational balance your workflow needs.</li>
+            <li>Stateless by design: ExactJSON never stores response payloads, prompts, or raw IPs, scrubs sensitive query targets (<code>vat:&lt;CC&gt;</code>, <code>iban:&lt;CC&gt;</code>, street addresses, exact coordinates), and retains only minimal statutory fiscal receipts on settled HTTP <code>200</code> calls (<a href="${safeBase}/privacy">Privacy</a>).</li>
           </ul>
         </div>
       </div>
@@ -245,7 +248,7 @@ export function renderSetupHtml(
         <details class="faq-item">
           <summary>Spend cap exceeded? Check MAX_PAYMENT_USD &amp; MAX_SESSION_SPEND_USD</summary>
           <div class="faq-answer">
-            Keep <code>MAX_PAYMENT_USD="$0.05"</code> per call and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per session in <code>exactjson-mcp</code> (raise <code>MAX_SESSION_SPEND_USD</code> for larger batch runs), or <code>maxAmountPerPayment: "$0.05"</code> in the SDK. All ${CATALOG.length} ExactJSON endpoints are $0.005–$0.015.
+            Keep <code>MAX_PAYMENT_USD="$0.05"</code> per call and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per session in <code>exactjson-mcp</code> (raise <code>MAX_SESSION_SPEND_USD</code> for larger batch runs), or <code>maxAmountPerPayment: "$0.05"</code> / <code>max_amount_per_payment: "$0.05"</code> in the SDKs. All ${CATALOG.length} ExactJSON endpoints are $0.005–$0.015.
           </div>
         </details>
       </div>
@@ -280,7 +283,7 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
   const lines = [
     `# ExactJSON Quickstart (${networkLabel})`,
     "",
-    "Connect Claude, Cursor, or your TypeScript runtime via MCP, `@x402/fetch`, or any x402 wallet. No accounts, no API keys, and **$0 ETH needed for gas**.",
+    "Connect Claude, Cursor, or your TypeScript or Python runtime via MCP, `@x402/fetch`, `x402[httpx,evm]`, Coinbase Wallet MCP, or AgentCash. No accounts, no API keys, and **$0 ETH needed for gas**.",
     "",
     "## Step 1 — Connect Your Client",
     "",
@@ -288,16 +291,16 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     ...packLines,
     `- **All packs** (${CATALOG.length} paid + 1 free tool): Local \`npx -y exactjson-mcp --pack all\` | Remote \`${baseUrl}/mcp/all\``,
     "",
-    `Already using AgentCash or an x402-native MCP client? Point directly to \`${baseUrl}/mcp\` (or \`${baseUrl}/mcp/<pack>\` / \`${baseUrl}/mcp/all\`) — no local bridge needed.`,
+    `Prefer zero exported private keys? Pair with Coinbase Wallet MCP (${WALLET_LINKS.walletMcpDocs} — endpoint \`${WALLET_LINKS.walletMcpEndpoint}\`) or AgentCash (${WALLET_LINKS.agentCash} — \`npx agentcash@latest fetch\`) to pay \`/v1/*\` routes directly. Point directly to \`${baseUrl}/mcp\` (or \`${baseUrl}/mcp/<pack>\` / \`${baseUrl}/mcp/all\`) from any x402-native MCP client — no local bridge needed.`,
     "",
     "### Option A: Agent Prompt (Cursor, Claude Code, Antigravity, Lovable, Bolt, Replit)",
     "```text",
-    buildVibePrompt(baseUrl, "all"),
+    buildVibePrompt(baseUrl, "security"),
     "```",
     "",
     "### Option B: Local MCP Config (Claude Desktop, Cursor, Windsurf — requires Node.js v18.18+)",
     "```json",
-    buildMcpConfigSnippet(baseUrl, "all"),
+    buildMcpConfigSnippet(baseUrl, "security"),
     "```",
     "",
     "Config locations:",
@@ -305,25 +308,37 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     "- Cursor: Settings -> MCP -> Add new global MCP server (or `.cursor/mcp.json`)",
     "- Windsurf: Settings -> MCP -> View raw config (`~/.codeium/windsurf/mcp_config.json`)",
     "",
-    "### Option C: TypeScript SDK",
+    "### Option C: TypeScript SDK (`npm install @x402/fetch @x402/evm viem`)",
     "```ts",
-    buildSdkSnippet(baseUrl, "all", network),
+    buildSdkSnippet(baseUrl, "security", network),
     "```",
     "",
-    "## Step 2 — Add a Base USDC Signing Key",
+    '### Option D: Python SDK (`pip install "x402[httpx,evm]"`)',
+    "```python",
+    buildPythonSdkSnippet(baseUrl, "security", network),
+    "```",
+    "",
+    "## Step 2 — Add a Base USDC Signing Key (or Use Zero-Key Wallet MCP / AgentCash)",
     "- **Operational balance:** Fund a dedicated low-balance EVM address with **$2–$5 of native Base USDC** (100–1,000 live calls) via Rabby (`" +
       WALLET_LINKS.rabby +
       "`) or MetaMask (`" +
       WALLET_LINKS.metamask +
-      "`). Standard EOA keys (`0x...`) are required; passkey-only smart wallets do not export a raw private key.",
+      "`). Standard EOA keys (`0x...`) are required for local signing; passkey-only smart wallets do not export a raw private key (use Coinbase Wallet MCP docs at " +
+      WALLET_LINKS.walletMcpDocs +
+      " with endpoint `" +
+      WALLET_LINKS.walletMcpEndpoint +
+      "` or AgentCash at " +
+      WALLET_LINKS.agentCash +
+      " / `npx agentcash@latest fetch` instead).",
     "- **$0 ETH needed for gas:** x402 settles gasless `EIP-3009` authorizations automatically.",
     `- **Native Base Mainnet USDC Contract:** \`${WALLET_LINKS.baseUsdcContract}\` (not legacy bridged \`USDbC\`).`,
     `- **Funding references:** Base Docs (${WALLET_LINKS.baseDocs}) · x402 (${WALLET_LINKS.x402}).`,
     "",
     "## Step 3 — Verify Live",
-    '- Run `exactjson_health` ($0.00) in MCP or probe any `/v1/*` route with `curl -i` to inspect `PAYMENT-REQUIRED`.',
-    '- Keep `MAX_PAYMENT_USD="$0.05"` per call and `MAX_SESSION_SPEND_USD="$1.00"` per session in `exactjson-mcp` (or `maxAmountPerPayment: "$0.05"` in the SDK) enforced client-side.',
+    "- Run `exactjson_health` ($0.00) in MCP or probe any `/v1/*` route with `curl -i` to inspect `PAYMENT-REQUIRED`.",
+    '- Keep `MAX_PAYMENT_USD="$0.05"` per call and `MAX_SESSION_SPEND_USD="$1.00"` per session in `exactjson-mcp` (or `maxAmountPerPayment: "$0.05"` / `max_amount_per_payment: "$0.05"` in the SDKs) enforced client-side.',
     "- **Pay-only-on-success:** HTTP `200` with `PAYMENT-RESPONSE` settles $0.005–$0.015; `400`, `404`, `502`, and `503` always cost **$0.00**.",
+    `- **Stateless & PII-scrubbed:** ExactJSON never stores response payloads, prompts, cookies, or raw IPs; unpaid \`402\`/\`400\` calls log zero raw query strings (auto-pruned in 7–30 days), sensitive query targets (\`vat:<CC>\`, \`iban:<CC>\`, street addresses, exact coordinates, free-text queries) are scrubbed, and only settled HTTP \`200\` calls retain minimal statutory fiscal metadata per Dutch bookkeeping law (${baseUrl}/privacy).`,
     `- **Troubleshooting:** Verify native Base USDC (\`${WALLET_LINKS.baseUsdcContract}\`), verify \`BUYER_PRIVATE_KEY\` starts with \`0x\`, and confirm your spend cap is \`$0.05\`.`,
     `- **Legal & Attributions:** Terms of Service (${baseUrl}/terms) · Privacy Policy (${baseUrl}/privacy) · Data Attributions (${baseUrl}/attributions).`,
     "",

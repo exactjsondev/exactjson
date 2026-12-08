@@ -192,6 +192,7 @@ export const SWISS_CSS = `
     .setup-generator:has([data-gen-radio="prompt"]:focus-visible) label[for$="-mode-prompt"],
     .setup-generator:has([data-gen-radio="mcp"]:focus-visible) label[for$="-mode-mcp"],
     .setup-generator:has([data-gen-radio="sdk"]:focus-visible) label[for$="-mode-sdk"],
+    .setup-generator:has([data-gen-radio="python"]:focus-visible) label[for$="-mode-python"],
     #endpoints:has(#pack-tab-popular:focus-visible) label[for="pack-tab-popular"],
     #endpoints:has(#pack-tab-all:focus-visible) label[for="pack-tab-all"],
     #endpoints:has(#pack-tab-markets:focus-visible) label[for="pack-tab-markets"],
@@ -514,6 +515,14 @@ export const SWISS_CSS = `
     .docs-main {
       min-width: 0;
     }
+    @media (max-width: 1120px) {
+      .docs-main .grid-3 {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .docs-main .grid-3 > * {
+        border-inline-end: none;
+      }
+    }
     @media (max-width: 900px) {
       .docs-layout {
         grid-template-columns: minmax(0, 1fr);
@@ -756,18 +765,25 @@ export const SWISS_CSS = `
     .gen-tabs {
       position: relative;
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scroll-snap-type: inline proximity;
+      scrollbar-width: thin;
       background: var(--bg-elevated);
       border-bottom: 1px solid var(--grid-line);
     }
     .tab-trigger {
+      position: relative;
       display: inline-flex;
+      flex: none;
       align-items: center;
       min-block-size: 44px;
       padding: 0.55rem 1.05rem;
       border-inline-end: 1px solid var(--grid-line);
       font-size: 0.85rem;
       font-weight: 600;
+      white-space: nowrap;
+      scroll-snap-align: start;
       color: var(--ink-secondary);
       cursor: pointer;
       user-select: none;
@@ -776,10 +792,14 @@ export const SWISS_CSS = `
       color: var(--ink-primary);
     }
     @media (max-width: 560px) {
-      .tab-trigger {
+      .inspector-tabs .tab-trigger {
         flex: 1 1 auto;
         justify-content: center;
         padding: 0.45rem 0.6rem;
+        font-size: 0.8rem;
+      }
+      .gen-tabs .tab-trigger {
+        padding: 0.45rem 0.8rem;
         font-size: 0.8rem;
       }
       .tab-trigger:last-of-type {
@@ -814,9 +834,23 @@ export const SWISS_CSS = `
     .hero-inspector:has(#hero-mode-mcp:checked) label[for="hero-mode-mcp"],
     .setup-generator:has([data-gen-radio="prompt"]:checked) label[for$="-mode-prompt"],
     .setup-generator:has([data-gen-radio="mcp"]:checked) label[for$="-mode-mcp"],
-    .setup-generator:has([data-gen-radio="sdk"]:checked) label[for$="-mode-sdk"] {
+    .setup-generator:has([data-gen-radio="sdk"]:checked) label[for$="-mode-sdk"],
+    .setup-generator:has([data-gen-radio="python"]:checked) label[for$="-mode-python"] {
       background: var(--bg-invert);
       color: var(--ink-on-invert);
+    }
+
+    .hero-inspector:has(#hero-mode-payload:checked) label[for="hero-mode-payload"]::after,
+    .hero-inspector:has(#hero-mode-prompt:checked) label[for="hero-mode-prompt"]::after,
+    .hero-inspector:has(#hero-mode-mcp:checked) label[for="hero-mode-mcp"]::after,
+    .setup-generator:has([data-gen-radio="prompt"]:checked) label[for$="-mode-prompt"]::after,
+    .setup-generator:has([data-gen-radio="mcp"]:checked) label[for$="-mode-mcp"]::after,
+    .setup-generator:has([data-gen-radio="sdk"]:checked) label[for$="-mode-sdk"]::after,
+    .setup-generator:has([data-gen-radio="python"]:checked) label[for$="-mode-python"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--signal-ok);
     }
 
     .hero-inspector:has(#hero-mode-payload:checked) .inspector-pane[data-pane="payload"],
@@ -824,7 +858,8 @@ export const SWISS_CSS = `
     .hero-inspector:has(#hero-mode-mcp:checked) .inspector-pane[data-pane="mcp"],
     .setup-generator:has([data-gen-radio="prompt"]:checked) .gen-pane[data-gen-pane="prompt"],
     .setup-generator:has([data-gen-radio="mcp"]:checked) .gen-pane[data-gen-pane="mcp"],
-    .setup-generator:has([data-gen-radio="sdk"]:checked) .gen-pane[data-gen-pane="sdk"] {
+    .setup-generator:has([data-gen-radio="sdk"]:checked) .gen-pane[data-gen-pane="sdk"],
+    .setup-generator:has([data-gen-radio="python"]:checked) .gen-pane[data-gen-pane="python"] {
       display: flex;
     }
 

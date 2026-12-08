@@ -576,6 +576,21 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
         expect(body).toContain("https://x402.org");
         expect(body).toContain("https://nodejs.org/");
         expect(body).toContain("data-setup-generator");
+        expect(body).toContain('data-gen-pack="security" aria-pressed="true"');
+        expect(body).toContain(
+          "Selected: Security (Code, Domain &amp; MLOps Safety) · Remote MCP: /mcp/security",
+        );
+        expect(body).toContain("4. Python SDK");
+        expect(body).toContain("x402HttpxClient(client)");
+        expect(body).toContain("set_spend_controls");
+        expect(body).toContain("register_policy");
+        expect(body).not.toContain("x402Client(spend_controls=");
+        expect(body).not.toContain("client.add_policy(");
+        expect(body).toContain(
+          "https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/wallet-mcp",
+        );
+        expect(body).toContain("https://wallet-mcp.coinbase.com");
+        expect(body).toContain("https://agentcash.dev");
         expect(body).toContain("MAX_PAYMENT_USD");
         expect(body).toContain("MAX_SESSION_SPEND_USD");
       }
@@ -603,6 +618,14 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
         const hexKeyCast = ["process.env.BUYER_PRIVATE_KEY as `0x$", "{string}`"].join("");
         expect(mdText).toContain(hexKeyCast);
         expect(mdText).toContain(".registerPolicy(");
+        expect(mdText).toContain("x402HttpxClient(client)");
+        expect(mdText).toContain(".set_spend_controls(");
+        expect(mdText).toContain(".register_policy(");
+        expect(mdText).toContain(
+          "https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/wallet-mcp",
+        );
+        expect(mdText).toContain("https://wallet-mcp.coinbase.com");
+        expect(mdText).toContain("https://agentcash.dev");
       }
     }
 

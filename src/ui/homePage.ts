@@ -382,9 +382,9 @@ export function renderLandingHtml(
         <p>Feeding 200 KB of raw upstream JSON into an LLM costs $0.02–$0.15 in input tokens and invites math errors. Compressing it to ~2 KB usually pays for the API call itself.</p>
       </div>
       <div class="spec-cell">
-        <span class="coord">03 · Zero-key billing</span>
-        <h2>Pay as your agent runs</h2>
-        <p>Payment is authentication. Calls settle in Base USDC with zero ETH gas and client-side spend caps ($0.05 default). Invalid queries, missing targets, and outages never charge.</p>
+        <span class="coord">03 · Stateless &amp; private</span>
+        <h2>Zero keys, minimal logs</h2>
+        <p>Payment is authentication ($0.05 client cap). We never store response payloads, prompts, or raw IPs, scrub sensitive inputs (<code>vat:&lt;CC&gt;</code>, <code>iban:&lt;CC&gt;</code>), and retain only statutory <a href="${safeBase}/privacy">fiscal receipts</a> on settled 200 calls.</p>
       </div>
     </section>
 
@@ -446,7 +446,7 @@ export function renderLandingHtml(
     <section class="swiss-section" aria-labelledby="faq-heading">
       <div class="section-bar">
         <h2 id="faq-heading" class="section-title">Questions</h2>
-        <span class="coord">Pricing, safety &amp; signing</span>
+        <span class="coord">Pricing, privacy &amp; signing</span>
       </div>
       <div class="faq-list">
         ${faqHtml}

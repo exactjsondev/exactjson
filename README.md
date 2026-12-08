@@ -9,7 +9,7 @@
 
 **Live facts and exact math, distilled to ~2 KB.** **ExactJSON** queries primary official sources, runs deterministic math in code, and returns compact ~2 KB JSON across **24 pay-per-call endpoints** and **5 vertical MCP packs** on **Base Mainnet (`eip155:8453`, USDC)**. Calls settle **`$0.005–$0.015`** on HTTP `200` only — no accounts, no API keys, **`$0` ETH gas**, and **`$0.00` on every error**.
 
-> **Quickstart:** Connect via MCP, `@x402/fetch`, AgentCash, or a paste-ready agent prompt at **[exactjson.com/setup](https://exactjson.com/setup)**.
+> **Quickstart:** Connect via MCP, `@x402/fetch`, Python `x402[httpx,evm]`, Coinbase Wallet MCP, AgentCash, or a paste-ready agent prompt at **[exactjson.com/setup](https://exactjson.com/setup)**.
 
 > **Disclaimer:** Informational market, security, weather/hazard, entity/compliance, and scientific/clinical metadata only; not financial, legal, tax, accounting, medical, or operational safety/navigation advice. Every paid response embeds applicable upstream notices in `metadata.attributions` (full directory at [exactjson.com/attributions](https://exactjson.com/attributions)).
 
@@ -19,6 +19,7 @@
 - **Cheaper than raw tokens:** Feeding 180+ Hyperliquid assets, 430 KB package manifests, 555 KB GDACS feeds, 313 KB CPSC dumps, or 112 KB PubChem trees into an LLM costs `$0.02–$0.15` in input tokens and invites math errors. ExactJSON distills that noise to ~2 KB for `$0.005–$0.015`.
 - **Pay-Only-On-Success (`$0` ETH gas):** Unpaid probes return `402` with `PAYMENT-REQUIRED` terms and a `Link` header pointing to `/terms`. Invalid inputs (`400`/`404`), upstream outages (`502`), and pauses (`503`) always cost `$0.00`.
 - **Fail-Closed Primary Boundary:** Missing primary registries or upstream feeds return `502` instead of fabricating safe or valid defaults.
+- **Stateless & PII-Scrubbed:** Never stores response JSON bodies, LLM prompts, cookies, or raw IPs. Unpaid `402` and rejected `400` calls log zero raw query strings (auto-pruned in 7–30 days), sensitive targets (`vat:<CC>`, `iban:<CC>`, U.S. street addresses, exact coordinates, free-text queries) are scrubbed before logging, and only settled HTTP `200` calls retain minimal statutory fiscal metadata per Dutch bookkeeping law ([Privacy Policy](https://exactjson.com/privacy)).
 
 ## Live Endpoints (24 Paid Resources — Base Mainnet USDC)
 
