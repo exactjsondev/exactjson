@@ -90,7 +90,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       service: "ExactJSON",
       env: "testnet",
       network: "eip155:84532",
-      version: "2.0.2",
+      version: "2.0.3",
       paused: false,
     });
 
@@ -155,7 +155,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     };
     expect(oa.openapi).toBe("3.1.0");
     expect(oa.info.title).toContain("ExactJSON");
-    expect(oa.info.version).toBe("2.0.2");
+    expect(oa.info.version).toBe("2.0.3");
     expect(oa.info.contact.email).toBe("hello@exactjson.com");
     expect(oa.info.description).toContain(DISCLAIMER);
     expect(oa.info["x-guidance"]).toContain("x402 V2");
@@ -238,7 +238,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       authentication: { schemes: string[] };
     };
     expect(card.name).toBe("ExactJSON");
-    expect(card.version).toBe("2.0.2");
+    expect(card.version).toBe("2.0.3");
     expect(card.description).toContain("$0.005–$0.015");
     expect(card.description.length).toBeLessThan(450);
     const pkgSkill = card.skills.find((s) => s.id === "oss_package_audit");
@@ -277,10 +277,11 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       tools: Array<{
         name: string;
         inputSchema: { properties: Record<string, { type?: string }> };
+        outputSchema?: { type?: string; properties?: Record<string, unknown> };
       }>;
     };
     expect(mcpCard.serverInfo.name).toBe("io.github.exactjsondev/exactjson");
-    expect(mcpCard.serverInfo.version).toBe("2.0.2");
+    expect(mcpCard.serverInfo.version).toBe("2.0.3");
     expect(mcpCard.transport.type).toBe("streamable-http");
     expect(mcpCard.transport.endpoint).toBe("http://localhost:8787/mcp");
     expect(mcpCard.remotes).toEqual([
@@ -313,9 +314,14 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
         url: "http://localhost:8787/mcp/all",
       },
     ]);
-    expect(mcpCard.tools.length).toBe(5);
+    expect(mcpCard.tools.length).toBe(6);
     expect(mcpCard.tools[0]?.name).toBe("exactjson_health");
-    expect(mcpCard.tools[1]?.name).toBe("exactjson_perps_snapshot");
+    expect(mcpCard.tools[1]?.name).toBe("exactjson_catalog");
+    expect(mcpCard.tools[2]?.name).toBe("exactjson_perps_snapshot");
+    for (const tool of mcpCard.tools) {
+      expect(tool.outputSchema?.type).toBe("object");
+      expect(Object.keys(tool.outputSchema?.properties ?? {}).length).toBeGreaterThan(0);
+    }
     // MCP server-card numeric parameter types match mcp/index.mjs Zod schemas
     const screenerTool = mcpCard.tools.find((t) => t.name === "exactjson_perps_screener");
     expect(screenerTool?.inputSchema.properties.limit?.type).toBe("integer");
@@ -387,7 +393,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       mcp: { package: string; registry_name: string; remote_url: string };
     };
     expect(jsonBody.service).toBe("ExactJSON");
-    expect(jsonBody.version).toBe("2.0.2");
+    expect(jsonBody.version).toBe("2.0.3");
     expect(jsonBody.mcp.package).toBe("exactjson-mcp");
     expect(jsonBody.mcp.registry_name).toBe("io.github.exactjsondev/exactjson");
     expect(jsonBody.mcp.remote_url).toBe("http://localhost:8787/mcp");

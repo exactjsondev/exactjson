@@ -171,7 +171,7 @@ export function renderLandingHtml(
     wrap: true,
   });
 
-  // Hero Tab 3: MCP Config (all 24 paid + 1 free tool, matching Tab 2 & badge)
+  // Hero Tab 3: MCP Config (all 24 paid + 2 free tools, matching Tab 2 & badge)
   const mcpWell = renderCodeWell({
     id: "hero-mcp-json",
     label: "Local MCP · npx -y exactjson-mcp --pack all",
@@ -363,7 +363,7 @@ export function renderLandingHtml(
         <div class="inspector-pane" data-pane="mcp">
           <div class="compression-bar">
             <span>Claude Desktop, Cursor &amp; Remote Streamable HTTP</span>
-            <span class="coord ok">${CATALOG.length} paid + 1 free tool</span>
+            <span class="coord ok">${CATALOG.length} paid + 2 free tools</span>
           </div>
           ${mcpWell}
         </div>

@@ -208,7 +208,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     expect(mcpSource).toContain("AbortSignal.timeout(");
     expect(mcpSource).toContain("/^0x/i.test(rawKey)");
     expect(mcpSource).toContain("https://exactjson.com/setup");
-    expect(generatedSource).toContain('export const SERVICE_VERSION = "2.0.2";');
+    expect(generatedSource).toContain('export const SERVICE_VERSION = "2.0.3";');
     expect(generatedSource).toContain("Hyperliquid");
     expect(generatedSource).not.toContain("/v1/evm/safety");
 
@@ -226,7 +226,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       devDependencies?: Record<string, string>;
     };
     expect(mcpPkg.name).toBe("exactjson-mcp");
-    expect(mcpPkg.version).toBe("2.0.2");
+    expect(mcpPkg.version).toBe("2.0.3");
     expect(mcpPkg.mcpName).toBe("io.github.exactjsondev/exactjson");
     expect(mcpPkg.author).toContain("ExactJSON");
     expect(mcpPkg.bugs.url).toBe("https://github.com/exactjsondev/exactjson/issues");
@@ -249,7 +249,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       version: string;
       packages?: Record<string, { dependencies?: Record<string, string>; link?: boolean }>;
     };
-    expect(mcpLock.version).toBe("2.0.2");
+    expect(mcpLock.version).toBe("2.0.3");
     expect(Object.hasOwn(mcpLock.packages ?? {}, "..")).toBe(false);
     expect(Object.hasOwn(mcpLock.packages ?? {}, "node_modules/exactjson")).toBe(false);
     expect(Object.hasOwn(mcpLock.packages?.[""]?.dependencies ?? {}, "exactjson")).toBe(false);
@@ -268,14 +268,14 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     };
     expect(serverJson.name).toBe("io.github.exactjsondev/exactjson");
     expect(serverJson.description.length).toBeLessThanOrEqual(100);
-    expect(serverJson.version).toBe("2.0.2");
+    expect(serverJson.version).toBe("2.0.3");
     expect(serverJson.websiteUrl).toBe("https://exactjson.com");
     expect(serverJson.remotes[0]).toEqual({
       type: "streamable-http",
       url: "https://exactjson.com/mcp",
     });
     expect(serverJson.packages[0]?.identifier).toBe("exactjson-mcp");
-    expect(serverJson.packages[0]?.version).toBe("2.0.2");
+    expect(serverJson.packages[0]?.version).toBe("2.0.3");
     const envVarNames = serverJson.packages[0]?.environmentVariables?.map((v) => v.name) ?? [];
     expect(envVarNames).toContain("EXACTJSON_PACK");
     expect(envVarNames).toContain("MAX_SESSION_SPEND_USD");
@@ -297,7 +297,7 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
       expect(packServerJson.title.length).toBeLessThanOrEqual(100);
       expect(packServerJson.description).toContain("Live, deterministic x402 APIs for AI agents");
       expect(packServerJson.description.length).toBeLessThanOrEqual(100);
-      expect(packServerJson.version).toBe("2.0.2");
+      expect(packServerJson.version).toBe("2.0.3");
       expect(packServerJson.websiteUrl).toBe("https://exactjson.com");
       expect(packServerJson.packages).toBeUndefined();
       expect(packServerJson.remotes).toEqual([
@@ -448,57 +448,173 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     const defaultTools = await listToolsViaStdio([]);
     expect(defaultTools.map((t) => t.name)).toEqual([
       "exactjson_health",
+      "exactjson_catalog",
       ...getPackEndpoints(["markets"]).map((e) => `exactjson_${e.id}`),
     ]);
     const healthStdio = defaultTools.find((t) => t.name === "exactjson_health");
     expect(healthStdio?.title).toBe("ExactJSON Service Health");
+    expect((healthStdio?.outputSchema as { type?: string } | undefined)?.type).toBe("object");
     expect(healthStdio?.annotations).toEqual({
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: true,
     });
+    const catalogStdio = defaultTools.find((t) => t.name === "exactjson_catalog");
+    expect(catalogStdio?.title).toBe("ExactJSON Catalog, Pricing & Pack Discovery");
+    expect((catalogStdio?.outputSchema as { type?: string } | undefined)?.type).toBe("object");
+    expect(catalogStdio?.annotations).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
     const screenerStdio = defaultTools.find((t) => t.name === "exactjson_perps_screener");
     expect(screenerStdio?.title).toBeTruthy();
-    expect(screenerStdio?.outputSchema).toBeUndefined();
+    expect((screenerStdio?.outputSchema as { type?: string } | undefined)?.type).toBe("object");
+    expect(
+      Object.keys(
+        (screenerStdio?.outputSchema as { properties?: Record<string, unknown> } | undefined)
+          ?.properties ?? {},
+      ).length,
+    ).toBeGreaterThan(0);
     expect(screenerStdio?.annotations).toEqual({
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: false,
       openWorldHint: true,
     });
-    expect(screenerStdio?.description).toContain("Paid ($0.01 USDC):");
+    expect(screenerStdio?.description).toContain(
+      "Billing (x402 Base USDC, eip155:8453): $0.01 on HTTP 200 only",
+    );
     expect(screenerStdio?.description).toContain("Do NOT use for");
+
+    // Invoke exactjson_catalog over live JSON-RPC stdio to verify Zod outputSchema validation end-to-end
+    const catalogCallResult = await new Promise<{
+      isError?: boolean;
+      structuredContent?: {
+        active_pack_scope: string;
+        matched_count: number;
+        endpoints: Array<{ tool: string; callable_in_current_scope: boolean }>;
+      };
+    }>((resolvePromise, rejectPromise) => {
+      const child = spawn(
+        process.execPath,
+        [...loaderArgs, resolve(ROOT, "mcp/index.mjs")],
+        {
+          env: { ...process.env },
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
+      let stdout = "";
+      let stderr = "";
+      const timer = setTimeout(() => {
+        child.kill();
+        rejectPromise(new Error(`stdio catalog call timed out. stderr=${stderr}`));
+      }, 5000);
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+        const parts = stdout.split(/\r?\n/);
+        stdout = parts.pop() ?? "";
+        for (const line of parts) {
+          if (line.trim().length === 0) continue;
+          const msg = JSON.parse(line) as {
+            id?: number;
+            result?: {
+              isError?: boolean;
+              structuredContent?: {
+                active_pack_scope: string;
+                matched_count: number;
+                endpoints: Array<{ tool: string; callable_in_current_scope: boolean }>;
+              };
+            };
+          };
+          if (msg.id === 1) {
+            child.stdin.write(
+              `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
+            );
+            child.stdin.write(
+              `${JSON.stringify({
+                jsonrpc: "2.0",
+                id: 2,
+                method: "tools/call",
+                params: {
+                  name: "exactjson_catalog",
+                  arguments: { pack: "commerce", query: "vat" },
+                },
+              })}\n`,
+            );
+          } else if (msg.id === 2 && msg.result) {
+            clearTimeout(timer);
+            child.kill();
+            resolvePromise(msg.result);
+            return;
+          }
+        }
+      });
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        rejectPromise(err);
+      });
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "vitest-stdio", version: "1.0.0" },
+          },
+        })}\n`,
+      );
+    });
+    expect(catalogCallResult.isError).toBeFalsy();
+    expect(catalogCallResult.structuredContent?.active_pack_scope).toBe("markets");
+    expect(catalogCallResult.structuredContent?.matched_count).toBe(1);
+    expect(catalogCallResult.structuredContent?.endpoints[0]?.tool).toBe(
+      "exactjson_commerce_vat_verify",
+    );
+    expect(catalogCallResult.structuredContent?.endpoints[0]?.callable_in_current_scope).toBe(
+      false,
+    );
 
     const securityTools = await listToolsViaStdio(["--pack", "security"]);
     expect(securityTools.map((t) => t.name)).toEqual([
       "exactjson_health",
+      "exactjson_catalog",
       ...getPackEndpoints(["security"]).map((e) => `exactjson_${e.id}`),
     ]);
-    expect(securityTools.length).toBe(6);
+    expect(securityTools.length).toBe(7);
 
     const worldTools = await listToolsViaStdio(["--pack", "world"]);
     expect(worldTools.map((t) => t.name)).toEqual([
       "exactjson_health",
+      "exactjson_catalog",
       ...getPackEndpoints(["world"]).map((e) => `exactjson_${e.id}`),
     ]);
-    expect(worldTools.length).toBe(8);
+    expect(worldTools.length).toBe(9);
 
     const commerceTools = await listToolsViaStdio(["--pack", "commerce"]);
     expect(commerceTools.map((t) => t.name)).toEqual([
       "exactjson_health",
+      "exactjson_catalog",
       ...getPackEndpoints(["commerce"]).map((e) => `exactjson_${e.id}`),
     ]);
-    expect(commerceTools.length).toBe(6);
+    expect(commerceTools.length).toBe(7);
 
     const researchTools = await listToolsViaStdio(["--pack", "research"]);
     expect(researchTools.map((t) => t.name)).toEqual([
       "exactjson_health",
+      "exactjson_catalog",
       ...getPackEndpoints(["research"]).map((e) => `exactjson_${e.id}`),
     ]);
-    expect(researchTools.length).toBe(4);
+    expect(researchTools.length).toBe(5);
 
     const allTools = await listToolsViaStdio(["--pack", "all"]);
-    expect(allTools.length).toBe(1 + CATALOG.length);
+    expect(allTools.length).toBe(2 + CATALOG.length);
   }, 15_000);
 });

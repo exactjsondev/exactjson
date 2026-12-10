@@ -32,7 +32,7 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/commerce/vat-verify",
     summary:
       "Live EU-27 + XI VIES VAT lookup, 90-country IBAN/SEPA check, GLEIF BIC lookup & mismatch flags",
-    description: `Verify live EU-27 + XI VAT registration via EU Commission VIES, validate 90-country ISO 13616 IBANs (MOD 97-10 + SEPA), resolve SWIFT BIC bank entities via GLEIF, check LEI digits, and flag cross-country identifier mismatches. Do NOT use for tax advice, UK GB HMRC VAT, or ownership trees (use exactjson_entity_company_verify). ${COMMERCE_DISCLAIMER}`,
+    description: `Verify EU-27 + XI VAT via VIES, 90-country IBAN/SEPA checksums, GLEIF BIC banks, and LEI digits. Pass multiple identifiers (vat, iban, bic, lei, country) together for cross-country mismatch flags; fails closed (502) if VIES is unavailable. Do NOT use for tax advice, UK GB HMRC VAT, or ownership trees (use exactjson_entity_company_verify). ${COMMERCE_DISCLAIMER}`,
     tags: ["commerce", "vat", "vies", "iban", "bic", "lei"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -140,14 +140,37 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
         identifier_check_status: {
           type: "string",
           enum: ["CONSISTENT", "REVIEW_MISMATCH", "INVALID_IDENTIFIER"],
+          description: "Overall cross-identifier consistency and validity verdict.",
         },
-        vies_registration_active: { type: ["boolean", "null"] },
-        fraud_flags: { type: "array", items: { type: "string" } },
-        vat: { type: ["object", "null"] },
-        iban: { type: ["object", "null"] },
-        bic: { type: ["object", "null"] },
-        lei: { type: ["object", "null"] },
-        country_consistency: { type: "object" },
+        vies_registration_active: {
+          type: ["boolean", "null"],
+          description: "Whether EU VIES confirmed an active VAT registration (null if vat was omitted).",
+        },
+        fraud_flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable mismatch or invalid-identifier warning codes.",
+        },
+        vat: {
+          type: ["object", "null"],
+          description: "Normalized EU VIES VAT lookup result, registered name, and address (null if omitted).",
+        },
+        iban: {
+          type: ["object", "null"],
+          description: "ISO 13616 IBAN MOD 97-10, length, country, and SEPA check result (null if omitted).",
+        },
+        bic: {
+          type: ["object", "null"],
+          description: "GLEIF SWIFT/BIC bank entity resolution result (null if omitted).",
+        },
+        lei: {
+          type: ["object", "null"],
+          description: "ISO 17442 LEI format and MOD 97-10 check-digit result (null if omitted).",
+        },
+        country_consistency: {
+          type: "object",
+          description: "Cross-check comparing expected country against VAT, IBAN, and BIC country prefixes.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -160,7 +183,7 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/entity/company-verify",
     summary:
       "Global corporate KYB: GLEIF LEI status & ownership tree, Wikidata domain/ticker, SEC EDGAR & U.S. federal awards",
-    description: `Verify global corporate legal status, direct/ultimate parent ownership, ticker/domain, SEC EDGAR filings, and U.S. federal contracts via GLEIF LEI (by name, LEI, BIC, or ISIN), Wikidata, SEC submissions, and USAspending. Do NOT use for sanctions screening, EU VAT lookups (use exactjson_commerce_vat_verify), or DNS checks (use exactjson_net_domain_trust). ${COMMERCE_DISCLAIMER}`,
+    description: `Verify global corporate legal status, parent ownership, ticker/domain, SEC EDGAR filings, and U.S. federal contracts via GLEIF, Wikidata, SEC, and USAspending. Supply query, lei, cik, bic, or isin (add country to disambiguate name searches; returns 404 if unmatched). Do NOT use for sanctions, EU VAT (use exactjson_commerce_vat_verify), or DNS (use exactjson_net_domain_trust). ${COMMERCE_DISCLAIMER}`,
     tags: ["commerce", "kyb", "company", "lei", "gleif", "sec", "edgar", "usaspending"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -307,12 +330,29 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
         kyb_status: {
           type: "string",
           enum: ["VERIFIED_ACTIVE", "ATTENTION_REQUIRED", "INACTIVE_OR_LAPSED"],
+          description: "Normalized GLEIF legal-entity and registration standing.",
         },
-        risk_flags: { type: "array", items: { type: "string" } },
-        entity: { type: "object" },
-        ownership: { type: "object" },
-        sec_edgar: { type: ["object", "null"] },
-        us_federal_contracts: { type: "object" },
+        risk_flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable KYB anomalies such as lapsed LEI or inactive status.",
+        },
+        entity: {
+          type: "object",
+          description: "Legal name, LEI, jurisdiction, addresses, BICs, official domain, and tickers.",
+        },
+        ownership: {
+          type: "object",
+          description: "Direct and ultimate parent GLEIF ownership relationships.",
+        },
+        sec_edgar: {
+          type: ["object", "null"],
+          description: "U.S. SEC EDGAR CIK, SIC, exchanges, and recent filings (null for non-filers).",
+        },
+        us_federal_contracts: {
+          type: "object",
+          description: "USAspending matched federal award count, total USD value, and top awards.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -325,7 +365,7 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/consumer/safety-recall",
     summary:
       "U.S. CPSC + openFDA consumer product, toy, appliance, food, drug & medical device recall search",
-    description: `Search consumer products, toys, appliances, foods, drugs, and medical devices against U.S. CPSC Recalls and openFDA Class I-III Enforcement feeds with severity ranking. Covers U.S. databases only and is not a product safety certification. Do NOT use for EU RAPEX/Safety Gate alerts, automotive VIN recalls, or clinical trials. ${COMMERCE_DISCLAIMER}`,
+    description: `Search U.S. CPSC consumer product recalls and openFDA Class I-III food, drug, and device enforcement actions with severity ranking. Filter by brand or category ('consumer' = CPSC; 'food'/'drug'/'device' = openFDA). U.S. feeds only; not a safety certification. Do NOT use for EU RAPEX, VIN recalls, rulemaking (use exactjson_gov_regulatory_pulse), or trials (use exactjson_bio_drug_trial_brief). ${COMMERCE_DISCLAIMER}`,
     tags: ["commerce", "consumer", "recall", "cpsc", "fda", "product-safety"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -422,18 +462,34 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        query: { type: "object" },
+        query: {
+          type: "object",
+          description: "Echoed search phrase, optional brand filter, and selected agency category.",
+        },
         us_recall_match_status: {
           type: "string",
           enum: ["NO_US_MATCHES_FOUND", "HISTORICAL_MATCHES", "ACTIVE_OR_RECENT_MATCHES"],
+          description: "Summary status across matched U.S. CPSC and openFDA recall records.",
         },
         highest_severity: {
           type: "string",
           enum: ["NONE", "LOW", "MODERATE", "HIGH", "CRITICAL_CLASS_I"],
+          description: "Highest hazard or FDA enforcement class observed in matched recalls.",
         },
-        flags: { type: "array", items: { type: "string" } },
-        counts: { type: "object" },
-        recalls: { type: "array", items: { type: "object" } },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable severity and recency flags (e.g., RECENT_12M_RECALL).",
+        },
+        counts: {
+          type: "object",
+          description: "Per-agency match totals, ongoing/recent counts, and severe-hazard counts.",
+        },
+        recalls: {
+          type: "array",
+          items: { type: "object" },
+          description: "Normalized recall notices sorted by severity and date with source URLs.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -446,7 +502,7 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/gov/regulatory-pulse",
     summary:
       "U.S. Federal Register final rules, proposed rulemakings, comment deadlines & effective-date tracker",
-    description: `Track live U.S. Federal Register final rules, proposed rulemakings, open public comment countdowns, effective-date deadlines, and Executive Order actions by keyword or agency. Do NOT use for consumer product recalls (use exactjson_consumer_safety_recall) or corporate KYB (use exactjson_entity_company_verify). ${COMMERCE_DISCLAIMER}`,
+    description: `Track live U.S. Federal Register rules, proposed rulemakings, public comment countdowns, effective dates, and Executive Orders. Pass query, agency (alias or slug), or both to intersect filters, returned newest-first up to limit. Do NOT use for consumer recalls (use exactjson_consumer_safety_recall) or corporate KYB (use exactjson_entity_company_verify). ${COMMERCE_DISCLAIMER}`,
     tags: ["commerce", "regulation", "federal-register", "compliance", "policy"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -551,14 +607,29 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
       type: "object",
       required: ["filters", "activity_regime", "flags", "summary", "documents", "metadata"],
       properties: {
-        filters: { type: "object" },
+        filters: {
+          type: "object",
+          description: "Resolved query, agency slug, document type, significance flag, and limit.",
+        },
         activity_regime: {
           type: "string",
           enum: ["HIGH_RULEMAKING_VELOCITY", "ACTIVE_DOCKETS", "QUIET"],
+          description: "Recent Federal Register rulemaking velocity tier for the matched dockets.",
         },
-        flags: { type: "array", items: { type: "string" } },
-        summary: { type: "object" },
-        documents: { type: "array", items: { type: "object" } },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable alerts such as open comment windows or imminent effective dates.",
+        },
+        summary: {
+          type: "object",
+          description: "Total matching filings, 30-day activity, open comment counts, and significant actions.",
+        },
+        documents: {
+          type: "array",
+          items: { type: "object" },
+          description: "Newest Federal Register filings with abstracts, comment countdowns, CFR titles, and URLs.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -571,7 +642,7 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/macro/country-risk",
     summary:
       "World Bank sovereign macro & Worldwide Governance Indicators (0-100) institutional risk brief",
-    description: `Score a country's sovereign macro and institutional risk via World Bank WDI and Worldwide Governance Indicators (0-100): Rule of Law, Political Stability, Corruption Control, GDP growth, CPI inflation, current account, and FX reserve cover. Do NOT use for USD Treasury/Fed liquidity flows (use exactjson_macro_liquidity). ${COMMERCE_DISCLAIMER}`,
+    description: `Score any country's sovereign macro and institutional risk via World Bank WDI and Worldwide Governance Indicators: composite sovereign_risk_score (0-100), per-indicator 0-100 WGI scores (Rule of Law, Stability, Corruption), GDP growth, CPI inflation, current account, and FX reserve cover. Do NOT use for USD Treasury/Fed liquidity flows (use exactjson_macro_liquidity). ${COMMERCE_DISCLAIMER}`,
     tags: ["commerce", "macro", "country-risk", "sovereign", "governance", "worldbank"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -648,12 +719,34 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        country: { type: "object" },
-        sovereign_risk_score: { type: "integer", minimum: 0, maximum: 100 },
-        risk_tier: { type: "string", enum: ["LOW", "MODERATE", "ELEVATED", "HIGH"] },
-        flags: { type: "array", items: { type: "string" } },
-        governance_wgi_0_100: { type: "object" },
-        macro_fundamentals: { type: "object" },
+        country: {
+          type: "object",
+          description: "Normalized country codes, name, currency, World Bank region, and income tier.",
+        },
+        sovereign_risk_score: {
+          type: "integer",
+          minimum: 0,
+          maximum: 100,
+          description: "Composite sovereign risk score (0 = lowest risk, 100 = highest risk).",
+        },
+        risk_tier: {
+          type: "string",
+          enum: ["LOW", "MODERATE", "ELEVATED", "HIGH"],
+          description: "Categorical sovereign risk tier derived from governance and macro fundamentals.",
+        },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable macro or governance stress indicators.",
+        },
+        governance_wgi_0_100: {
+          type: "object",
+          description: "Composite and per-pillar 0-100 World Bank WGI scores (higher = stronger governance).",
+        },
+        macro_fundamentals: {
+          type: "object",
+          description: "Latest WDI GDP growth, CPI inflation regime, current account, FX reserves, and unemployment.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },

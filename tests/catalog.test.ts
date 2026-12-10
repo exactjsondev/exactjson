@@ -4,6 +4,7 @@ import {
   CATALOG,
   DISCLAIMER,
   MAX_BAZAAR_DESCRIPTION_LENGTH,
+  MAX_MCP_TOOL_DESCRIPTION_LENGTH,
   MAX_MCP_TOOLS_PER_PACK,
   MAX_ROUTE_DESCRIPTION_LENGTH,
   PACKS,
@@ -16,6 +17,13 @@ import {
   getPackEndpoints,
   parsePackSelector,
 } from "../src/config/catalog";
+import {
+  CATALOG_OUTPUT_SCHEMA,
+  CATALOG_TOOL_INPUT_SCHEMA,
+  HEALTH_OUTPUT_SCHEMA,
+  RESERVED_X402_OUTPUT_KEYS,
+  formatMcpPaidToolDescription,
+} from "../src/lib/mcpTools";
 
 function parseMinSemver(versionSpec: string): [number, number, number] {
   const match = /(\d+)\.(\d+)\.(\d+)/.exec(versionSpec);
@@ -31,10 +39,37 @@ function isAtLeast(ver: [number, number, number], min: [number, number, number])
   return ver[2] >= min[2];
 }
 
+function collectMissingPropertyDescriptions(
+  schema: unknown,
+  pathPrefix: string,
+  missing: string[],
+): void {
+  if (!schema || typeof schema !== "object") return;
+  const node = schema as Record<string, unknown>;
+  if (node.properties && typeof node.properties === "object") {
+    for (const [key, propSchema] of Object.entries(node.properties as Record<string, unknown>)) {
+      const nextPath = `${pathPrefix}.${key}`;
+      if (!propSchema || typeof propSchema !== "object") {
+        missing.push(nextPath);
+        continue;
+      }
+      const desc = (propSchema as Record<string, unknown>).description;
+      if (typeof desc !== "string" || desc.trim().length < 4) {
+        missing.push(nextPath);
+      }
+      collectMissingPropertyDescriptions(propSchema, nextPath, missing);
+    }
+  }
+  if (node.items && typeof node.items === "object") {
+    collectMissingPropertyDescriptions(node.items, `${pathPrefix}[]`, missing);
+  }
+}
+
 describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
-  it("enforces Bazaar <= 500 chars, explicit MCP negative-scope boundaries, and pack disclaimers on every route", () => {
+  it("enforces Bazaar <= 500 chars, documented output schemas, MCP billing disclosures, and pack disclaimers on every route", () => {
     expect(CATALOG.length).toBe(24);
     expect(MAX_MCP_TOOLS_PER_PACK).toBe(15);
+    expect(MAX_MCP_TOOL_DESCRIPTION_LENGTH).toBe(700);
 
     for (const packId of PACK_IDS) {
       const pack = PACKS[packId];
@@ -43,23 +78,67 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
       expect(pack.disclaimer.length).toBeGreaterThan(20);
       const endpoints = getPackEndpoints([packId]);
       expect(
-        1 + endpoints.length,
-        `Pack '${packId}' exceeds ${MAX_MCP_TOOLS_PER_PACK} MCP tool ceiling`,
+        2 + endpoints.length,
+        `Pack '${packId}' exceeds ${MAX_MCP_TOOLS_PER_PACK} MCP tool ceiling (2 free tools + paid tools)`,
       ).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
     }
 
+    const freeSchemaMissing: string[] = [];
+    collectMissingPropertyDescriptions(HEALTH_OUTPUT_SCHEMA, "exactjson_health.outputSchema", freeSchemaMissing);
+    collectMissingPropertyDescriptions(
+      CATALOG_TOOL_INPUT_SCHEMA,
+      "exactjson_catalog.inputSchema",
+      freeSchemaMissing,
+    );
+    collectMissingPropertyDescriptions(
+      CATALOG_OUTPUT_SCHEMA,
+      "exactjson_catalog.outputSchema",
+      freeSchemaMissing,
+    );
+    expect(freeSchemaMissing).toEqual([]);
+
     for (const entry of CATALOG) {
       const packDisclaimer = PACKS[entry.pack].disclaimer;
-      const mcpWrappedDescription = `Paid (${entry.priceFormatted} USDC): ${entry.description}`;
+      const mcpDescription = formatMcpPaidToolDescription(entry);
 
       expect(PACK_IDS).toContain(entry.pack);
       expect(MAX_ROUTE_DESCRIPTION_LENGTH).toBe(480);
       expect(entry.description.length).toBeGreaterThan(60);
       expect(entry.description.length).toBeLessThanOrEqual(MAX_ROUTE_DESCRIPTION_LENGTH);
-      expect(mcpWrappedDescription.length).toBeLessThanOrEqual(MAX_BAZAAR_DESCRIPTION_LENGTH);
+      expect(entry.description.length).toBeLessThanOrEqual(MAX_BAZAAR_DESCRIPTION_LENGTH);
+      expect(mcpDescription.startsWith(entry.description)).toBe(true);
+      expect(mcpDescription.length).toBeLessThanOrEqual(MAX_MCP_TOOL_DESCRIPTION_LENGTH);
+      expect(mcpDescription).toContain("eip155:8453");
+      expect(mcpDescription).toContain("HTTP 200 only");
+      expect(mcpDescription).toContain("read-only lookup");
+      expect(mcpDescription).toContain("$0.00");
+      expect(mcpDescription).toContain("repeat calls re-bill");
       expect(entry.description).toContain(packDisclaimer);
       expect(entry.description).toMatch(/\bDo NOT use for\b/);
       expect(entry.description).not.toMatch(/\b(BUY|SELL)\b/);
+
+      // Every inputSchema and outputSchema property (including metadata.*) must have a crisp description
+      const missingDescriptions: string[] = [];
+      collectMissingPropertyDescriptions(
+        entry.inputSchema,
+        `${entry.id}.inputSchema`,
+        missingDescriptions,
+      );
+      collectMissingPropertyDescriptions(
+        entry.outputSchema,
+        `${entry.id}.outputSchema`,
+        missingDescriptions,
+      );
+      expect(missingDescriptions).toEqual([]);
+
+      // Zero top-level outputSchema keys may collide with x402 v2 PaymentRequired or error keys
+      const outputProps = (entry.outputSchema.properties ?? {}) as Record<string, unknown>;
+      for (const reserved of RESERVED_X402_OUTPUT_KEYS) {
+        expect(
+          Object.hasOwn(outputProps, reserved),
+          `${entry.id}.outputSchema collides with reserved x402/error key '${reserved}'`,
+        ).toBe(false);
+      }
 
       // Every required top-level key in outputSchema must exist on outputExample
       const requiredKeys = (entry.outputSchema.required as string[] | undefined) ?? [];
@@ -133,7 +212,7 @@ describe("catalog, 5-pack architecture, and MCP description boundaries", () => {
 
   it("uses exact root-app full paths, compliant upstream USER_AGENT, and typed numeric MCP param metadata", () => {
     expect(SERVICE_NAME).toBe("ExactJSON");
-    expect(SERVICE_VERSION).toBe("2.0.2");
+    expect(SERVICE_VERSION).toBe("2.0.3");
     expect(USER_AGENT).toBe("ExactJSON/2.0 (+https://exactjson.com; mailto:hello@exactjson.com)");
     expect(DISCLAIMER).toBe(
       "Informational metadata only; not financial, legal, tax, medical, or operational safety advice.",

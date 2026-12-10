@@ -30,15 +30,15 @@ export function renderDocsHtml(
   const safeBase = escapeHtml(baseUrl);
   const networkLabel = formatNetworkLabel(network);
   const activePacks = getActivePacks();
-  const totalTools = 1 + CATALOG.length;
+  const totalTools = 2 + CATALOG.length;
 
   const packRouteLines = [
-    `POST ${baseUrl}/mcp            # Default markets pack (${1 + getPackEndpoints(["markets"]).length} tools)`,
+    `POST ${baseUrl}/mcp            # Default markets pack (${2 + getPackEndpoints(["markets"]).length} tools)`,
     ...activePacks
       .filter((p) => p.id !== "markets")
       .map(
         (p) =>
-          `POST ${baseUrl}${p.mcpPath.padEnd(15, " ")}# ${p.id} pack (${1 + getPackEndpoints([p.id]).length} tools, <=15 per pack)`,
+          `POST ${baseUrl}${p.mcpPath.padEnd(15, " ")}# ${p.id} pack (${2 + getPackEndpoints([p.id]).length} tools, <=15 per pack)`,
       ),
     `POST ${baseUrl}/mcp/all        # All packs combined (${totalTools} tools)`,
   ].join("\n");
@@ -359,7 +359,7 @@ export function renderPricingHtml(
       <div class="spec-cell surface">
         <span class="coord ok">Always $0.00</span>
         <h2>Free routes &amp; discovery</h2>
-        <p><code>GET /health</code>, <code>/</code>, <code>/setup</code>, <code>/docs</code>, <code>/pricing</code>, <code>/about</code>, <code>/contact</code>, <code>/terms</code>, <code>/terms.md</code>, <code>/privacy</code>, <code>/attributions</code>, <code>/openapi.json</code>, <code>/llms.txt</code>, <code>/.well-known/*</code>, and MCP <code>initialize</code> / <code>tools/list</code> / <code>exactjson_health</code> are always free.</p>
+        <p><code>GET /health</code>, <code>/</code>, <code>/setup</code>, <code>/docs</code>, <code>/pricing</code>, <code>/about</code>, <code>/contact</code>, <code>/terms</code>, <code>/terms.md</code>, <code>/privacy</code>, <code>/attributions</code>, <code>/openapi.json</code>, <code>/llms.txt</code>, <code>/.well-known/*</code>, and MCP <code>initialize</code> / <code>tools/list</code> / <code>exactjson_health</code> / <code>exactjson_catalog</code> are always free.</p>
       </div>
       <div class="spec-cell surface">
         <span class="coord">Client-side spend protection</span>

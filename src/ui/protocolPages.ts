@@ -232,7 +232,7 @@ curl -s ${baseUrl}/openapi.json`;
 export function renderMcpGuideHtml(
   baseUrl: string,
   mcpPath = "/mcp",
-  toolCount = 1 + getPackEndpoints(["markets"]).length,
+  toolCount = 2 + getPackEndpoints(["markets"]).length,
   imprint?: OperatorImprint,
 ): string {
   const safeBase = escapeHtml(baseUrl);

@@ -3,7 +3,17 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { ENDPOINTS, PACK_IDS, PACKS, SERVICE_VERSION } from "./catalog.generated.mjs";
+import {
+  CATALOG_OUTPUT_SCHEMA,
+  CATALOG_TOOL_DESCRIPTION,
+  CATALOG_TOOL_INPUT_SCHEMA,
+  ENDPOINTS,
+  HEALTH_OUTPUT_SCHEMA,
+  HEALTH_TOOL_DESCRIPTION,
+  PACK_IDS,
+  PACKS,
+  SERVICE_VERSION,
+} from "./catalog.generated.mjs";
 
 const BASE_URL = (process.env.EXACTJSON_BASE_URL?.trim() || "https://exactjson.com").replace(
   /\/+$/,
@@ -138,16 +148,20 @@ function resolveActivePackContext(argv, envPack) {
   };
 }
 
+function formatMcpPaidToolDescription(entry) {
+  return `${entry.description} Billing (x402 Base USDC, eip155:8453): ${entry.priceFormatted} on HTTP 200 only; read-only lookup (no external state modified); unpaid 402 quote and 400/404/502/503 errors settle $0.00; repeat calls re-bill.`;
+}
+
 function buildInstructions(packs, isAll) {
   const workflows = packs.flatMap((id) => PACKS[id]?.workflows ?? []);
   const disclaimers = Array.from(new Set(packs.map((id) => PACKS[id]?.disclaimer).filter(Boolean)));
   const scopeLabel = isAll ? "all" : packs.join(",");
 
   return [
-    "ExactJSON provides live, deterministic x402 V2 APIs for AI agents paid per call in Base USDC ($0.005-$0.015/call; exactjson_health is free) via stdio (npx -y exactjson-mcp) or Remote Streamable HTTP (https://exactjson.com/mcp).",
-    `Active MCP pack scope: '${scopeLabel}'. Pass --pack <pack|all> or set EXACTJSON_PACK (HTTP: /mcp/<pack> or /mcp/all) to switch verticals.`,
+    "ExactJSON provides live, deterministic x402 V2 APIs for AI agents paid per call in Base USDC ($0.005-$0.015/call; exactjson_health and exactjson_catalog are free) via stdio (npx -y exactjson-mcp) or Remote Streamable HTTP (https://exactjson.com/mcp).",
+    `Active MCP pack scope: '${scopeLabel}'. Call exactjson_catalog ($0.00) to search endpoints, inspect prices/parameters, or discover other vertical packs (pass --pack <pack|all> or set EXACTJSON_PACK; HTTP: /mcp/<pack> or /mcp/all).`,
     "Pay-only-on-success: HTTP 400/404/502/503 responses are never settled. Do not blindly retry invalid inputs or 502 upstream errors.",
-    "Terms of Service: https://exactjson.com/terms · Data Attributions: https://exactjson.com/attributions.",
+    "Terms of Service: https://exactjson.com/terms · Privacy (stateless, zero response/prompt/IP storage, PII-scrubbed logs, 200-only statutory fiscal receipts): https://exactjson.com/privacy · Data Attributions: https://exactjson.com/attributions.",
     workflows.length > 0
       ? `Recommended workflows: ${workflows.map((w, idx) => `(${idx + 1}) ${w}`).join(" ")}`
       : "",
@@ -195,6 +209,196 @@ function buildZodShape(inputSchema) {
   }
 
   return shape;
+}
+
+function jsonSchemaToZod(schema) {
+  if (!schema || typeof schema !== "object") {
+    return z.unknown();
+  }
+
+  const rawTypes = Array.isArray(schema.type) ? schema.type : [schema.type];
+  const isNullable = rawTypes.includes("null");
+  const primaryType = rawTypes.find((t) => t !== "null");
+
+  let validator;
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    const stringValues = schema.enum.filter((v) => typeof v === "string");
+    validator = stringValues.length > 0 ? z.enum(stringValues) : z.string();
+  } else if (primaryType === "string") {
+    validator = z.string();
+  } else if (primaryType === "integer") {
+    let num = z.number().int();
+    if (typeof schema.minimum === "number") num = num.min(schema.minimum);
+    if (typeof schema.maximum === "number") num = num.max(schema.maximum);
+    validator = num;
+  } else if (primaryType === "number") {
+    let num = z.number();
+    if (typeof schema.minimum === "number") num = num.min(schema.minimum);
+    if (typeof schema.maximum === "number") num = num.max(schema.maximum);
+    validator = num;
+  } else if (primaryType === "boolean") {
+    validator = z.boolean();
+  } else if (primaryType === "array") {
+    validator = z.array(schema.items ? jsonSchemaToZod(schema.items) : z.unknown());
+  } else if (primaryType === "object") {
+    if (schema.properties && Object.keys(schema.properties).length > 0) {
+      validator = buildZodOutputSchema(schema);
+    } else {
+      validator = z.record(z.string(), z.unknown());
+    }
+  } else {
+    validator = z.unknown();
+  }
+
+  if (isNullable) {
+    validator = validator.nullable();
+  }
+  if (typeof schema.description === "string" && schema.description.length > 0) {
+    validator = validator.describe(schema.description);
+  }
+  return validator;
+}
+
+const PAID_MCP_OUTPUT_SCHEMA_DESCRIPTION =
+  "Structured JSON payload returned on HTTP 200 (all documented fields present on success). Unpaid HTTP 402 calls return x402 PaymentRequired terms and 400/404/502/503 errors return { error, message } ($0.00 charged).";
+
+function buildZodOutputSchema(outputSchema, { omitTopLevelRequired = false, description } = {}) {
+  const requiredSet = omitTopLevelRequired ? new Set() : new Set(outputSchema?.required ?? []);
+  const shape = {};
+  for (const [key, propSchema] of Object.entries(outputSchema?.properties ?? {})) {
+    let field = jsonSchemaToZod(propSchema);
+    if (!requiredSet.has(key)) {
+      field = field.optional();
+    }
+    shape[key] = field;
+  }
+  let obj = z.looseObject(shape);
+  const resolvedDescription =
+    typeof description === "string" && description.length > 0
+      ? description
+      : typeof outputSchema?.description === "string" && outputSchema.description.length > 0
+        ? outputSchema.description
+        : undefined;
+  if (resolvedDescription) {
+    obj = obj.describe(resolvedDescription);
+  }
+  return obj;
+}
+
+function formatPriceRangeUsd(entries) {
+  if (entries.length === 0) return "$0.00";
+  let minEntry = entries[0];
+  let maxEntry = entries[0];
+  for (const entry of entries) {
+    if (entry.priceUsd < minEntry.priceUsd) minEntry = entry;
+    if (entry.priceUsd > maxEntry.priceUsd) maxEntry = entry;
+  }
+  return minEntry.priceUsd === maxEntry.priceUsd
+    ? minEntry.priceFormatted
+    : `${minEntry.priceFormatted}-${maxEntry.priceFormatted}`;
+}
+
+function queryLocalCatalog(args, activePacks, isAll) {
+  const allowedSet = new Set(activePacks);
+  const scopeLabel = isAll ? "all" : activePacks.join(",");
+
+  const packFilter =
+    typeof args?.pack === "string" && args.pack.trim().length > 0
+      ? args.pack.trim().toLowerCase()
+      : null;
+  const queryFilter =
+    typeof args?.query === "string" && args.query.trim().length > 0
+      ? args.query.trim().toLowerCase()
+      : null;
+  const toolFilter =
+    typeof args?.tool === "string" && args.tool.trim().length > 0
+      ? args.tool.trim().toLowerCase()
+      : null;
+  const maxPriceFilter =
+    typeof args?.max_price_usd === "number" && Number.isFinite(args.max_price_usd)
+      ? args.max_price_usd
+      : null;
+
+  const matched = ENDPOINTS.filter((entry) => {
+    if (packFilter !== null && entry.pack !== packFilter) return false;
+    if (maxPriceFilter !== null && entry.priceUsd > maxPriceFilter + 1e-9) return false;
+    if (toolFilter !== null) {
+      const fullName = `exactjson_${entry.id}`;
+      if (entry.id !== toolFilter && fullName !== toolFilter) return false;
+    }
+    if (queryFilter !== null) {
+      const positiveDescription = (entry.description ?? "").split(/\bDo NOT use for\b/i)[0] ?? "";
+      const haystack = [
+        `exactjson_${entry.id}`,
+        entry.id,
+        entry.pack,
+        entry.path,
+        entry.summary,
+        positiveDescription,
+        ...(entry.tags ?? []),
+        ...(entry.sources ?? []),
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(queryFilter)) return false;
+    }
+    return true;
+  });
+
+  const activePackSummaries = PACK_IDS.filter((id) => ENDPOINTS.some((e) => e.pack === id)).map(
+    (id) => {
+      const pack = PACKS[id];
+      const packEntries = ENDPOINTS.filter((e) => e.pack === id);
+      return {
+        id: pack.id,
+        title: pack.title,
+        mcp_url: `${BASE_URL}${pack.mcpPath}`,
+        tool_count: 2 + packEntries.length,
+        price_range_usd: formatPriceRangeUsd(packEntries),
+      };
+    },
+  );
+
+  const endpoints = matched.map((entry) => {
+    const requiredSet = new Set(entry.inputSchema.required ?? []);
+    const allParams = Object.keys(entry.inputSchema.properties ?? {});
+    return {
+      tool: `exactjson_${entry.id}`,
+      id: entry.id,
+      pack: entry.pack,
+      callable_in_current_scope: allowedSet.has(entry.pack),
+      method: entry.method,
+      path: entry.path,
+      price_usd: entry.priceUsd,
+      price_formatted: entry.priceFormatted,
+      summary: entry.summary,
+      required_params: [...(entry.inputSchema.required ?? [])],
+      optional_params: allParams.filter((p) => !requiredSet.has(p)),
+      example_query_params: { ...(entry.exampleQueryParams ?? {}) },
+      sources: [...(entry.sources ?? [])],
+      disclaimer: PACKS[entry.pack]?.disclaimer ?? "",
+    };
+  });
+
+  return {
+    service: "ExactJSON",
+    version: SERVICE_VERSION,
+    network: isLocalHost || process.env.EXACTJSON_ALLOW_TESTNET?.trim() === "1" ? "eip155:84532" : "eip155:8453",
+    active_pack_scope: scopeLabel,
+    total_catalog_endpoints: ENDPOINTS.length,
+    matched_count: endpoints.length,
+    packs: activePackSummaries,
+    endpoints,
+  };
+}
+
+function safeParseJsonObject(text) {
+  try {
+    const parsed = JSON.parse(text);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 let paidFetchKey = null;
@@ -264,7 +468,7 @@ async function getPaidFetch() {
   const rawKey = process.env.BUYER_PRIVATE_KEY?.trim();
   if (!rawKey) {
     throw new Error(
-      "BUYER_PRIVATE_KEY environment variable is required to call paid ExactJSON endpoints (Base Mainnet USDC). Set BUYER_PRIVATE_KEY to a dedicated low-balance Base wallet key (and MAX_PAYMENT_USD, e.g. $0.05) — or call exactjson_health for free. Docs: https://exactjson.com/setup",
+      "BUYER_PRIVATE_KEY environment variable is required to call paid ExactJSON endpoints (Base Mainnet USDC). Set BUYER_PRIVATE_KEY to a dedicated low-balance Base wallet key (and MAX_PAYMENT_USD, e.g. $0.05) — or call exactjson_health / exactjson_catalog for free. Docs: https://exactjson.com/setup",
     );
   }
   const normalizedKey = /^0x/i.test(rawKey) ? `0x${rawKey.slice(2)}` : `0x${rawKey}`;
@@ -445,8 +649,21 @@ async function callPaidEndpoint(path, params = {}) {
           ],
         };
       }
+      const parsedObj = safeParseJsonObject(text);
+      if (!parsedObj) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `ExactJSON returned HTTP ${res.status} with non-JSON object body: ${text.slice(0, 500)}`,
+            },
+          ],
+        };
+      }
       return {
         content: [{ type: "text", text }],
+        structuredContent: parsedObj,
       };
     } catch (err) {
       const suffix =
@@ -502,6 +719,13 @@ const FREE_READ_ONLY_ANNOTATIONS = {
   openWorldHint: true,
 };
 
+const STATIC_LOCAL_READ_ONLY_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
 const PAID_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: false,
@@ -513,9 +737,9 @@ server.registerTool(
   "exactjson_health",
   {
     title: "ExactJSON Service Health",
-    description:
-      "Free: Check ExactJSON API availability, version, network (Base eip155:8453), and paused status before running paid workflows.",
+    description: HEALTH_TOOL_DESCRIPTION,
     inputSchema: {},
+    outputSchema: buildZodOutputSchema(HEALTH_OUTPUT_SCHEMA),
     annotations: FREE_READ_ONLY_ANNOTATIONS,
   },
   async () => {
@@ -534,7 +758,22 @@ server.registerTool(
           ],
         };
       }
-      return { content: [{ type: "text", text }] };
+      const parsedObj = safeParseJsonObject(text);
+      if (!parsedObj) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `ExactJSON /health returned HTTP ${res.status} with non-JSON object body: ${text.slice(0, 500)}`,
+            },
+          ],
+        };
+      }
+      return {
+        content: [{ type: "text", text }],
+        structuredContent: parsedObj,
+      };
     } catch (err) {
       return {
         isError: true,
@@ -549,6 +788,24 @@ server.registerTool(
   },
 );
 
+server.registerTool(
+  "exactjson_catalog",
+  {
+    title: "ExactJSON Catalog, Pricing & Pack Discovery",
+    description: CATALOG_TOOL_DESCRIPTION,
+    inputSchema: buildZodShape(CATALOG_TOOL_INPUT_SCHEMA),
+    outputSchema: buildZodOutputSchema(CATALOG_OUTPUT_SCHEMA),
+    annotations: STATIC_LOCAL_READ_ONLY_ANNOTATIONS,
+  },
+  async (args) => {
+    const result = queryLocalCatalog(args, packCtx.packs, packCtx.isAll);
+    return {
+      content: [{ type: "text", text: JSON.stringify(result) }],
+      structuredContent: result,
+    };
+  },
+);
+
 const allowedPackSet = new Set(packCtx.packs);
 for (const entry of ENDPOINTS) {
   if (!allowedPackSet.has(entry.pack)) continue;
@@ -556,8 +813,12 @@ for (const entry of ENDPOINTS) {
     `exactjson_${entry.id}`,
     {
       title: entry.summary,
-      description: `Paid (${entry.priceFormatted} USDC): ${entry.description}`,
+      description: formatMcpPaidToolDescription(entry),
       inputSchema: buildZodShape(entry.inputSchema),
+      outputSchema: buildZodOutputSchema(entry.outputSchema, {
+        omitTopLevelRequired: true,
+        description: PAID_MCP_OUTPUT_SCHEMA_DESCRIPTION,
+      }),
       annotations: PAID_TOOL_ANNOTATIONS,
     },
     async (args) => callPaidEndpoint(entry.path, args),

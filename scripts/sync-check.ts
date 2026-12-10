@@ -4,12 +4,14 @@ import {
   CATALOG,
   getPackEndpoints,
   MAX_BAZAAR_DESCRIPTION_LENGTH,
+  MAX_MCP_TOOL_DESCRIPTION_LENGTH,
   MAX_MCP_TOOLS_PER_PACK,
   MAX_ROUTE_DESCRIPTION_LENGTH,
   PACK_IDS,
   PACKS,
   SERVICE_VERSION,
 } from "../src/config/catalog";
+import { formatMcpPaidToolDescription, RESERVED_X402_OUTPUT_KEYS } from "../src/lib/mcpTools";
 import { renderMcpManifestSource } from "./sync-mcp-manifest";
 
 const ROOT = process.cwd();
@@ -137,9 +139,9 @@ function main() {
     }
   }
 
-  // Enforce <= 15 tools per vertical MCP pack ceiling (1 health tool + paid pack tools)
+  // Enforce <= 15 tools per vertical MCP pack ceiling (2 free utility tools + paid pack tools)
   for (const packId of PACK_IDS) {
-    const toolCount = 1 + getPackEndpoints([packId]).length;
+    const toolCount = 2 + getPackEndpoints([packId]).length;
     if (toolCount > MAX_MCP_TOOLS_PER_PACK) {
       failures.push(
         `Pack '${packId}' has ${toolCount} MCP tools (exceeds ${MAX_MCP_TOOLS_PER_PACK} MCP tool ceiling)`,
@@ -147,17 +149,23 @@ function main() {
     }
   }
 
-  // Enforce route description <= 480 chars, Bazaar <= 500 char cap, explicit MCP negative-scope boundary, and pack disclaimer
+  // Enforce route description <= 480 chars (Bazaar <= 500), MCP description <= 700, documented outputSchema, explicit negative scope, and pack disclaimer
+  const reservedKeys = new Set<string>(RESERVED_X402_OUTPUT_KEYS);
   for (const entry of CATALOG) {
     if (entry.description.length > MAX_ROUTE_DESCRIPTION_LENGTH) {
       failures.push(
         `Endpoint '${entry.id}' route description is ${entry.description.length} chars (exceeds ${MAX_ROUTE_DESCRIPTION_LENGTH})`,
       );
     }
-    const mcpDesc = `Paid (${entry.priceFormatted} USDC): ${entry.description}`;
-    if (mcpDesc.length > MAX_BAZAAR_DESCRIPTION_LENGTH) {
+    if (entry.description.length > MAX_BAZAAR_DESCRIPTION_LENGTH) {
       failures.push(
-        `Endpoint '${entry.id}' MCP description is ${mcpDesc.length} chars (exceeds ${MAX_BAZAAR_DESCRIPTION_LENGTH})`,
+        `Endpoint '${entry.id}' Bazaar description is ${entry.description.length} chars (exceeds ${MAX_BAZAAR_DESCRIPTION_LENGTH})`,
+      );
+    }
+    const mcpDesc = formatMcpPaidToolDescription(entry);
+    if (mcpDesc.length > MAX_MCP_TOOL_DESCRIPTION_LENGTH) {
+      failures.push(
+        `Endpoint '${entry.id}' MCP description is ${mcpDesc.length} chars (exceeds ${MAX_MCP_TOOL_DESCRIPTION_LENGTH})`,
       );
     }
     if (!/\bDo NOT use for\b/.test(entry.description)) {
@@ -168,6 +176,36 @@ function main() {
     const expectedDisclaimer = PACKS[entry.pack].disclaimer;
     if (!entry.description.includes(expectedDisclaimer)) {
       failures.push(`Endpoint '${entry.id}' description missing pack '${entry.pack}' disclaimer`);
+    }
+
+    const outProps = entry.outputSchema.properties as
+      | Record<string, Record<string, unknown>>
+      | undefined;
+    if (!outProps || Object.keys(outProps).length === 0) {
+      failures.push(`Endpoint '${entry.id}' outputSchema missing documented properties`);
+    } else {
+      for (const [propName, propDef] of Object.entries(outProps)) {
+        if (reservedKeys.has(propName)) {
+          failures.push(
+            `Endpoint '${entry.id}' outputSchema top-level key '${propName}' collides with reserved x402/error key`,
+          );
+        }
+        if (typeof propDef.description !== "string" || propDef.description.trim().length === 0) {
+          failures.push(`Endpoint '${entry.id}' outputSchema property '${propName}' missing description`);
+        }
+      }
+      const metaProps = (
+        outProps.metadata as { properties?: Record<string, Record<string, unknown>> } | undefined
+      )?.properties;
+      if (metaProps) {
+        for (const [metaKey, metaDef] of Object.entries(metaProps)) {
+          if (typeof metaDef.description !== "string" || metaDef.description.trim().length === 0) {
+            failures.push(
+              `Endpoint '${entry.id}' outputSchema.properties.metadata.${metaKey} missing description`,
+            );
+          }
+        }
+      }
     }
   }
 
@@ -257,7 +295,7 @@ function main() {
   }
 
   console.log(
-    `CATALOG sync-check passed: ${CATALOG.length} endpoints & ${1 + CATALOG.length} MCP tools synced across v${SERVICE_VERSION} (<= ${MAX_MCP_TOOLS_PER_PACK} tools/pack).`,
+    `CATALOG sync-check passed: ${CATALOG.length} endpoints & ${2 + CATALOG.length} MCP tools synced across v${SERVICE_VERSION} (<= ${MAX_MCP_TOOLS_PER_PACK} tools/pack).`,
   );
 }
 

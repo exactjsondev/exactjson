@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_BAZAAR_DESCRIPTION_LENGTH,
+  MAX_MCP_TOOL_DESCRIPTION_LENGTH,
   MAX_MCP_TOOLS_PER_PACK,
   SERVICE_VERSION,
   WORLD_PACK,
   getPackEndpoints,
 } from "../src/config/catalog";
 import { WORLD_CATALOG, WORLD_DISCLAIMER } from "../src/config/catalog/world";
+import { formatMcpPaidToolDescription } from "../src/lib/mcpTools";
 import {
   parseAirportInput,
   parseDestinationCountry,
@@ -16,11 +18,11 @@ import {
 } from "../src/packs/world/validation";
 
 describe("world pack — catalog contract, static IATA/ISO tables, and input validation", () => {
-  it("defines 7 world endpoints at v2.0.2 within MCP tool-per-pack and Bazaar 500-char limits", () => {
-    expect(SERVICE_VERSION).toBe("2.0.2");
+  it("defines 7 world endpoints at v2.0.3 within MCP tool-per-pack, Bazaar 500-char, and MCP 700-char limits", () => {
+    expect(SERVICE_VERSION).toBe("2.0.3");
     expect(WORLD_CATALOG.length).toBe(7);
-    expect(1 + getPackEndpoints(["world"]).length).toBe(8);
-    expect(1 + getPackEndpoints(["world"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
+    expect(2 + getPackEndpoints(["world"]).length).toBe(9);
+    expect(2 + getPackEndpoints(["world"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
     expect(WORLD_PACK.mcpPath).toBe("/mcp/world");
 
     expect(WORLD_CATALOG.map((e) => e.routeKey)).toEqual([
@@ -43,8 +45,10 @@ describe("world pack — catalog contract, static IATA/ISO tables, and input val
     ]);
 
     for (const entry of WORLD_CATALOG) {
-      const mcpDesc = `Paid (${entry.priceFormatted} USDC): ${entry.description}`;
-      expect(mcpDesc.length).toBeLessThanOrEqual(MAX_BAZAAR_DESCRIPTION_LENGTH);
+      expect(entry.description.length).toBeLessThanOrEqual(MAX_BAZAAR_DESCRIPTION_LENGTH);
+      expect(formatMcpPaidToolDescription(entry).length).toBeLessThanOrEqual(
+        MAX_MCP_TOOL_DESCRIPTION_LENGTH,
+      );
       expect(entry.description).toMatch(/\bDo NOT use for\b/);
       expect(entry.description).toContain(WORLD_DISCLAIMER);
     }

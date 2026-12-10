@@ -7,14 +7,14 @@
 
 **ExactJSON — Live, deterministic x402 APIs for AI agents** (Model Context Protocol server).
 
-Give your AI live facts and exact math in ~2 KB JSON — **24 Base USDC pay-per-call endpoints (between `$0.005–$0.015`/call, `$0` ETH gas needed) + free `exactjson_health`** organized into 5 focused vertical packs (`<= 15` tools per pack for sharp LLM tool selection) with hard client-side spend caps (`MAX_PAYMENT_USD="$0.05"`, `MAX_SESSION_SPEND_USD="$1.00"`) and Pay-Only-On-Success guarantees:
+Give your AI live facts and exact math in ~2 KB JSON — **24 Base USDC pay-per-call endpoints (between `$0.005–$0.015`/call, `$0` ETH gas needed) + free `exactjson_health` & `exactjson_catalog` discovery tools** organized into 5 focused vertical packs (`<= 15` tools per pack for sharp LLM tool selection, with documented `outputSchema` contracts) with hard client-side spend caps (`MAX_PAYMENT_USD="$0.05"`, `MAX_SESSION_SPEND_USD="$1.00"`) and Pay-Only-On-Success guarantees:
 
-- **`markets` (default, 5 tools):** `https://exactjson.com/mcp` or `npx -y exactjson-mcp`
-- **`security` (6 tools):** `https://exactjson.com/mcp/security` or `npx -y exactjson-mcp --pack security`
-- **`world` (8 tools):** `https://exactjson.com/mcp/world` or `npx -y exactjson-mcp --pack world`
-- **`commerce` (6 tools):** `https://exactjson.com/mcp/commerce` or `npx -y exactjson-mcp --pack commerce`
-- **`research` (4 tools):** `https://exactjson.com/mcp/research` or `npx -y exactjson-mcp --pack research`
-- **`all` (25 tools):** `https://exactjson.com/mcp/all` or `npx -y exactjson-mcp --pack all`
+- **`markets` (default, 6 tools):** `https://exactjson.com/mcp` or `npx -y exactjson-mcp`
+- **`security` (7 tools):** `https://exactjson.com/mcp/security` or `npx -y exactjson-mcp --pack security`
+- **`world` (9 tools):** `https://exactjson.com/mcp/world` or `npx -y exactjson-mcp --pack world`
+- **`commerce` (7 tools):** `https://exactjson.com/mcp/commerce` or `npx -y exactjson-mcp --pack commerce`
+- **`research` (5 tools):** `https://exactjson.com/mcp/research` or `npx -y exactjson-mcp --pack research`
+- **`all` (26 tools):** `https://exactjson.com/mcp/all` or `npx -y exactjson-mcp --pack all`
 
 - **Quickstart & Website:** https://exactjson.com/setup · https://exactjson.com · https://exactjson.com/docs · https://exactjson.com/pricing
 - **Legal & Sources:** https://exactjson.com/terms · https://exactjson.com/privacy · https://exactjson.com/attributions
@@ -93,11 +93,12 @@ For local desktop hosts (Claude Desktop / Cursor / OpenClaw):
 - **Pay-Only-On-Success:** Unpaid probes (`402`), bad inputs (`400`/`404`), fail-closed upstream outages (`502`), and operator pauses (`503`) never settle payment.
 - **Stateless & PII-scrubbed server telemetry:** ExactJSON is stateless across `/mcp*` and `/v1/*` and never stores response JSON payloads, LLM prompts, cookies, or raw IPs. Unpaid `402`/`400` calls log zero raw query strings (auto-pruned in 7–30 days), sensitive inputs (`vat:<CC>`, `iban:<CC>`, street addresses, exact coordinates, free-text queries) are scrubbed, and only settled HTTP `200` calls retain minimal statutory fiscal metadata per Dutch `Art. 52(4)` AWR ([Privacy Policy](https://exactjson.com/privacy)).
 
-## Tools (25 Total Across All 5 Active Packs)
+## Tools (26 Total Across All 5 Active Packs)
 
 | Pack | Tool | Price (USDC) | Endpoint |
 | --- | --- | --- | --- |
 | All | `exactjson_health` | Free | `GET /health` |
+| All | `exactjson_catalog` | Free | In-memory catalog & pricing search |
 | `markets` | `exactjson_perps_snapshot` | `$0.005` | `GET /v1/perps/snapshot` |
 | `markets` | `exactjson_perps_screener` | `$0.01` | `GET /v1/perps/screener` |
 | `markets` | `exactjson_execution_quote_check` | `$0.01` | `GET /v1/execution/quote-check` |

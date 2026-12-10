@@ -32,7 +32,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/aviation/airport-delays",
     routeKey: "GET /v1/aviation/airport-delays",
     summary: "Global airport METAR/TAF 6h/12h trend, LLWS, SIGMET & U.S. FAA NAS status",
-    description: `Decode live airport METAR/TAF/SIGMET plus U.S. FAA NAS Ground Stops and Closures into flight category, 6h/12h TAF trend, LLWS, fog/icing indicators, and delay risk tier. Do NOT use for operational flight dispatch, country travel advisories (use exactjson_travel_destination_brief), or GNSS storms (use exactjson_space_weather_gnss). ${WORLD_DISCLAIMER}`,
+    description: `Decode airport METAR/TAF/SIGMET and FAA NAS Ground Stops/Closures for any IATA or ICAO code into flight category, 6h/12h trend, LLWS, and delay risk tier. Do NOT use for flight dispatch, site hazards (use exactjson_geo_hazard_brief), travel advisories (use exactjson_travel_destination_brief), or GNSS storms (use exactjson_space_weather_gnss). ${WORLD_DISCLAIMER}`,
     tags: ["world", "aviation", "airport", "metar", "taf", "faa"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -135,14 +135,38 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        airport: { type: "object" },
-        flight_category: { type: "string", enum: ["VFR", "MVFR", "IFR", "LIFR", "UNKNOWN"] },
-        delay_risk_score: { type: "integer", minimum: 0, maximum: 100 },
-        delay_risk_tier: { type: "string", enum: ["NORMAL", "MODERATE", "HIGH", "SEVERE"] },
-        flags: { type: "array", items: { type: "string" } },
-        weather: { type: "object" },
+        airport: {
+          type: "object",
+          description: "Resolved IATA/ICAO codes, airport name, country, and station coordinates.",
+        },
+        flight_category: {
+          type: "string",
+          enum: ["VFR", "MVFR", "IFR", "LIFR", "UNKNOWN"],
+          description: "Current aviation ceiling/visibility flight category.",
+        },
+        delay_risk_score: {
+          type: "integer",
+          minimum: 0,
+          maximum: 100,
+          description: "Deterministic airport delay risk score (0 = normal, 100 = severe disruption).",
+        },
+        delay_risk_tier: {
+          type: "string",
+          enum: ["NORMAL", "MODERATE", "HIGH", "SEVERE"],
+          description: "Categorical airport delay risk tier.",
+        },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable weather and FAA NAS disruption codes.",
+        },
+        weather: {
+          type: "object",
+          description: "Decoded live METAR temperature, wind/gusts, visibility, ceiling, fog/icing flags, and raw METAR/TAF.",
+        },
         forecast_taf: {
           type: "object",
+          description: "Parsed 6h/12h TAF trend, worst flight categories, peak wind gusts, and LLWS indicators.",
           required: [
             "available",
             "trend_6h",
@@ -154,30 +178,54 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
             "low_level_wind_shear_6h",
           ],
           properties: {
-            available: { type: "boolean" },
+            available: {
+              type: "boolean",
+              description: "Whether a current TAF forecast was available for this station.",
+            },
             trend_6h: {
               type: "string",
               enum: ["IMPROVING", "STABLE", "DETERIORATING", "UNKNOWN"],
+              description: "Expected 6-hour ceiling/visibility trend relative to current METAR.",
             },
             worst_category_6h: {
               type: ["string", "null"],
               enum: ["VFR", "MVFR", "IFR", "LIFR", "UNKNOWN", null],
+              description: "Worst forecasted flight category in the next 6 hours (null if no TAF).",
             },
             worst_category_12h: {
               type: ["string", "null"],
               enum: ["VFR", "MVFR", "IFR", "LIFR", "UNKNOWN", null],
+              description: "Worst forecasted flight category in the next 12 hours (null if no TAF).",
             },
             prob30_worst_category_6h: {
               type: ["string", "null"],
               enum: ["VFR", "MVFR", "IFR", "LIFR", "UNKNOWN", null],
+              description: "Worst PROB30 conditional flight category in the next 6 hours (null if none).",
             },
-            max_wind_gust_6h_kt: { type: ["number", "null"] },
-            severe_wx_6h: { type: "array", items: { type: "string" } },
-            low_level_wind_shear_6h: { type: "boolean" },
+            max_wind_gust_6h_kt: {
+              type: ["number", "null"],
+              description: "Maximum forecasted wind gust in knots over the next 6 hours (null if unforecast).",
+            },
+            severe_wx_6h: {
+              type: "array",
+              items: { type: "string" },
+              description: "Forecasted significant weather codes (thunderstorms, freezing rain, etc.) in next 6h.",
+            },
+            low_level_wind_shear_6h: {
+              type: "boolean",
+              description: "Whether low-level wind shear (LLWS) appears in the 6-hour TAF window.",
+            },
           },
         },
-        faa_nas: { type: "object" },
-        nearby_sigmets: { type: "array", items: { type: "object" } },
+        faa_nas: {
+          type: "object",
+          description: "U.S. FAA NAS ground stop, closure, and ground delay program status.",
+        },
+        nearby_sigmets: {
+          type: "array",
+          items: { type: "object" },
+          description: "Active regional aviation SIGMET advisories near the airport.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -190,7 +238,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/maritime/port-conditions",
     summary:
       "Global maritime port wave height, swell, current, wind gusts & U.S. NOAA tide/buoy telemetry",
-    description: `Decode live harbor-approach wave height, swell period, current speed, wind gusts, WMO Douglas sea state, and U.S. NOAA tide/buoy telemetry into descriptive sea and wind conditions. Do NOT use for maritime navigation clearance or airport delays (use exactjson_aviation_airport_delays). ${WORLD_DISCLAIMER}`,
+    description: `Decode harbor-approach wave height, swell period, currents, wind gusts, WMO sea state, and U.S. NOAA tide/buoy telemetry. Query by 5-letter UN/LOCODE port (returns 404 if unknown) or custom offshore lat+lon. Do NOT use for navigation clearance, airports (use exactjson_aviation_airport_delays), or land hazards (use exactjson_geo_hazard_brief). ${WORLD_DISCLAIMER}`,
     tags: ["world", "maritime", "ports", "shipping", "waves", "logistics"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -291,17 +339,43 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        port: { type: "object" },
+        port: {
+          type: "object",
+          description: "Resolved UN/LOCODE, port name, country, and harbor-approach coordinates.",
+        },
         sea_and_wind_condition: {
           type: "string",
           enum: ["CALM_TO_MODERATE", "ELEVATED_SWELL_OR_WIND", "HIGH_SEAS_OR_GALE"],
+          description: "Descriptive marine sea-state and wind regime summary.",
         },
-        port_risk_score: { type: "integer", minimum: 0, maximum: 100 },
-        risk_tier: { type: "string", enum: ["LOW", "MODERATE", "HIGH", "SEVERE"] },
-        flags: { type: "array", items: { type: "string" } },
-        sea_state: { type: "object" },
-        wind_and_visibility: { type: "object" },
-        us_noaa_harbor_telemetry: { type: ["object", "null"] },
+        port_risk_score: {
+          type: "integer",
+          minimum: 0,
+          maximum: 100,
+          description: "Deterministic harbor wave/wind severity score (0 = calm, 100 = severe).",
+        },
+        risk_tier: {
+          type: "string",
+          enum: ["LOW", "MODERATE", "HIGH", "SEVERE"],
+          description: "Categorical marine weather severity tier.",
+        },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable swell, gale, or fog warning codes.",
+        },
+        sea_state: {
+          type: "object",
+          description: "Significant/max 24h wave height, swell period, Douglas sea scale, currents, and SST.",
+        },
+        wind_and_visibility: {
+          type: "object",
+          description: "Sustained wind, gusts, Beaufort number, pressure, and fog fraction.",
+        },
+        us_noaa_harbor_telemetry: {
+          type: ["object", "null"],
+          description: "U.S. NOAA CO-OPS tide/water-level and NDBC buoy readings when available (null outside U.S.).",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -313,7 +387,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/space/weather-gnss",
     routeKey: "GET /v1/space/weather-gnss",
     summary: "NOAA SWPC geomagnetic, ionospheric GNSS, HF/SATCOM & LEO solar-flux conditions",
-    description: `Report live NOAA SWPC R/S/G space-weather scales, Kp forecast, solar wind Bz, and 10.7cm solar flux into descriptive GNSS, compass, HF/SATCOM disturbance levels and LEO drag regimes. Do NOT use for surface wind or solar PV site forecasts (use exactjson_solar_site_window). ${WORLD_DISCLAIMER}`,
+    description: `Report live NOAA SWPC R/S/G space-weather scales, Kp forecast, solar wind Bz, and 10.7cm solar flux into GNSS, compass, HF/SATCOM disturbance levels and LEO drag regimes. Pass optional lat to apply auroral (>=55°) or equatorial (<=20°) GNSS scintillation weighting. Do NOT use for surface wind/PV windows (use exactjson_solar_site_window). ${WORLD_DISCLAIMER}`,
     tags: ["world", "space-weather", "gnss", "gps", "satellite"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -395,14 +469,42 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        latitude_context: { type: "object" },
-        disturbance_levels: { type: "object" },
-        risk_score: { type: "integer", minimum: 0, maximum: 100 },
-        flags: { type: "array", items: { type: "string" } },
-        noaa_scales: { type: "object" },
-        geomagnetic_and_solar_wind: { type: "object" },
-        thermosphere_drag: { type: "object" },
-        recent_alerts: { type: "array", items: { type: "object" } },
+        latitude_context: {
+          type: "object",
+          description: "Applied target latitude and magnetic zone (AURORAL, MID_LATITUDE, or EQUATORIAL).",
+        },
+        disturbance_levels: {
+          type: "object",
+          description: "Descriptive impact tiers for RTK GNSS, compass, HF comms, SATCOM, and LEO drag.",
+        },
+        risk_score: {
+          type: "integer",
+          minimum: 0,
+          maximum: 100,
+          description: "Composite space-weather disturbance score (0 = quiet, 100 = extreme storm).",
+        },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable geomagnetic, radio blackout, or scintillation warning codes.",
+        },
+        noaa_scales: {
+          type: "object",
+          description: "Current NOAA R/S/G scale integers and 24-hour storm probabilities.",
+        },
+        geomagnetic_and_solar_wind: {
+          type: "object",
+          description: "Current/24h-max Kp index, solar wind speed, and IMF Bt/Bz telemetry.",
+        },
+        thermosphere_drag: {
+          type: "object",
+          description: "Observed 10.7cm solar radio flux (F10.7 SFU) governing LEO atmospheric drag.",
+        },
+        recent_alerts: {
+          type: "array",
+          items: { type: "object" },
+          description: "Recent NOAA SWPC alert bulletins.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -414,7 +516,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/geo/hazard-brief",
     routeKey: "GET /v1/geo/hazard-brief",
     summary: "Worldwide physical hazard & site brief (GDACS, USGS, NASA EONET, MET Norway, EPA TRI)",
-    description: `Generate a multi-agency physical hazard brief for coordinates, an IATA airport, or a U.S. street address: UN/EU GDACS alerts, USGS earthquakes, NASA EONET wildfires/storms, MET Norway weather, and U.S. EPA TRI chemical facilities. Do NOT use for diplomatic travel advisories (use exactjson_travel_destination_brief). ${WORLD_DISCLAIMER}`,
+    description: `Build a site physical hazard brief (GDACS, USGS seismic, NASA EONET, MET Norway, EPA TRI) via lat+lon (+ optional zip), iata, or U.S. address within radius_km. Do NOT use for travel advisories (use exactjson_travel_destination_brief), airport delays (use exactjson_aviation_airport_delays), or port waves (use exactjson_maritime_port_conditions). ${WORLD_DISCLAIMER}`,
     tags: ["world", "hazards", "earthquake", "wildfire", "weather", "underwriting"],
     priceAmount: "0.015",
     priceFormatted: "$0.015",
@@ -545,15 +647,48 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        location: { type: "object" },
-        hazard_score: { type: "integer", minimum: 0, maximum: 100 },
-        hazard_tier: { type: "string", enum: ["LOW", "MODERATE", "ELEVATED", "CRITICAL"] },
-        flags: { type: "array", items: { type: "string" } },
-        gdacs_alerts: { type: "array", items: { type: "object" } },
-        seismic_30d: { type: "object" },
-        eonet_open_events: { type: "array", items: { type: "object" } },
-        weather_24h: { type: "object" },
-        epa_tri: { type: "object" },
+        location: {
+          type: "object",
+          description: "Resolved location mode, coordinates, search radius_km, and U.S. ZIP if applicable.",
+        },
+        hazard_score: {
+          type: "integer",
+          minimum: 0,
+          maximum: 100,
+          description: "Composite site physical hazard score (0 = quiet, 100 = critical active hazard).",
+        },
+        hazard_tier: {
+          type: "string",
+          enum: ["LOW", "MODERATE", "ELEVATED", "CRITICAL"],
+          description: "Categorical site physical hazard severity tier.",
+        },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable active disaster, seismic, weather, or EPA TRI facility flags.",
+        },
+        gdacs_alerts: {
+          type: "array",
+          items: { type: "object" },
+          description: "Active UN/EU GDACS alerts intersecting the search radius.",
+        },
+        seismic_30d: {
+          type: "object",
+          description: "30-day USGS M2.5+/M4.5+ earthquake counts and strongest nearby seismic event.",
+        },
+        eonet_open_events: {
+          type: "array",
+          items: { type: "object" },
+          description: "Open NASA EONET wildfire, volcano, and severe-storm events within radius_km.",
+        },
+        weather_24h: {
+          type: "object",
+          description: "Current MET Norway temperature, wind, 24h peak wind, and 24h precipitation.",
+        },
+        epa_tri: {
+          type: "object",
+          description: "U.S. EPA TRI chemical-release facility counts and sample records for the ZIP.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -565,7 +700,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/travel/destination-brief",
     routeKey: "GET /v1/travel/destination-brief",
     summary: "Global travel advisory, entry/health highlights & active regional GDACS disasters",
-    description: `Compress GOV.UK FCDO foreign travel advisories and UN/EU GDACS active regional disasters into a deterministic country advisory, entry, and disruption brief (excludes domestic UK GB). Do NOT use for live airport runway/METAR delays (use exactjson_aviation_airport_delays). ${WORLD_DISCLAIMER}`,
+    description: `Compress GOV.UK FCDO foreign travel advisories and UN/EU GDACS active regional disasters into a country entry, security, and health brief (pass ISO-2/3 or English name; domestic UK GB returns 404). Do NOT use for coordinate site hazards (use exactjson_geo_hazard_brief) or airport delays (use exactjson_aviation_airport_delays). ${WORLD_DISCLAIMER}`,
     tags: ["world", "travel", "safety", "advisory", "gdacs"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -637,7 +772,10 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        country: { type: "object" },
+        country: {
+          type: "object",
+          description: "Normalized country codes, name, region, currency, calling code, and driving side.",
+        },
         advisory_level: {
           type: "string",
           enum: [
@@ -647,11 +785,28 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
             "AVOID_NON_ESSENTIAL",
             "DO_NOT_TRAVEL",
           ],
+          description: "Normalized GOV.UK FCDO foreign travel advisory tier.",
         },
-        risk_score: { type: "integer", minimum: 0, maximum: 100 },
-        flags: { type: "array", items: { type: "string" } },
-        fcdo_advisory: { type: "object" },
-        active_gdacs_disasters: { type: "array", items: { type: "object" } },
+        risk_score: {
+          type: "integer",
+          minimum: 0,
+          maximum: 100,
+          description: "Composite travel disruption score combining FCDO advisory tier and GDACS alerts.",
+        },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable travel warning and regional disaster codes.",
+        },
+        fcdo_advisory: {
+          type: "object",
+          description: "Distilled FCDO entry, security, health, and insurance highlights with official URL.",
+        },
+        active_gdacs_disasters: {
+          type: "array",
+          items: { type: "object" },
+          description: "Active UN/EU GDACS natural disaster alerts affecting the destination country.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -663,7 +818,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/solar/site-window",
     routeKey: "GET /v1/solar/site-window",
     summary: "NASA POWER PV climatology & 7d yield, 1h-sliced wind/daylight windows & UTC twilight",
-    description: `Compute NASA POWER PV climatology, daytime-weighted 7-day PV yield, 1h-sliced favorable wind/daylight/temperature weather windows (MET Norway), and exact UTC civil twilight. Do NOT use for GNSS/geomagnetic storm checks (use exactjson_space_weather_gnss). ${WORLD_DISCLAIMER}`,
+    description: `Compute NASA POWER PV climatology, 7d yield, UTC twilight, and 1h-sliced MET Norway weather windows. Locate via lat+lon or iata; filter windows with max_wind_ms, min_temp_c, and daylight_only. Do NOT use for GNSS storms (use exactjson_space_weather_gnss) or European grid carbon (use exactjson_energy_grid_carbon). ${WORLD_DISCLAIMER}`,
     tags: ["world", "solar", "wind", "agriculture", "twilight"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -818,11 +973,21 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        site: { type: "object" },
-        twilight_and_daylight: { type: "object" },
-        solar_pv_climatology: { type: "object" },
+        site: {
+          type: "object",
+          description: "Resolved coordinates, optional IATA shortcut, and target UTC date.",
+        },
+        twilight_and_daylight: {
+          type: "object",
+          description: "Exact UTC civil dawn/dusk, sunrise/sunset, solar noon, and daylight duration.",
+        },
+        solar_pv_climatology: {
+          type: "object",
+          description: "NASA POWER monthly/annual GHI irradiance and estimated annual PV yield (kWh/kWp).",
+        },
         solar_pv_forecast_7d: {
           type: "object",
+          description: "Daytime cloud-adjusted 7-day solar PV yield forecast.",
           required: [
             "forecast_month",
             "clear_sky_ghi_kwh_m2_day",
@@ -830,13 +995,28 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
             "estimated_daily_yield_kwh_per_kwp",
           ],
           properties: {
-            forecast_month: { type: "string" },
-            clear_sky_ghi_kwh_m2_day: { type: ["number", "null"] },
-            daytime_avg_cloud_pct: { type: ["number", "null"] },
-            estimated_daily_yield_kwh_per_kwp: { type: ["number", "null"] },
+            forecast_month: {
+              type: "string",
+              description: "Three-letter UTC month abbreviation for the forecast window.",
+            },
+            clear_sky_ghi_kwh_m2_day: {
+              type: ["number", "null"],
+              description: "NASA POWER clear-sky global horizontal irradiance (kWh/m²/day; null if unavailable).",
+            },
+            daytime_avg_cloud_pct: {
+              type: ["number", "null"],
+              description: "Daytime-weighted mean cloud cover percentage over the next 7 days.",
+            },
+            estimated_daily_yield_kwh_per_kwp: {
+              type: ["number", "null"],
+              description: "Estimated cloud-adjusted daily PV yield (kWh per kWp installed).",
+            },
           },
         },
-        operating_window_7d: { type: "object" },
+        operating_window_7d: {
+          type: "object",
+          description: "Favorable hourly counts and contiguous 7-day weather windows matching wind/temp/daylight filters.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -849,7 +1029,7 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/energy/grid-carbon",
     summary:
       "Live 27-country European electricity grid renewable share & optimal upcoming compute window",
-    description: `Check live 27-country European electricity grid renewable generation share via Fraunhofer ISE Energy-Charts (CC BY 4.0) and identify the highest-renewable upcoming compute window. Do NOT use for solar PV site sizing (use exactjson_solar_site_window). ${WORLD_DISCLAIMER}`,
+    description: `Check live 27-country European electricity grid renewable share via Fraunhofer ISE Energy-Charts and schedule low-carbon compute by finding the highest-renewable upcoming window across duration_hours (1-12, default 2). Do NOT use for site solar PV sizing or wind windows (use exactjson_solar_site_window). ${WORLD_DISCLAIMER}`,
     tags: ["world", "energy", "carbon", "grid", "renewables", "compute"],
     priceAmount: "0.005",
     priceFormatted: "$0.005",
@@ -927,18 +1107,33 @@ export const WORLD_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        grid: { type: "object" },
+        grid: {
+          type: "object",
+          description: "Resolved European bidding-zone ISO-2 code, region name, and telemetry resolution.",
+        },
         carbon_tier: {
           type: "string",
           enum: ["LOW_CARBON_GREEN", "MODERATE", "HIGH_CARBON"],
+          description: "Current grid renewable-share tier.",
         },
         window_comparison: {
           type: "string",
           enum: ["CURRENT_WINDOW_OPTIMAL", "HIGHER_RENEWABLE_WINDOW_UPCOMING"],
+          description: "Whether running now is optimal or an upcoming window has a higher renewable share.",
         },
-        flags: { type: "array", items: { type: "string" } },
-        current: { type: "object" },
-        optimal_window: { type: "object" },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable scheduling and renewable-share flags.",
+        },
+        current: {
+          type: "object",
+          description: "Current live renewable generation share percentage and official index label.",
+        },
+        optimal_window: {
+          type: "object",
+          description: "Best upcoming contiguous window start/end UTC, wait_minutes, and expected renewable-share gain.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },

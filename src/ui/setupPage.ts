@@ -217,7 +217,7 @@ export function renderSetupHtml(
       <div class="grid-2">
         <div class="spec-cell surface">
           <h3>Smoke-test before spending</h3>
-          <p>Run <code>exactjson_health</code> ($0.00) in MCP, or run <code>curl -i</code> against any <code>/v1/*</code> route to inspect the live <code>PAYMENT-REQUIRED</code> quote before settling a paid call.</p>
+          <p>Run <code>exactjson_health</code> or <code>exactjson_catalog</code> ($0.00) in MCP, or run <code>curl -i</code> against any <code>/v1/*</code> route to inspect the live <code>PAYMENT-REQUIRED</code> quote before settling a paid call.</p>
           <div class="callout-box ok">
             <strong>Non-200 never settles:</strong> Invalid inputs (<code>400</code>), missing targets (<code>404</code>), fail-closed outages (<code>502</code>), and pauses (<code>503</code>) always charge <strong>$0.00</strong>.
           </div>
@@ -277,7 +277,7 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     const meta = HUMAN_PACK_META[pack.id];
     const count = getPackEndpoints([pack.id]).length;
     const stdioCmd = `npx ${meta.stdioArgs.join(" ")}`;
-    return `- **${meta.label}** (${count} paid + 1 free tool — ${meta.plainTitle}): Local \`${stdioCmd}\` | Remote \`${baseUrl}${meta.mcpRemotePath}\``;
+    return `- **${meta.label}** (${count} paid + 2 free tools — ${meta.plainTitle}): Local \`${stdioCmd}\` | Remote \`${baseUrl}${meta.mcpRemotePath}\``;
   });
 
   const lines = [
@@ -289,7 +289,7 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     "",
     "### MCP Packs (Single packs <= 15 tools give sharpest tool selection)",
     ...packLines,
-    `- **All packs** (${CATALOG.length} paid + 1 free tool): Local \`npx -y exactjson-mcp --pack all\` | Remote \`${baseUrl}/mcp/all\``,
+    `- **All packs** (${CATALOG.length} paid + 2 free tools): Local \`npx -y exactjson-mcp --pack all\` | Remote \`${baseUrl}/mcp/all\``,
     "",
     `Prefer zero exported private keys? Pair with Coinbase Wallet MCP (${WALLET_LINKS.walletMcpDocs} — endpoint \`${WALLET_LINKS.walletMcpEndpoint}\`) or AgentCash (${WALLET_LINKS.agentCash} — \`npx agentcash@latest fetch\`) to pay \`/v1/*\` routes directly. Point directly to \`${baseUrl}/mcp\` (or \`${baseUrl}/mcp/<pack>\` / \`${baseUrl}/mcp/all\`) from any x402-native MCP client — no local bridge needed.`,
     "",
@@ -335,7 +335,7 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     `- **Funding references:** Base Docs (${WALLET_LINKS.baseDocs}) · x402 (${WALLET_LINKS.x402}).`,
     "",
     "## Step 3 — Verify Live",
-    "- Run `exactjson_health` ($0.00) in MCP or probe any `/v1/*` route with `curl -i` to inspect `PAYMENT-REQUIRED`.",
+    "- Run `exactjson_health` or `exactjson_catalog` ($0.00) in MCP or probe any `/v1/*` route with `curl -i` to inspect `PAYMENT-REQUIRED`.",
     '- Keep `MAX_PAYMENT_USD="$0.05"` per call and `MAX_SESSION_SPEND_USD="$1.00"` per session in `exactjson-mcp` (or `maxAmountPerPayment: "$0.05"` / `max_amount_per_payment: "$0.05"` in the SDKs) enforced client-side.',
     "- **Pay-only-on-success:** HTTP `200` with `PAYMENT-RESPONSE` settles $0.005–$0.015; `400`, `404`, `502`, and `503` always cost **$0.00**.",
     `- **Stateless & PII-scrubbed:** ExactJSON never stores response payloads, prompts, cookies, or raw IPs; unpaid \`402\`/\`400\` calls log zero raw query strings (auto-pruned in 7–30 days), sensitive query targets (\`vat:<CC>\`, \`iban:<CC>\`, street addresses, exact coordinates, free-text queries) are scrubbed, and only settled HTTP \`200\` calls retain minimal statutory fiscal metadata per Dutch bookkeeping law (${baseUrl}/privacy).`,

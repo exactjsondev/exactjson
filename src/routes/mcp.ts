@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import {
   CATALOG,
   type EndpointCatalogEntry,
+  type EndpointInputSchema,
   getActivePacks,
   getPackEndpoints,
   PACK_IDS,
@@ -16,7 +17,13 @@ import {
   extractPaymentResponse,
   hasPaymentSignatureHeader,
 } from "../lib/headers";
-import { buildMcpInstructions, buildMcpTools, resolveMcpToolEndpoint } from "../lib/mcpTools";
+import {
+  buildMcpInstructions,
+  buildMcpTools,
+  CATALOG_TOOL_INPUT_SCHEMA,
+  queryMcpCatalog,
+  resolveMcpToolEndpoint,
+} from "../lib/mcpTools";
 import {
   applyHtmlSecurityHeaders,
   readJsonBodyWithLimit,
@@ -219,8 +226,8 @@ function resolveRequestPackContext(
   };
 }
 
-function validateMcpToolArguments(
-  entry: EndpointCatalogEntry,
+function validateMcpInputSchema(
+  inputSchema: EndpointInputSchema,
   args: Record<string, unknown>,
 ): { ok: true } | { ok: false; message: string } {
   for (const [key, val] of Object.entries(args)) {
@@ -233,7 +240,7 @@ function validateMcpToolArguments(
     }
   }
 
-  for (const reqKey of entry.inputSchema.required ?? []) {
+  for (const reqKey of inputSchema.required ?? []) {
     const val = args[reqKey];
     if (val === undefined || val === null || (typeof val === "string" && val.trim().length === 0)) {
       return {
@@ -243,7 +250,7 @@ function validateMcpToolArguments(
     }
   }
 
-  for (const [key, prop] of Object.entries(entry.inputSchema.properties)) {
+  for (const [key, prop] of Object.entries(inputSchema.properties)) {
     const val = args[key];
     if (val === undefined || val === null || (typeof val === "string" && val.trim().length === 0)) {
       continue;
@@ -661,7 +668,39 @@ export function createMcpHandler(
       }
 
       const normalizedArgs = rawArgs ?? {};
-      const argCheck = validateMcpToolArguments(target.entry, normalizedArgs);
+
+      if (target.kind === "catalog") {
+        const catalogArgCheck = validateMcpInputSchema(CATALOG_TOOL_INPUT_SCHEMA, normalizedArgs);
+        if (!catalogArgCheck.ok) {
+          return jsonRpcErrorResponse(
+            c,
+            200,
+            rpcId,
+            -32602,
+            catalogArgCheck.message,
+            defaultVersion,
+          );
+        }
+        const catalogResult = queryMcpCatalog(normalizedArgs, {
+          baseUrl: resolveBaseUrl(c),
+          network: c.env.X402_NETWORK || "eip155:8453",
+          activePacks: packCtx.packs,
+          isAll: packCtx.isAll,
+          catalogEntries,
+        });
+        return jsonRpcResultResponse(
+          c,
+          rpcId,
+          {
+            isError: false,
+            content: [{ type: "text", text: JSON.stringify(catalogResult) }],
+            structuredContent: catalogResult,
+          },
+          defaultVersion,
+        );
+      }
+
+      const argCheck = validateMcpInputSchema(target.entry.inputSchema, normalizedArgs);
       if (!argCheck.ok) {
         return jsonRpcErrorResponse(c, 200, rpcId, -32602, argCheck.message, defaultVersion);
       }
@@ -712,7 +751,7 @@ export function createMcpHandler(
 
     if (c.req.method === "GET" && prefersHtml(c.req.header("accept"))) {
       applyHtmlSecurityHeaders(c);
-      const toolCount = 1 + getPackEndpoints(packCtx.packs, catalogEntries).length;
+      const toolCount = 2 + getPackEndpoints(packCtx.packs, catalogEntries).length;
       return c.html(
         renderMcpGuideHtml(
           resolveBaseUrl(c),

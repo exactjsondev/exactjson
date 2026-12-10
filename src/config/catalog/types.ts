@@ -1,5 +1,5 @@
 export const SERVICE_NAME = "ExactJSON" as const;
-export const SERVICE_VERSION = "2.0.2" as const;
+export const SERVICE_VERSION = "2.0.3" as const;
 export const USER_AGENT =
   "ExactJSON/2.0 (+https://exactjson.com; mailto:hello@exactjson.com)" as const;
 export const DISCLAIMER =
@@ -7,6 +7,7 @@ export const DISCLAIMER =
 
 export const MAX_ROUTE_DESCRIPTION_LENGTH = 480;
 export const MAX_BAZAAR_DESCRIPTION_LENGTH = 500;
+export const MAX_MCP_TOOL_DESCRIPTION_LENGTH = 700;
 export const MAX_MCP_TOOLS_PER_PACK = 15;
 
 export const PACK_IDS = ["markets", "security", "world", "commerce", "research"] as const;
@@ -129,12 +130,27 @@ export function buildMetadataOutputSchema(
 ): Record<string, unknown> {
   return {
     type: "object",
+    description: "Source provenance, fetch timestamp, open-data attributions, and scope disclaimer.",
     required: ["fetched_at", "sources", "attributions", "disclaimer", ...extraRequired],
     properties: {
-      fetched_at: { type: "string" },
-      sources: { type: "array", items: { type: "string" } },
-      attributions: { type: "array", items: { type: "string" } },
-      disclaimer: { type: "string" },
+      fetched_at: {
+        type: "string",
+        description: "UTC ISO-8601 timestamp when ExactJSON assembled the response.",
+      },
+      sources: {
+        type: "array",
+        items: { type: "string" },
+        description: "Upstream primary-source identifiers queried for this result.",
+      },
+      attributions: {
+        type: "array",
+        items: { type: "string" },
+        description: "Applicable open-data licenses and mandatory upstream attribution notices.",
+      },
+      disclaimer: {
+        type: "string",
+        description: "Informational-use boundary and non-advisory disclaimer for this pack.",
+      },
       ...extraProperties,
     },
   };

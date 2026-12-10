@@ -1,6 +1,6 @@
 {
   "name": "exactjson-mcp",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "mcpName": "io.github.exactjsondev/exactjson",
   "description": "ExactJSON — Live, deterministic x402 APIs for AI agents: 24 pay-per-call Base USDC endpoints across markets, security, world, commerce, and research.",
   "license": "MIT",

@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   COMMERCE_PACK,
   MAX_BAZAAR_DESCRIPTION_LENGTH,
+  MAX_MCP_TOOL_DESCRIPTION_LENGTH,
   MAX_MCP_TOOLS_PER_PACK,
   SERVICE_VERSION,
   getPackEndpoints,
 } from "../src/config/catalog";
 import { COMMERCE_CATALOG, COMMERCE_DISCLAIMER } from "../src/config/catalog/commerce";
+import { formatMcpPaidToolDescription } from "../src/lib/mcpTools";
 import {
   parseCompanyVerifyInput,
   parseSafetyRecallInput,
@@ -18,11 +20,11 @@ import {
 } from "../src/packs/commerce/validation";
 
 describe("commerce pack — catalog contract, ISO financial checksums, and input validation", () => {
-  it("defines 5 commerce endpoints at v2.0.2 within MCP tool-per-pack and Bazaar 500-char limits", () => {
-    expect(SERVICE_VERSION).toBe("2.0.2");
+  it("defines 5 commerce endpoints at v2.0.3 within MCP tool-per-pack, Bazaar 500-char, and MCP 700-char limits", () => {
+    expect(SERVICE_VERSION).toBe("2.0.3");
     expect(COMMERCE_CATALOG.length).toBe(5);
-    expect(1 + getPackEndpoints(["commerce"]).length).toBe(6);
-    expect(1 + getPackEndpoints(["commerce"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
+    expect(2 + getPackEndpoints(["commerce"]).length).toBe(7);
+    expect(2 + getPackEndpoints(["commerce"]).length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
     expect(COMMERCE_PACK.mcpPath).toBe("/mcp/commerce");
 
     expect(COMMERCE_CATALOG.map((e) => e.routeKey)).toEqual([
@@ -41,8 +43,10 @@ describe("commerce pack — catalog contract, ISO financial checksums, and input
     ]);
 
     for (const entry of COMMERCE_CATALOG) {
-      const mcpDesc = `Paid (${entry.priceFormatted} USDC): ${entry.description}`;
-      expect(mcpDesc.length).toBeLessThanOrEqual(MAX_BAZAAR_DESCRIPTION_LENGTH);
+      expect(entry.description.length).toBeLessThanOrEqual(MAX_BAZAAR_DESCRIPTION_LENGTH);
+      expect(formatMcpPaidToolDescription(entry).length).toBeLessThanOrEqual(
+        MAX_MCP_TOOL_DESCRIPTION_LENGTH,
+      );
       expect(entry.description).toMatch(/\bDo NOT use for\b/);
       expect(entry.description).toContain(COMMERCE_DISCLAIMER);
     }

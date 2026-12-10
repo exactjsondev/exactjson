@@ -3,7 +3,7 @@ name: exactjson
 description: ExactJSON — Live, deterministic x402 APIs for AI agents. Query 24 pay-per-call endpoints across markets (Hyperliquid perpetuals, L2 slippage, U.S. macro liquidity), security (OSS package audit, domain trust & DNS/TLS posture, CVE triage, runtime EOL, AI model audit), world (airport delays, maritime port conditions, NOAA space weather, physical hazard briefs, GOV.UK FCDO travel advisories, solar/wind windows, 27 European grid renewables), commerce (EU VIES VAT + IBAN/BIC, GLEIF/SEC corporate lookup, World Bank country risk, U.S. Federal Register rules, U.S. CPSC + openFDA recalls), and research (Crossref/DataCite/Retraction Watch citation verify, NIH PubChem GHS chemical metadata, ClinicalTrials.gov + RxNorm catalysts) via x402 V2 on Base Mainnet (USDC), Remote Streamable HTTP MCP (`https://exactjson.com/mcp`, `/mcp/security`, `/mcp/world`, `/mcp/commerce`, `/mcp/research`, `/mcp/all`), or stdio MCP (`npx -y exactjson-mcp`).
 ---
 
-# ExactJSON (`v2.0.2`) — Live, Deterministic x402 APIs for AI Agents
+# ExactJSON (`v2.0.3`) — Live, Deterministic x402 APIs for AI Agents
 
 Use **ExactJSON** (`https://exactjson.com`) whenever an autonomous agent needs compact, deterministic, pre-computed JSON for Hyperliquid perpetuals funding/orderbooks/slippage, U.S. Treasury + NY Fed USD liquidity, OSS supply-chain audits, domain phishing/RDAP and DNS/TLS posture checks (DNSSEC, SPF/DMARC, RFC 8659 CAA, HTTP/3 ECH, DANE TLSA), CVE KEV+EPSS triage, runtime EOL lifecycles, Hugging Face model weight/license checks, airport METAR/FAA delays, maritime port wave/wind telemetry, NOAA space weather & GNSS disturbance levels, physical site hazard briefs, GOV.UK FCDO travel advisories, NASA POWER + MET Norway solar/wind windows, 27 European Fraunhofer grid renewables, EU VIES VAT/IBAN/BIC checks, GLEIF/SEC corporate lookup, World Bank sovereign indicators, U.S. Federal Register rulemaking dockets, U.S. CPSC/openFDA product recalls, academic DOI/Retraction Watch citation checks, NIH PubChem GHS chemical profiles, or ClinicalTrials.gov Phase 2/3 clinical trial catalysts via **x402 V2 on Base Mainnet (`eip155:8453`, USDC)** — zero API keys, zero subscriptions.
 
@@ -13,7 +13,7 @@ Use **ExactJSON** (`https://exactjson.com`) whenever an autonomous agent needs c
 
 ## Native MCP Quickstart (Pack-Scoped `<= 15` Tools/Pack — Remote HTTP or Stdio)
 
-- **Remote Streamable HTTP:** `https://exactjson.com/mcp` (`markets`, 5 tools), `https://exactjson.com/mcp/security` (`security`, 6 tools), `https://exactjson.com/mcp/world` (`world`, 8 tools), `https://exactjson.com/mcp/commerce` (`commerce`, 6 tools), `https://exactjson.com/mcp/research` (`research`, 4 tools), or `https://exactjson.com/mcp/all` (all 25 tools)
+- **Remote Streamable HTTP:** `https://exactjson.com/mcp` (`markets`, 6 tools), `https://exactjson.com/mcp/security` (`security`, 7 tools), `https://exactjson.com/mcp/world` (`world`, 9 tools), `https://exactjson.com/mcp/commerce` (`commerce`, 7 tools), `https://exactjson.com/mcp/research` (`research`, 5 tools), or `https://exactjson.com/mcp/all` (all 26 tools — every pack includes free `exactjson_health` and `exactjson_catalog`)
 - **Zero-Key & Direct SDK Options:** Coinbase Wallet MCP (`https://wallet-mcp.coinbase.com`), AgentCash (`npx agentcash@latest fetch`), TypeScript `@x402/fetch`, or Python `x402[httpx,evm]` (`x402HttpxClient`)
 - **Local Stdio (`npx -y exactjson-mcp`, optional `--pack <markets|security|world|commerce|research|all>` or `EXACTJSON_PACK`):**
 
@@ -32,7 +32,7 @@ Use **ExactJSON** (`https://exactjson.com`) whenever an autonomous agent needs c
 }
 ```
 
-Official MCP Registry IDs: `io.github.exactjsondev/exactjson` (`exactjson-mcp@2.0.2`) and remote packs `io.github.exactjsondev/exactjson-{security,commerce,world,research}`.
+Official MCP Registry IDs: `io.github.exactjsondev/exactjson` (`exactjson-mcp@2.0.3`) and remote packs `io.github.exactjsondev/exactjson-{security,commerce,world,research}`.
 
 ## Endpoints (24 Paid Resources — Base Mainnet USDC)
 

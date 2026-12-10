@@ -33,7 +33,7 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/science/citation-verify",
     summary:
       "Academic DOI, arXiv preprint & bibliographic citation hallucination, retraction & metadata check",
-    description: `Verify academic DOIs, arXiv preprints, and bibliographic citations via Crossref Polite Pool, DataCite, and embedded Retraction Watch updates: existence, retractions, expressions of concern, citation counts, and title/author/year mismatch flags. Do NOT use for full-text paper scraping or clinical trials (use exactjson_bio_drug_trial_brief). ${RESEARCH_DISCLAIMER}`,
+    description: `Verify academic DOIs, arXiv IDs, or bibliographic citations via Crossref, DataCite, and Retraction Watch. Supply doi (or query when DOI is unknown) plus optional expected_title/expected_author/expected_year to flag swapped-DOI hallucinations and retractions. Do NOT use for full-text scraping or trials (use exactjson_bio_drug_trial_brief). ${RESEARCH_DISCLAIMER}`,
     tags: ["research", "science", "citations", "doi", "arxiv", "retractions"],
     priceAmount: "0.005",
     priceFormatted: "$0.005",
@@ -153,8 +153,14 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        query: { type: "object" },
-        exists: { type: "boolean" },
+        query: {
+          type: "object",
+          description: "Echoed lookup mode (doi or query) and optional expected title/author/year checks.",
+        },
+        exists: {
+          type: "boolean",
+          description: "Whether a matching registered DOI or preprint record was confirmed.",
+        },
         verdict: {
           type: "string",
           enum: [
@@ -165,11 +171,25 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
             "LOW_CONFIDENCE_QUERY_MATCH",
             "NOT_FOUND",
           ],
+          description: "Deterministic citation existence, retraction, and metadata-alignment verdict.",
         },
-        integrity: { type: "object" },
-        metadata_check: { type: "object" },
-        work: { type: ["object", "null"] },
-        flags: { type: "array", items: { type: "string" } },
+        integrity: {
+          type: "object",
+          description: "Retraction, expression-of-concern, correction flags, and Retraction Watch updates.",
+        },
+        metadata_check: {
+          type: "object",
+          description: "Cross-check alignment results comparing expected title, author, and year against the registry.",
+        },
+        work: {
+          type: ["object", "null"],
+          description: "Canonical DOI, title, journal, publisher, year, authors, citation count, and license (null if not found).",
+        },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable integrity and mismatch warning codes.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -182,7 +202,7 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/chem/hazard-profile",
     summary:
       "NIH PubChem & ECHA GHS chemical hazard pictograms, H/P-statements, CAS RN & CMR flags",
-    description: `Distill NIH PubChem compound properties and ECHA GHS hazard classifications, signal words, H/P-codes, pictograms, and CAS Registry Numbers into structured chemical metadata. Always consult the official Safety Data Sheet (SDS). Do NOT use for consumer product recalls (use exactjson_consumer_safety_recall) or clinical trials (use exactjson_bio_drug_trial_brief). ${RESEARCH_DISCLAIMER}`,
+    description: `Distill NIH PubChem properties and ECHA GHS hazards (signal word, H/P-codes, pictograms, CMR flags, hazard_tier) by chemical name, checksum-validated CAS RN, PubChem CID, or InChIKey (always consult official SDS). Do NOT use for consumer recalls (use exactjson_consumer_safety_recall) or clinical trials (use exactjson_bio_drug_trial_brief). ${RESEARCH_DISCLAIMER}`,
     tags: ["research", "chemistry", "pubchem", "ghs", "cas"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -272,14 +292,28 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        compound: { type: "object" },
+        compound: {
+          type: "object",
+          description: "PubChem CID, IUPAC/common name, CAS RN, formula, molecular weight, SMILES, and InChIKey.",
+        },
         hazard_tier: {
           type: "string",
           enum: ["EXTREME", "HIGH", "MODERATE", "LOW", "UNCLASSIFIED"],
+          description: "Categorical GHS chemical hazard severity tier.",
         },
-        ghs: { type: "object" },
-        regulatory_flags: { type: "object" },
-        flags: { type: "array", items: { type: "string" } },
+        ghs: {
+          type: "object",
+          description: "ECHA GHS signal word, pictograms, H-hazard statements, P-codes, and report summary.",
+        },
+        regulatory_flags: {
+          type: "object",
+          description: "Boolean indicators for CMR, acute toxicity, flammability, oxidizer, corrosive, and environmental hazards.",
+        },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable chemical hazard alert codes.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -292,7 +326,7 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/bio/drug-trial-brief",
     summary:
       "ClinicalTrials.gov Phase 2/3 primary completion milestones & NIH RxNav/RxNorm drug brief",
-    description: `Track active Phase 2/3 clinical trial completion milestones, sponsors, enrollment, and endpoints via ClinicalTrials.gov v2 paired with NIH RxNorm ingredients and FDA EPC classes. Do NOT use for clinical/prescribing decisions, recalls (use exactjson_consumer_safety_recall), or DOI checks (use exactjson_science_citation_verify). ${RESEARCH_DISCLAIMER}`,
+    description: `Track active clinical trial milestones via ClinicalTrials.gov v2 + NIH RxNorm ingredients/EPC classes. Supply drug, nct, or condition (defaults to PHASE2_3, sorted by nearest primary completion up to limit). Do NOT use for prescribing decisions, recalls (use exactjson_consumer_safety_recall), or DOIs (use exactjson_science_citation_verify). ${RESEARCH_DISCLAIMER}`,
     tags: ["research", "biotech", "clinical-trials", "rxnorm", "pharma"],
     priceAmount: "0.015",
     priceFormatted: "$0.015",
@@ -417,15 +451,38 @@ export const RESEARCH_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        query: { type: "object" },
-        drug_normalization: { type: ["object", "null"] },
-        pipeline_summary: { type: "object" },
-        upcoming_catalysts: { type: "array", items: { type: "object" } },
-        flags: { type: "array", items: { type: "string" } },
+        query: {
+          type: "object",
+          description: "Echoed drug, NCT ID, condition, phase scope, and trial result limit.",
+        },
+        drug_normalization: {
+          type: ["object", "null"],
+          description: "NIH RxNav/RxNorm RxCUI, preferred name, brand names, and pharmacologic classes (null if omitted/unmatched).",
+        },
+        pipeline_summary: {
+          type: "object",
+          description: "Active Phase 2/3 trial counts, industry sponsorship, 12m catalyst count, and nearest completion date.",
+        },
+        upcoming_catalysts: {
+          type: "array",
+          items: { type: "object" },
+          description: "Upcoming active trials sorted by nearest primary completion date with sponsor, enrollment, and endpoints.",
+        },
+        flags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Machine-readable clinical catalyst and trial-activity codes.",
+        },
         metadata: buildMetadataOutputSchema(
           {
-            upstream_data_timestamp: { type: ["string", "null"] },
-            modifications_summary: { type: "string" },
+            upstream_data_timestamp: {
+              type: ["string", "null"],
+              description: "ClinicalTrials.gov v2 dataset timestamp reported by upstream (null if omitted).",
+            },
+            modifications_summary: {
+              type: "string",
+              description: "Summary of active-study filtering and field distillation applied by ExactJSON.",
+            },
           },
           ["upstream_data_timestamp", "modifications_summary"],
         ),

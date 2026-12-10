@@ -31,7 +31,7 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/perps/snapshot",
     routeKey: "GET /v1/perps/snapshot",
     summary: "Hyperliquid single-market L2 orderbook, funding APR, basis & depth snapshot",
-    description: `Fetch live Hyperliquid perpetual metrics for one coin: mark/oracle basis (bps), hourly and annualized funding rate, L2 bid-ask spread, top-5 imbalance, 10bps depth, and $10k VWAP slippage. Do NOT use for multi-coin screening (use exactjson_perps_screener) or custom size ladders (use exactjson_execution_quote_check). ${DISCLAIMER}`,
+    description: `Fetch live Hyperliquid perpetual metrics for one ticker (optional -PERP suffix stripped; returns 404 if unlisted): mark/oracle basis (bps), hourly and annualized funding, L2 spread, top-5 imbalance, 10bps depth, and $10k VWAP slippage. Do NOT use for multi-coin screening (use exactjson_perps_screener) or custom size ladders (use exactjson_execution_quote_check). ${DISCLAIMER}`,
     tags: ["hyperliquid", "perps", "orderbook", "funding"],
     priceAmount: "0.005",
     priceFormatted: "$0.005",
@@ -108,10 +108,22 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
       type: "object",
       required: ["coin", "market", "funding", "orderbook", "metadata"],
       properties: {
-        coin: { type: "string" },
-        market: { type: "object" },
-        funding: { type: "object" },
-        orderbook: { type: "object" },
+        coin: {
+          type: "string",
+          description: "Canonical Hyperliquid perpetual ticker symbol.",
+        },
+        market: {
+          type: "object",
+          description: "Mark, oracle, and mid prices, basis (bps), 24h volume, open interest, and max leverage.",
+        },
+        funding: {
+          type: "object",
+          description: "Hourly funding rate, annualized APR percentage, premium, and funding regime.",
+        },
+        orderbook: {
+          type: "object",
+          description: "Best bid/ask, spread (bps), depth imbalance, 10bps depth, and $10k VWAP slippage.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -123,7 +135,7 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/perps/screener",
     routeKey: "GET /v1/perps/screener",
     summary: "Hyperliquid all-markets perpetual futures screener",
-    description: `Scan all ~180+ Hyperliquid perpetuals in one call for OI-weighted and median funding APR, top-3 OI concentration, funding extremes, basis dislocations, turnover, and 24h gainers/losers. Do NOT use for single-coin L2 depth (use exactjson_perps_snapshot) or multi-tier slippage quotes (use exactjson_execution_quote_check). ${DISCLAIMER}`,
+    description: `Scan all ~180+ Hyperliquid perpetuals in one call for OI-weighted/median funding APR, top-3 OI share, funding extremes, basis dislocations, turnover, and 24h movers. Tune liquidity floor via min_oi_usd and per-category leaderboard length via limit. Do NOT use for single-coin L2 depth (use exactjson_perps_snapshot) or slippage ladders (use exactjson_execution_quote_check). ${DISCLAIMER}`,
     tags: ["hyperliquid", "screener", "perps"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -200,15 +212,48 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        venue: { type: "string" },
-        filters: { type: "object" },
-        market_summary: { type: "object" },
-        highest_funding: { type: "array", items: { type: "object" } },
-        lowest_funding: { type: "array", items: { type: "object" } },
-        widest_basis: { type: "array", items: { type: "object" } },
-        highest_turnover: { type: "array", items: { type: "object" } },
-        top_gainers_24h: { type: "array", items: { type: "object" } },
-        top_losers_24h: { type: "array", items: { type: "object" } },
+        venue: {
+          type: "string",
+          description: "Exchange venue identifier (hyperliquid).",
+        },
+        filters: {
+          type: "object",
+          description: "Applied min_oi_usd liquidity floor and per-leaderboard limit.",
+        },
+        market_summary: {
+          type: "object",
+          description: "Aggregate OI, 24h volume, OI-weighted/median funding APR, and top-3 OI share.",
+        },
+        highest_funding: {
+          type: "array",
+          items: { type: "object" },
+          description: "Qualifying markets with the highest positive annualized funding APR.",
+        },
+        lowest_funding: {
+          type: "array",
+          items: { type: "object" },
+          description: "Qualifying markets with the most negative annualized funding APR.",
+        },
+        widest_basis: {
+          type: "array",
+          items: { type: "object" },
+          description: "Qualifying markets with the widest mark-vs-oracle basis dislocations (bps).",
+        },
+        highest_turnover: {
+          type: "array",
+          items: { type: "object" },
+          description: "Qualifying markets ranked by 24h volume-to-open-interest turnover ratio.",
+        },
+        top_gainers_24h: {
+          type: "array",
+          items: { type: "object" },
+          description: "Top 24h percentage gainers among qualifying markets.",
+        },
+        top_losers_24h: {
+          type: "array",
+          items: { type: "object" },
+          description: "Largest 24h percentage decliners among qualifying markets.",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -220,7 +265,7 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
     path: "/v1/execution/quote-check",
     routeKey: "GET /v1/execution/quote-check",
     summary: "Multi-tier L2 pre-trade slippage & liquidity ladder for Hyperliquid perps",
-    description: `Simulate pre-trade execution slippage across custom USD size tiers ($1k/$10k/$50k/$250k) on Hyperliquid perpetual L2 orderbooks: VWAP slippage (bps), price impact, max_size_under_100bps_usd, and liquidity_grade. Do NOT use for order routing or single-size funding snapshots (use exactjson_perps_snapshot). ${DISCLAIMER}`,
+    description: `Simulate pre-trade execution slippage on Hyperliquid perpetual L2 books across up to 4 custom sizes_usd tiers and side ('buy'/'sell'/'both'): VWAP slippage (bps), price impact, max_size_under_100bps_usd, and liquidity_grade. Do NOT use for order routing or single-size funding snapshots (use exactjson_perps_snapshot). ${DISCLAIMER}`,
     tags: ["execution", "slippage", "hyperliquid", "perps"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -333,24 +378,65 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
       type: "object",
       required: ["mode", "venue", "coin", "side", "market", "summary", "metadata"],
       properties: {
-        mode: { type: "string", enum: ["perps"] },
-        venue: { type: "string" },
-        coin: { type: "string" },
-        side: { type: "string", enum: ["buy", "sell", "both"] },
-        market: { type: "object" },
+        mode: {
+          type: "string",
+          enum: ["perps"],
+          description: "Simulated venue mode (perps).",
+        },
+        venue: {
+          type: "string",
+          description: "Exchange venue identifier (hyperliquid).",
+        },
+        coin: {
+          type: "string",
+          description: "Canonical Hyperliquid perpetual ticker symbol.",
+        },
+        side: {
+          type: "string",
+          enum: ["buy", "sell", "both"],
+          description: "Evaluated orderbook side(s).",
+        },
+        market: {
+          type: "object",
+          description: "Current mid/mark/oracle prices, top-of-book spread, OI, and sampled L2 depth levels.",
+        },
         summary: {
           type: "object",
+          description: "Overall executability verdict, liquidity grade, 100bps capacity, and book-cap flags.",
           required: ["executable", "liquidity_grade", "max_size_under_100bps_usd", "flags"],
           properties: {
-            executable: { type: "boolean" },
-            liquidity_grade: { type: "string", enum: ["DEEP", "ADEQUATE", "THIN", "ILLIQUID"] },
-            max_size_under_100bps_usd: { type: "number" },
-            capped_by_visible_book: { type: "boolean" },
-            flags: { type: "array", items: { type: "string" } },
+            executable: {
+              type: "boolean",
+              description: "Whether all requested USD size tiers fit inside the visible L2 orderbook.",
+            },
+            liquidity_grade: {
+              type: "string",
+              enum: ["DEEP", "ADEQUATE", "THIN", "ILLIQUID"],
+              description: "Deterministic L2 liquidity depth tier.",
+            },
+            max_size_under_100bps_usd: {
+              type: "number",
+              description: "Maximum simulated notional USD fillable under 100 bps VWAP slippage.",
+            },
+            capped_by_visible_book: {
+              type: "boolean",
+              description: "Whether capacity is bounded by the visible 20-level L2 book snapshot.",
+            },
+            flags: {
+              type: "array",
+              items: { type: "string" },
+              description: "Machine-readable execution liquidity flags.",
+            },
           },
         },
-        buy: { type: ["object", "null"] },
-        sell: { type: ["object", "null"] },
+        buy: {
+          type: ["object", "null"],
+          description: "Per-tier buy-side VWAP slippage ladder (null when side is 'sell').",
+        },
+        sell: {
+          type: ["object", "null"],
+          description: "Per-tier sell-side VWAP slippage ladder (null when side is 'buy').",
+        },
         metadata: PAID_METADATA_OUTPUT_SCHEMA,
       },
     },
@@ -363,7 +449,7 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
     routeKey: "GET /v1/macro/liquidity",
     summary:
       "Official U.S. Treasury debt, TGA cash, NY Fed ON RRP, SOFR/EFFR & net liquidity impulse",
-    description: `Measure the USD macro liquidity regime from five official U.S. Treasury and NY Fed feeds: public debt, TGA cash flows, ON RRP balance, EFFR/SOFR funding spread (bps), and net USD liquidity impulse. Do NOT use for sovereign country governance scores (use exactjson_macro_country_risk). ${DISCLAIMER}`,
+    description: `Measure U.S. Dollar system liquidity and funding stress across 5 U.S. Treasury and NY Fed feeds: public debt, TGA cash flows, ON RRP, SOFR/EFFR spread (bps), and net liquidity impulse over lookback_obs business days (default 5). Do NOT use for country governance risk (use exactjson_macro_country_risk) or perp funding (use exactjson_perps_screener). ${DISCLAIMER}`,
     tags: ["macro", "treasury", "liquidity"],
     priceAmount: "0.01",
     priceFormatted: "$0.01",
@@ -458,14 +544,38 @@ export const MARKETS_CATALOG: readonly EndpointCatalogEntry[] = [
         "metadata",
       ],
       properties: {
-        lookback_obs: { type: "integer" },
-        us_debt: { type: ["object", "null"] },
-        tga: { type: ["object", "null"] },
-        on_rrp: { type: ["object", "null"] },
-        rates: { type: "object" },
-        liquidity_impulse: { type: "object" },
+        lookback_obs: {
+          type: "integer",
+          description: "Applied business-day lookback window used for period liquidity deltas.",
+        },
+        us_debt: {
+          type: ["object", "null"],
+          description: "U.S. Treasury total public debt, daily delta, and period delta (null if feed unavailable).",
+        },
+        tga: {
+          type: ["object", "null"],
+          description: "Treasury General Account closing balance and period cash-flow delta (null if unavailable).",
+        },
+        on_rrp: {
+          type: ["object", "null"],
+          description: "NY Fed Overnight Reverse Repo accepted volume, award rate, and delta (null if unavailable).",
+        },
+        rates: {
+          type: "object",
+          description: "Latest NY Fed EFFR, SOFR, FOMC target range, SOFR-EFFR spread (bps), and stress regime.",
+        },
+        liquidity_impulse: {
+          type: "object",
+          description: "Computed net USD liquidity impulse (-ΔTGA - ΔRRP) and expansion/contraction regime.",
+        },
         metadata: buildMetadataOutputSchema(
-          { missing_sources: { type: "array", items: { type: "string" } } },
+          {
+            missing_sources: {
+              type: "array",
+              items: { type: "string" },
+              description: "Any secondary Treasury/NY Fed sub-feeds omitted due to upstream unavailability.",
+            },
+          },
           ["missing_sources"],
         ),
       },

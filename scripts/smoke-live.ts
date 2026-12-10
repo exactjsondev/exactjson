@@ -144,12 +144,18 @@ async function main() {
         signal: AbortSignal.timeout(10_000),
       });
       assert(listRes.status === 200, `tools/list status=${listRes.status}`);
-      const expectedDefaultTools = getPackEndpoints(["markets"]).length + 1;
-      const listJson = (await listRes.json()) as { result?: { tools?: unknown[] } };
+      const expectedDefaultTools = getPackEndpoints(["markets"]).length + 2;
+      const listJson = (await listRes.json()) as {
+        result?: { tools?: Array<{ name?: string; outputSchema?: unknown }> };
+      };
       const toolCount = listJson.result?.tools?.length ?? 0;
       assert(
         toolCount === expectedDefaultTools,
         `Expected ${expectedDefaultTools} default MCP tools on /mcp, got ${toolCount}`
+      );
+      assert(
+        (listJson.result?.tools ?? []).every((t) => Boolean(t.outputSchema)),
+        "Expected every default MCP tool on /mcp to expose outputSchema"
       );
 
       const allRes = await fetch(`${baseUrl}/mcp/all`, {
@@ -159,11 +165,38 @@ async function main() {
         signal: AbortSignal.timeout(10_000),
       });
       assert(allRes.status === 200, `/mcp/all tools/list status=${allRes.status}`);
-      const allJson = (await allRes.json()) as { result?: { tools?: unknown[] } };
+      const allJson = (await allRes.json()) as {
+        result?: { tools?: Array<{ name?: string; outputSchema?: unknown }> };
+      };
       const allToolCount = allJson.result?.tools?.length ?? 0;
       assert(
-        allToolCount === CATALOG.length + 1,
-        `Expected ${CATALOG.length + 1} MCP tools on /mcp/all, got ${allToolCount}`
+        allToolCount === CATALOG.length + 2,
+        `Expected ${CATALOG.length + 2} MCP tools on /mcp/all, got ${allToolCount}`
+      );
+      assert(
+        (allJson.result?.tools ?? []).every((t) => Boolean(t.outputSchema)),
+        "Expected every tool on /mcp/all to expose outputSchema"
+      );
+
+      const catalogRes = await fetch(`${baseUrl}/mcp/commerce`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 5,
+          method: "tools/call",
+          params: { name: "exactjson_catalog", arguments: { pack: "commerce", query: "vat" } },
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      assert(catalogRes.status === 200, `exactjson_catalog status=${catalogRes.status}`);
+      const catalogJson = (await catalogRes.json()) as {
+        result?: { isError?: boolean; structuredContent?: { matched_count?: number } };
+      };
+      assert(
+        catalogJson.result?.isError === false &&
+          catalogJson.result?.structuredContent?.matched_count === 1,
+        `Unexpected exactjson_catalog response: ${JSON.stringify(catalogJson)}`
       );
 
       for (const pack of getActivePacks()) {
@@ -175,7 +208,7 @@ async function main() {
         });
         assert(packRes.status === 200, `${pack.mcpPath} tools/list status=${packRes.status}`);
         const packJson = (await packRes.json()) as { result?: { tools?: unknown[] } };
-        const expectedPackTools = getPackEndpoints([pack.id]).length + 1;
+        const expectedPackTools = getPackEndpoints([pack.id]).length + 2;
         const actualPackTools = packJson.result?.tools?.length ?? 0;
         assert(
           actualPackTools === expectedPackTools,

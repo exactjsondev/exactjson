@@ -1,11 +1,16 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   CATALOG,
   type EndpointCatalogEntry,
+  MAX_MCP_TOOLS_PER_PACK,
+  PACK_IDS,
+  PACKS,
   getEndpointById,
   getPackEndpoints,
-  PACKS,
 } from "../src/config/catalog";
 import app from "../src/index";
 import { decodeBase64Json, encodeBase64Json } from "../src/lib/headers";
@@ -122,8 +127,9 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     expect(initJson.id).toBe(1);
     expect(initJson.result.protocolVersion).toBe("2025-03-26");
     expect(initJson.result.serverInfo.name).toBe("io.github.exactjsondev/exactjson");
-    expect(initJson.result.serverInfo.version).toBe("2.0.2");
+    expect(initJson.result.serverInfo.version).toBe("2.0.3");
     expect(initJson.result.instructions).toContain("https://exactjson.com/mcp");
+    expect(initJson.result.instructions).toContain("exactjson_catalog");
     expect(initJson.result.instructions).toContain("https://exactjson.com/privacy");
     expect(initJson.result.instructions).toContain("PII-scrubbed");
 
@@ -178,7 +184,13 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
         tools: Array<{
           name: string;
           title: string;
-          outputSchema?: unknown;
+          description: string;
+          outputSchema?: {
+            type?: string;
+            required?: string[];
+            additionalProperties?: boolean;
+            properties?: Record<string, unknown>;
+          };
           inputSchema: { properties: Record<string, { type?: string }> };
           annotations: {
             readOnlyHint: boolean;
@@ -189,9 +201,10 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
         }>;
       };
     };
-    expect(listJson.result.tools.length).toBe(1 + getPackEndpoints(["markets"]).length);
+    expect(listJson.result.tools.length).toBe(2 + getPackEndpoints(["markets"]).length);
     expect(listJson.result.tools[0]?.name).toBe("exactjson_health");
     expect(listJson.result.tools[0]?.title).toBe("ExactJSON Service Health");
+    expect(listJson.result.tools[0]?.outputSchema?.type).toBe("object");
     expect(listJson.result.tools[0]?.annotations).toEqual({
       readOnlyHint: true,
       destructiveHint: false,
@@ -199,9 +212,23 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
       openWorldHint: true,
     });
 
+    expect(listJson.result.tools[1]?.name).toBe("exactjson_catalog");
+    expect(listJson.result.tools[1]?.title).toBe("ExactJSON Catalog, Pricing & Pack Discovery");
+    expect(listJson.result.tools[1]?.outputSchema?.type).toBe("object");
+    expect(listJson.result.tools[1]?.annotations).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+
     const screener = listJson.result.tools.find((t) => t.name === "exactjson_perps_screener");
     expect(screener?.title).toBeTruthy();
-    expect(screener?.outputSchema).toBeUndefined();
+    expect(screener?.outputSchema?.type).toBe("object");
+    expect(screener?.outputSchema?.additionalProperties).toBe(true);
+    expect(screener?.outputSchema?.required).toBeUndefined();
+    expect(Object.keys(screener?.outputSchema?.properties ?? {}).length).toBeGreaterThan(0);
+    expect(screener?.description).toContain("Billing (x402 Base USDC, eip155:8453): $0.01 on HTTP 200 only");
     expect(screener?.annotations).toEqual({
       readOnlyHint: false,
       destructiveHint: false,
@@ -229,7 +256,7 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     };
     expect(healthJson.result.isError).toBe(false);
     expect(healthJson.result.structuredContent.status).toBe("ok");
-    expect(healthJson.result.structuredContent.version).toBe("2.0.2");
+    expect(healthJson.result.structuredContent.version).toBe("2.0.3");
 
     // Free MCP routes must never write paid /v1/* telemetry rows
     await new Promise((r) => setTimeout(r, 10));
@@ -621,7 +648,7 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     );
     expect(marketsRes.status).toBe(200);
     const marketsJson = (await marketsRes.json()) as { result: { tools: Array<{ name: string }> } };
-    expect(marketsJson.result.tools.length).toBe(1 + getPackEndpoints(["markets"]).length);
+    expect(marketsJson.result.tools.length).toBe(2 + getPackEndpoints(["markets"]).length);
 
     const allRes = await app.request(
       "http://localhost:8787/mcp/all",
@@ -634,7 +661,7 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     );
     expect(allRes.status).toBe(200);
     const allJson = (await allRes.json()) as { result: { tools: Array<{ name: string }> } };
-    expect(allJson.result.tools.length).toBe(1 + CATALOG.length);
+    expect(allJson.result.tools.length).toBe(2 + CATALOG.length);
 
     const optPackRes = await app.request(
       "http://localhost:8787/mcp/markets",
@@ -678,8 +705,8 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     const liveSecurityJson = (await liveSecurityRes.json()) as {
       result: { tools: Array<{ name: string }> };
     };
-    expect(liveSecurityJson.result.tools.length).toBe(1 + getPackEndpoints(["security"]).length);
-    expect(liveSecurityJson.result.tools.length).toBe(6);
+    expect(liveSecurityJson.result.tools.length).toBe(2 + getPackEndpoints(["security"]).length);
+    expect(liveSecurityJson.result.tools.length).toBe(7);
 
     const liveWorldRes = await app.request(
       "http://localhost:8787/mcp/world",
@@ -694,8 +721,8 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     const liveWorldJson = (await liveWorldRes.json()) as {
       result: { tools: Array<{ name: string }> };
     };
-    expect(liveWorldJson.result.tools.length).toBe(1 + getPackEndpoints(["world"]).length);
-    expect(liveWorldJson.result.tools.length).toBe(8);
+    expect(liveWorldJson.result.tools.length).toBe(2 + getPackEndpoints(["world"]).length);
+    expect(liveWorldJson.result.tools.length).toBe(9);
 
     const liveCommerceRes = await app.request(
       "http://localhost:8787/mcp/commerce",
@@ -710,8 +737,8 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     const liveCommerceJson = (await liveCommerceRes.json()) as {
       result: { tools: Array<{ name: string }> };
     };
-    expect(liveCommerceJson.result.tools.length).toBe(1 + getPackEndpoints(["commerce"]).length);
-    expect(liveCommerceJson.result.tools.length).toBe(6);
+    expect(liveCommerceJson.result.tools.length).toBe(2 + getPackEndpoints(["commerce"]).length);
+    expect(liveCommerceJson.result.tools.length).toBe(7);
 
     const liveResearchRes = await app.request(
       "http://localhost:8787/mcp/research",
@@ -726,8 +753,8 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     const liveResearchJson = (await liveResearchRes.json()) as {
       result: { tools: Array<{ name: string }> };
     };
-    expect(liveResearchJson.result.tools.length).toBe(1 + getPackEndpoints(["research"]).length);
-    expect(liveResearchJson.result.tools.length).toBe(4);
+    expect(liveResearchJson.result.tools.length).toBe(2 + getPackEndpoints(["research"]).length);
+    expect(liveResearchJson.result.tools.length).toBe(5);
 
     const unknownPackRes = await app.request(
       "http://localhost:8787/mcp?pack=nonexistent",
@@ -803,7 +830,11 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     const secTools = (
       (await secListRes.json()) as { result: { tools: Array<{ name: string }> } }
     ).result.tools.map((t) => t.name);
-    expect(secTools).toEqual(["exactjson_health", "exactjson_oss_package_audit"]);
+    expect(secTools).toEqual([
+      "exactjson_health",
+      "exactjson_catalog",
+      "exactjson_oss_package_audit",
+    ]);
 
     const unionListRes = await multiApp.request(
       "http://localhost:8787/mcp?pack=markets,security",
@@ -820,6 +851,7 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     ).result.tools.map((t) => t.name);
     expect(unionTools).toEqual([
       "exactjson_health",
+      "exactjson_catalog",
       "exactjson_perps_snapshot",
       "exactjson_oss_package_audit",
     ]);
@@ -864,5 +896,355 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     expect(
       ((await emptyFixtureRes.json()) as { error: { message: string } }).error.message,
     ).toContain("0 active endpoints");
+  });
+
+  it("serves exactjson_catalog ($0.00 in-memory discovery) with deterministic filters, scope awareness, and -32602 validation", async () => {
+    const { db, insertedRows } = createMockDb(false);
+    const env = makeEnv(db);
+
+    const callCatalog = async (path: string, args: Record<string, unknown>) =>
+      app.request(
+        `http://localhost:8787${path}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 42,
+            method: "tools/call",
+            params: { name: "exactjson_catalog", arguments: args },
+          }),
+        },
+        env,
+      );
+
+    // 1. Zero args on /mcp/commerce lists all 24 endpoints and marks only commerce tools callable
+    const allFromCommerceRes = await callCatalog("/mcp/commerce", {});
+    expect(allFromCommerceRes.status).toBe(200);
+    const allFromCommerce = (await allFromCommerceRes.json()) as {
+      result: {
+        isError: boolean;
+        structuredContent: {
+          service: string;
+          version: string;
+          active_pack_scope: string;
+          total_catalog_endpoints: number;
+          matched_count: number;
+          packs: Array<{ id: string; tool_count: number; mcp_url: string }>;
+          endpoints: Array<{
+            tool: string;
+            pack: string;
+            price_usd: number;
+            callable_in_current_scope: boolean;
+            sources: string[];
+          }>;
+        };
+      };
+    };
+    expect(allFromCommerce.result.isError).toBe(false);
+    expect(allFromCommerce.result.structuredContent.service).toBe("ExactJSON");
+    expect(allFromCommerce.result.structuredContent.version).toBe("2.0.3");
+    expect(allFromCommerce.result.structuredContent.active_pack_scope).toBe("commerce");
+    expect(allFromCommerce.result.structuredContent.total_catalog_endpoints).toBe(24);
+    expect(allFromCommerce.result.structuredContent.matched_count).toBe(24);
+    expect(allFromCommerce.result.structuredContent.packs.length).toBe(5);
+    const commercePackSummary = allFromCommerce.result.structuredContent.packs.find(
+      (p) => p.id === "commerce",
+    );
+    expect(commercePackSummary?.tool_count).toBe(7);
+    expect(commercePackSummary?.mcp_url).toBe("http://localhost:8787/mcp/commerce");
+    const vatFromCommerce = allFromCommerce.result.structuredContent.endpoints.find(
+      (e) => e.tool === "exactjson_commerce_vat_verify",
+    );
+    const cveFromCommerce = allFromCommerce.result.structuredContent.endpoints.find(
+      (e) => e.tool === "exactjson_sec_cve_triage",
+    );
+    expect(vatFromCommerce?.callable_in_current_scope).toBe(true);
+    expect(cveFromCommerce?.callable_in_current_scope).toBe(false);
+
+    // 2. Pack filter + keyword query + exact tool filter (prefixed and bare id) + max_price_usd
+    const vatSearchRes = await callCatalog("/mcp/markets", { pack: "commerce", query: "vat" });
+    const vatSearch = (await vatSearchRes.json()) as {
+      result: {
+        isError: boolean;
+        structuredContent: {
+          matched_count: number;
+          endpoints: Array<{
+            tool: string;
+            pack: string;
+            path: string;
+            price_usd: number;
+            callable_in_current_scope: boolean;
+            sources: string[];
+          }>;
+        };
+      };
+    };
+    expect(vatSearch.result.isError).toBe(false);
+    expect(vatSearch.result.structuredContent.matched_count).toBe(1);
+    expect(vatSearch.result.structuredContent.endpoints[0]?.tool).toBe(
+      "exactjson_commerce_vat_verify",
+    );
+    expect(vatSearch.result.structuredContent.endpoints[0]?.pack).toBe("commerce");
+    expect(vatSearch.result.structuredContent.endpoints[0]?.path).toBe("/v1/commerce/vat-verify");
+    expect(vatSearch.result.structuredContent.endpoints[0]?.callable_in_current_scope).toBe(false);
+    expect(vatSearch.result.structuredContent.endpoints[0]?.sources.length).toBeGreaterThan(0);
+
+    const exactToolRes = await callCatalog("/mcp/all", { tool: "commerce_vat_verify" });
+    const exactTool = (await exactToolRes.json()) as {
+      result: {
+        structuredContent: {
+          matched_count: number;
+          endpoints: Array<{ tool: string; callable_in_current_scope: boolean }>;
+        };
+      };
+    };
+    expect(exactTool.result.structuredContent.matched_count).toBe(1);
+    expect(exactTool.result.structuredContent.endpoints[0]?.tool).toBe(
+      "exactjson_commerce_vat_verify",
+    );
+    expect(exactTool.result.structuredContent.endpoints[0]?.callable_in_current_scope).toBe(true);
+
+    const unknownToolRes = await callCatalog("/mcp/all", { tool: "exactjson_nonexistent_tool" });
+    const unknownTool = (await unknownToolRes.json()) as {
+      result: { isError: boolean; structuredContent: { matched_count: number; endpoints: unknown[] } };
+    };
+    expect(unknownTool.result.isError).toBe(false);
+    expect(unknownTool.result.structuredContent.matched_count).toBe(0);
+    expect(unknownTool.result.structuredContent.endpoints).toEqual([]);
+
+    const cheapRes = await callCatalog("/mcp/all", { max_price_usd: 0.005 });
+    const cheap = (await cheapRes.json()) as {
+      result: {
+        structuredContent: {
+          matched_count: number;
+          endpoints: Array<{ price_usd: number }>;
+        };
+      };
+    };
+    expect(cheap.result.structuredContent.matched_count).toBe(4);
+    for (const ep of cheap.result.structuredContent.endpoints) {
+      expect(ep.price_usd).toBeLessThanOrEqual(0.005);
+    }
+
+    // 3. Invalid filter arguments reject with JSON-RPC -32602
+    for (const invalidArgs of [
+      { pack: "bogus" },
+      { query: "a" },
+      { max_price_usd: 5 },
+      { max_price_usd: -0.01 },
+      { max_price_usd: "not-a-number" },
+    ]) {
+      const badRes = await callCatalog("/mcp", invalidArgs);
+      expect(badRes.status).toBe(200);
+      expect(((await badRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
+    }
+
+    // Zero D1 rows written for free catalog discovery calls
+    await new Promise((r) => setTimeout(r, 10));
+    expect(insertedRows.length).toBe(0);
+  });
+
+  it("validates all 26 MCP tool outputSchemas with @modelcontextprotocol/sdk AjvJsonSchemaValidator across 200, 402, and error payloads", async () => {
+    const localAjv = resolve(
+      process.cwd(),
+      "mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/validation/ajv-provider.js",
+    );
+    const parentAjv = resolve(
+      process.cwd(),
+      "../../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/validation/ajv-provider.js",
+    );
+    const ajvProviderPath = existsSync(localAjv) ? localAjv : parentAjv;
+    expect(existsSync(ajvProviderPath), "Expected @modelcontextprotocol/sdk ajv-provider.js").toBe(
+      true,
+    );
+
+    const { AjvJsonSchemaValidator } = (await import(
+      /* @vite-ignore */ pathToFileURL(ajvProviderPath).href
+    )) as {
+      AjvJsonSchemaValidator: new () => {
+        getValidator: (
+          schema: Record<string, unknown>,
+        ) => (input: unknown) => { valid: boolean; errorMessage?: string };
+      };
+    };
+    const validatorProvider = new AjvJsonSchemaValidator();
+
+    const { db } = createMockDb(false);
+    const env = makeEnv(db);
+    const listRes = await app.request(
+      "http://localhost:8787/mcp/all",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 50, method: "tools/list" }),
+      },
+      env,
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      result: {
+        tools: Array<{
+          name: string;
+          inputSchema: {
+            required?: string[];
+            properties?: Record<string, { type?: string }>;
+          };
+          outputSchema: Record<string, unknown>;
+        }>;
+      };
+    };
+    expect(listJson.result.tools.length).toBe(2 + CATALOG.length);
+
+    const paymentRequiredFixture = {
+      x402Version: 2,
+      error: "Payment required",
+      resource: {
+        url: "https://exactjson.com/v1/commerce/vat-verify",
+        description: "Verify EU VAT and IBAN",
+        mimeType: "application/json",
+      },
+      accepts: [
+        {
+          scheme: "exact",
+          network: "eip155:8453",
+          amount: "10000",
+          asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          payTo: "0x1111111111111111111111111111111111111111",
+          maxTimeoutSeconds: 300,
+        },
+      ],
+    };
+    const settlementErrorFixture = {
+      x402Version: 2,
+      error: "insufficient_funds",
+      payment_response: {
+        success: false,
+        errorReason: "insufficient_funds",
+        transaction: "",
+        network: "eip155:8453",
+      },
+    };
+    const standardErrorFixture = {
+      error: "NOT_FOUND",
+      message: "Requested entity was not found.",
+    };
+
+    for (const tool of listJson.result.tools) {
+      expect(tool.outputSchema).toBeDefined();
+      const validate = validatorProvider.getValidator(tool.outputSchema);
+
+      // Every tool must keep flat scalar parameters with at most 1 required field
+      expect((tool.inputSchema.required ?? []).length).toBeLessThanOrEqual(1);
+      for (const prop of Object.values(tool.inputSchema.properties ?? {})) {
+        expect(["string", "number", "integer", "boolean"]).toContain(prop.type);
+      }
+
+      if (tool.name === "exactjson_health") {
+        expect(
+          validate({
+            status: "ok",
+            service: "ExactJSON",
+            env: "mainnet",
+            network: "eip155:8453",
+            version: "2.0.3",
+            paused: false,
+          }).valid,
+        ).toBe(true);
+        expect(
+          validate({
+            status: "degraded",
+            service: "ExactJSON",
+            env: "mainnet",
+            network: "eip155:8453",
+            version: "2.0.3",
+            paused: true,
+            unavailable: true,
+          }).valid,
+        ).toBe(true);
+        expect(validate({ status: "bogus" }).valid).toBe(false);
+        continue;
+      }
+
+      if (tool.name === "exactjson_catalog") {
+        const catRes = await app.request(
+          "http://localhost:8787/mcp/all",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 51,
+              method: "tools/call",
+              params: { name: "exactjson_catalog", arguments: { pack: "commerce" } },
+            }),
+          },
+          env,
+        );
+        const catJson = (await catRes.json()) as {
+          result: { structuredContent: unknown };
+        };
+        const catCheck = validate(catJson.result.structuredContent);
+        expect(catCheck.valid, catCheck.errorMessage).toBe(true);
+        continue;
+      }
+
+      const endpointId = tool.name.slice("exactjson_".length);
+      const entry = CATALOG.find((e) => e.id === endpointId);
+      expect(entry, `Missing catalog entry for ${tool.name}`).toBeDefined();
+      if (!entry) continue;
+
+      // 1. Validated 200 payload
+      const okCheck = validate(entry.outputExample);
+      expect(okCheck.valid, `${tool.name} outputExample failed AJV: ${okCheck.errorMessage}`).toBe(
+        true,
+      );
+
+      // 2. Unpaid 402 PaymentRequired structuredContent must NOT trigger SDK client -32602
+      const challengeCheck = validate(paymentRequiredFixture);
+      expect(
+        challengeCheck.valid,
+        `${tool.name} failed AJV on 402 PaymentRequired: ${challengeCheck.errorMessage}`,
+      ).toBe(true);
+
+      // 3. Settlement-failed 402 structuredContent must NOT trigger SDK client -32602
+      const settleFailCheck = validate(settlementErrorFixture);
+      expect(
+        settleFailCheck.valid,
+        `${tool.name} failed AJV on settlement failure: ${settleFailCheck.errorMessage}`,
+      ).toBe(true);
+
+      // 4. Non-200 error payload must NOT trigger SDK client -32602
+      const errCheck = validate(standardErrorFixture);
+      expect(
+        errCheck.valid,
+        `${tool.name} failed AJV on error payload: ${errCheck.errorMessage}`,
+      ).toBe(true);
+
+      // 5. Malformed typed field on a present property IS caught by AJV
+      const invalidTypedCheck = validate({ metadata: "not-an-object" });
+      expect(invalidTypedCheck.valid).toBe(false);
+    }
+
+    // Every focused vertical pack stays <= 15 tools and < 30 KB serialized tools/list payload
+    for (const packId of PACK_IDS) {
+      const packListRes = await app.request(
+        `http://localhost:8787/mcp/${packId}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 60, method: "tools/list" }),
+        },
+        env,
+      );
+      expect(packListRes.status).toBe(200);
+      const rawText = await packListRes.text();
+      const parsed = JSON.parse(rawText) as { result: { tools: unknown[] } };
+      expect(parsed.result.tools.length).toBeLessThanOrEqual(MAX_MCP_TOOLS_PER_PACK);
+      expect(
+        Buffer.byteLength(rawText, "utf8"),
+        `Pack '${packId}' tools/list payload exceeded 40 KB budget`,
+      ).toBeLessThan(40_000);
+    }
   });
 });
