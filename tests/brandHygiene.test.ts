@@ -320,6 +320,8 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     expect(wranglerConfig.assets?.run_worker_first).toContain("/terms");
     expect(wranglerConfig.assets?.run_worker_first).toContain("/terms.md");
     expect(wranglerConfig.assets?.run_worker_first).toContain("/attributions");
+    expect(wranglerConfig.assets?.run_worker_first).toContain("/samples");
+    expect(wranglerConfig.assets?.run_worker_first).toContain("/samples/*");
 
     // Verify stdio mcp/index.mjs --pack / EXACTJSON_PACK over real JSON-RPC stdio + error exit codes
     // Support linked git worktrees where mcp/node_modules lives in the main repo root

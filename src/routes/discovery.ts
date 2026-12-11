@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import {
   CATALOG,
+  CATALOG_BY_ID,
   DISCLAIMER,
   getActivePacks,
   getEndpointById,
@@ -42,6 +43,26 @@ const MCP_REGISTRY_NAME = "io.github.exactjsondev/exactjson";
 const GLAMA_URL = "https://glama.ai/mcp/servers/exactjsondev/exactjson";
 const X402SCAN_URL = "https://www.x402scan.com/server/fd682ffe-1911-48a2-9fee-1c7ac6eed7bc";
 const BRAND_HEADLINE = "ExactJSON — Live, deterministic x402 APIs for AI agents";
+const EVM_OWNERSHIP_PROOF_RE = /^0x[0-9a-fA-F]{130}$/;
+
+/**
+ * Parses optional comma-separated EIP-191 ownership proof hex signatures from env.
+ * Ignores blank or malformed tokens so misconfiguration never breaks discovery routes.
+ */
+export function parseOwnershipProofs(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const proofs: string[] = [];
+  for (const token of raw.split(",")) {
+    const trimmed = token.trim();
+    const normalized = trimmed.toLowerCase();
+    if (EVM_OWNERSHIP_PROOF_RE.test(trimmed) && !seen.has(normalized)) {
+      seen.add(normalized);
+      proofs.push(trimmed);
+    }
+  }
+  return proofs;
+}
 
 export { resolveBaseUrl };
 
@@ -156,6 +177,7 @@ export async function indexHandler(c: Context<AppBindings>) {
       mcp_server_card: `${baseUrl}/.well-known/mcp/server-card.json`,
       agent_card: `${baseUrl}/.well-known/agent-card.json`,
       openapi: `${baseUrl}/openapi.json`,
+      samples: `${baseUrl}/samples`,
       llms: `${baseUrl}/llms.txt`,
       sitemap: `${baseUrl}/sitemap.xml`,
       security_txt: `${baseUrl}/.well-known/security.txt`,
@@ -193,10 +215,66 @@ export async function healthHandler(c: Context<AppBindings>) {
 
 export function wellKnownX402Handler(c: Context<AppBindings>) {
   const baseUrl = resolveBaseUrl(c);
+  const ownershipProofs = parseOwnershipProofs(c.env.X402_OWNERSHIP_PROOFS);
   c.header("Cache-Control", "public, max-age=300");
   return c.json({
     version: 1,
     resources: CATALOG.map((entry) => `${entry.method} ${baseUrl}${entry.path}`),
+    ...(ownershipProofs.length > 0 ? { ownershipProofs } : {}),
+  });
+}
+
+export function samplesIndexHandler(c: Context<AppBindings>) {
+  const baseUrl = resolveBaseUrl(c);
+  c.header("Cache-Control", "public, max-age=86400");
+  return c.json({
+    sample: true,
+    notice:
+      "Static illustrative responses ($0.00). Call the live /v1/* endpoints with x402 for real-time data.",
+    service: SERVICE_NAME,
+    version: SERVICE_VERSION,
+    count: CATALOG.length,
+    samples: CATALOG.map((entry) => ({
+      id: entry.id,
+      pack: entry.pack,
+      endpoint: entry.path,
+      price_usd: entry.priceAmount,
+      sample_url: `${baseUrl}/samples/${entry.id}.json`,
+      live_example_url: `${baseUrl}${entry.path}?${new URLSearchParams(entry.exampleQueryParams).toString()}`,
+    })),
+  });
+}
+
+export function sampleByIdHandler(c: Context<AppBindings>) {
+  const baseUrl = resolveBaseUrl(c);
+  const rawId = (c.req.param("id") ?? "").trim();
+  const normalizedId = rawId.endsWith(".json") ? rawId.slice(0, -5) : rawId;
+
+  if (!normalizedId || !Object.hasOwn(CATALOG_BY_ID, normalizedId)) {
+    c.header("Cache-Control", "no-store");
+    return c.json(
+      {
+        error: "SAMPLE_NOT_FOUND",
+        message: "No static sample exists for that endpoint ID.",
+        samples_index: `${baseUrl}/samples`,
+      },
+      404,
+    );
+  }
+
+  const entry = CATALOG_BY_ID[normalizedId as keyof typeof CATALOG_BY_ID];
+  const liveExampleUrl = `${baseUrl}${entry.path}?${new URLSearchParams(entry.exampleQueryParams).toString()}`;
+  c.header("Cache-Control", "public, max-age=86400");
+  return c.json({
+    sample: true,
+    notice:
+      "Static illustrative response ($0.00). Call the live endpoint with x402 for real-time data.",
+    id: entry.id,
+    pack: entry.pack,
+    endpoint: entry.path,
+    price_usd: entry.priceAmount,
+    live_example_url: liveExampleUrl,
+    sample_response: entry.outputExample,
   });
 }
 
@@ -316,8 +394,11 @@ export function openApiHandler(c: Context<AppBindings>) {
     };
   }
 
+  const ownershipProofs = parseOwnershipProofs(c.env.X402_OWNERSHIP_PROOFS);
+
   return c.json({
     openapi: "3.1.0",
+    ...(ownershipProofs.length > 0 ? { "x-discovery": { ownershipProofs } } : {}),
     info: {
       title: `${BRAND_HEADLINE}`,
       version: SERVICE_VERSION,
@@ -369,10 +450,12 @@ export function openApiHandler(c: Context<AppBindings>) {
             price_usd: { type: "string" },
             network: { type: "string" },
             asset: { type: "string" },
+            pay_to: { type: "string" },
             pay_only_on_success: { type: "boolean" },
             how_to_pay: { type: "string" },
             docs: { type: "string" },
             openapi: { type: "string" },
+            sample_preview: { type: "string" },
             terms_of_service: { type: "string" },
           },
         },
@@ -444,6 +527,7 @@ export function buildLlmsTxt(baseUrl: string, network: string): string {
     `- MCP Server Card: ${baseUrl}/.well-known/mcp/server-card.json`,
     `- A2A Agent Card: ${baseUrl}/.well-known/agent-card.json`,
     `- OpenAPI 3.1 Spec: ${baseUrl}/openapi.json`,
+    `- Static Sample Outputs ($0.00): ${baseUrl}/samples`,
     `- Sitemap: ${baseUrl}/sitemap.xml`,
     `- Security Policy (RFC 9116): ${baseUrl}/.well-known/security.txt`,
     `- Health Check: ${baseUrl}/health`,
@@ -520,6 +604,7 @@ export function agentCardHandler(c: Context<AppBindings>) {
       mcp: `${baseUrl}/mcp`,
       mcp_server_card: `${baseUrl}/.well-known/mcp/server-card.json`,
       openapi: `${baseUrl}/openapi.json`,
+      samples: `${baseUrl}/samples`,
       llms: `${baseUrl}/llms.txt`,
       health: `${baseUrl}/health`,
     },
@@ -651,6 +736,7 @@ export function mcpServerCardHandler(c: Context<AppBindings>) {
       api_catalog: `${baseUrl}/.well-known/api-catalog`,
       agent_card: `${baseUrl}/.well-known/agent-card.json`,
       openapi: `${baseUrl}/openapi.json`,
+      samples: `${baseUrl}/samples`,
       llms: `${baseUrl}/llms.txt`,
     },
   });

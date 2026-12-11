@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { DISCLAIMER, getEndpointById, getEndpointByPath } from "../src/config/catalog";
+import { CATALOG, DISCLAIMER, getEndpointById, getEndpointByPath } from "../src/config/catalog";
 import app, { pruneOldChallengedRequests } from "../src/index";
 import { isolateCache } from "../src/lib/cache";
 import {
@@ -1099,5 +1099,113 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
 
     const appleIcon = readFileSync(resolve(process.cwd(), "public/apple-touch-icon.png"));
     expect(Array.from(appleIcon.subarray(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  });
+
+  it("serves static /samples index and per-endpoint previews with strict 404 no-store and dynamic base URL", async () => {
+    const { db, insertedRows } = createMockDb(false);
+    const env = makeEnv(db, { PUBLIC_BASE_URL: "https://preview.exactjson.example" });
+
+    const indexRes = await app.request("https://preview.exactjson.example/samples", {}, env);
+    expect(indexRes.status).toBe(200);
+    expect(indexRes.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(indexRes.headers.get("access-control-allow-origin")).toBe("*");
+    const indexBody = (await indexRes.json()) as {
+      sample: boolean;
+      count: number;
+      samples: Array<{ id: string; sample_url: string; live_example_url: string }>;
+    };
+    expect(indexBody.sample).toBe(true);
+    expect(indexBody.count).toBe(CATALOG.length);
+    expect(indexBody.samples.length).toBe(CATALOG.length);
+
+    for (const entry of CATALOG) {
+      const res = await app.request(
+        `https://preview.exactjson.example/samples/${entry.id}.json`,
+        {},
+        env,
+      );
+      expect(res.status, `Sample route failed for ${entry.id}`).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("public, max-age=86400");
+      const body = (await res.json()) as {
+        sample: boolean;
+        id: string;
+        endpoint: string;
+        price_usd: string;
+        live_example_url: string;
+        sample_response: { metadata?: { attributions?: unknown[] } };
+      };
+      expect(body.sample).toBe(true);
+      expect(body.id).toBe(entry.id);
+      expect(body.endpoint).toBe(entry.path);
+      expect(body.price_usd).toBe(entry.priceAmount);
+      expect(body.live_example_url.startsWith(`https://preview.exactjson.example${entry.path}?`)).toBe(
+        true,
+      );
+      expect(Array.isArray(body.sample_response.metadata?.attributions)).toBe(true);
+      expect((body.sample_response.metadata?.attributions ?? []).length).toBeGreaterThan(0);
+    }
+
+    // Also supports bare ID without .json extension
+    const bareRes = await app.request(
+      "https://preview.exactjson.example/samples/oss_package_audit",
+      {},
+      env,
+    );
+    expect(bareRes.status).toBe(200);
+    expect(bareRes.headers.get("cache-control")).toBe("public, max-age=86400");
+
+    // Unknown and prototype keys return 404 with Cache-Control: no-store
+    for (const badId of ["does_not_exist", "__proto__", "constructor.json", "toString"]) {
+      const badRes = await app.request(
+        `https://preview.exactjson.example/samples/${badId}`,
+        {},
+        env,
+      );
+      expect(badRes.status, `Expected 404 for sample '${badId}'`).toBe(404);
+      expect(badRes.headers.get("cache-control")).toBe("no-store");
+    }
+
+    // Zero D1 writes from /samples traffic
+    expect(insertedRows.length).toBe(0);
+  });
+
+  it("emits env-driven EIP-191 ownershipProofs in /openapi.json and /.well-known/x402 while ignoring malformed entries", async () => {
+    const { db } = createMockDb(false);
+    const validProof1 = `0x${"ab".repeat(65)}`;
+    const validProof2 = `0x${"cd".repeat(65)}`;
+
+    // Malformed / blank env omits ownershipProofs cleanly
+    const badEnv = makeEnv(db, {
+      X402_OWNERSHIP_PROOFS: "not-a-sig, 0x1234, , 0xzzzz",
+    });
+    const badOa = (await (
+      await app.request("http://localhost:8787/openapi.json", {}, badEnv)
+    ).json()) as { "x-discovery"?: unknown };
+    const badWk = (await (
+      await app.request("http://localhost:8787/.well-known/x402", {}, badEnv)
+    ).json()) as { ownershipProofs?: unknown };
+    expect(badOa["x-discovery"]).toBeUndefined();
+    expect(badWk.ownershipProofs).toBeUndefined();
+
+    // Valid proofs deduplicate case-insensitively and filter out malformed neighbors
+    const goodEnv = makeEnv(db, {
+      X402_OWNERSHIP_PROOFS: ` ${validProof1}, invalid, ${validProof2}, ${validProof1.toUpperCase().replace(/^0X/, "0x")} `,
+    });
+    const goodOa = (await (
+      await app.request("http://localhost:8787/openapi.json", {}, goodEnv)
+    ).json()) as {
+      "x-discovery"?: { ownershipProofs?: string[] };
+      components: {
+        schemas: { PaymentRequiredResponse: { properties: Record<string, unknown> } };
+      };
+    };
+    const goodWk = (await (
+      await app.request("http://localhost:8787/.well-known/x402", {}, goodEnv)
+    ).json()) as { ownershipProofs?: string[] };
+
+    expect(goodOa["x-discovery"]).toEqual({ ownershipProofs: [validProof1, validProof2] });
+    expect(goodWk.ownershipProofs).toEqual([validProof1, validProof2]);
+    expect(goodOa.components.schemas.PaymentRequiredResponse.properties.sample_preview).toBeDefined();
+    expect(goodOa.components.schemas.PaymentRequiredResponse.properties.pay_to).toBeDefined();
   });
 });

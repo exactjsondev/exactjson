@@ -10,6 +10,7 @@ import { app } from "../src/index";
 import { BoundedTtlCache } from "../src/lib/cache";
 import { lookupStaticCountry } from "../src/lib/countries";
 import { fetchJsonWithTimeout, fetchTextWithTimeout, UpstreamError } from "../src/lib/http";
+import { markMcpInternalRequest } from "../src/lib/transport";
 import {
   clearServiceControlCache,
   getServiceControlState,
@@ -248,7 +249,7 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
     clearServiceControlCache(cache);
   });
 
-  it("caps CHALLENGED_402 D1 inserts per isolate window without throttling SETTLED rows", async () => {
+  it("samples and caps HTTP CHALLENGED_402 D1 inserts while logging MCP 402s up to 30/min and never throttling SETTLED or UNSETTLED_ERROR rows", async () => {
     resetTelemetryRateLimits();
     let inserts = 0;
     const mockDb = {
@@ -269,23 +270,49 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
     testApp.use("/v1/*", telemetryMiddleware);
     testApp.get("/v1/perps/snapshot", (c) => {
       if (c.req.query("settle") === "1") {
-        const payResp = btoa(JSON.stringify({ success: true, transaction: "0xabc", network: "eip155:8453" }));
+        const payResp = btoa(
+          JSON.stringify({ success: true, transaction: "0xabc", network: "eip155:8453" }),
+        );
         return c.json({ ok: true }, 200, { "PAYMENT-RESPONSE": payResp });
+      }
+      if (c.req.query("fail") === "1") {
+        c.set("upstream_error", "UPSTREAM_TEST");
+        return c.json({ error: "UPSTREAM_UNAVAILABLE" }, 502);
       }
       return c.json({ error: "Payment required" }, 402);
     });
 
     const env = { DB: mockDb, X402_NETWORK: "eip155:8453" } as Env;
-    for (let i = 0; i < 65; i += 1) {
+    // First 2 HTTP 402 probes write immediately, then 1-in-10 sampling up to 8/min hard cap
+    for (let i = 0; i < 10; i += 1) {
       await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC", {}, env);
     }
     await new Promise((r) => setTimeout(r, 10));
-    expect(inserts).toBe(60);
+    expect(inserts).toBe(2);
 
-    // SETTLED row is never throttled even after 402 window is exhausted
-    await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&settle=1", {}, env);
+    // Remaining 70 probes hit #12, #22, #32, #42, #52, #62 (6 more writes -> cap 8/min)
+    for (let i = 0; i < 70; i += 1) {
+      await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC", {}, env);
+    }
     await new Promise((r) => setTimeout(r, 10));
-    expect(inserts).toBe(61);
+    expect(inserts).toBe(8);
+
+    // MCP CHALLENGED_402 rows use an independent 100% bucket up to 30/min
+    for (let i = 0; i < 35; i += 1) {
+      const mcpReq = markMcpInternalRequest(
+        new Request("http://localhost/v1/perps/snapshot?coin=BTC"),
+        new Request("http://localhost/mcp"),
+      );
+      await testApp.fetch(mcpReq, env);
+    }
+    await new Promise((r) => setTimeout(r, 10));
+    expect(inserts).toBe(38);
+
+    // SETTLED and UNSETTLED_ERROR rows are never throttled even after 402 windows are exhausted
+    await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&settle=1", {}, env);
+    await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&fail=1", {}, env);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(inserts).toBe(40);
 
     // VERIFY_FAILED rows are independently capped per isolate window (30/min) while SETTLED remains unthrottled
     for (let i = 0; i < 40; i += 1) {
@@ -296,11 +323,11 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
       );
     }
     await new Promise((r) => setTimeout(r, 10));
-    expect(inserts).toBe(91);
+    expect(inserts).toBe(70);
 
     await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&settle=1", {}, env);
     await new Promise((r) => setTimeout(r, 10));
-    expect(inserts).toBe(92);
+    expect(inserts).toBe(71);
     resetTelemetryRateLimits();
   });
 

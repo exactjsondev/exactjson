@@ -48,6 +48,8 @@
       "/llms.txt",
       "/llms-full.txt",
       "/openapi.json",
+      "/samples",
+      "/samples/*",
       "/.well-known/*",
       "/mcp",
       "/mcp/*",

@@ -18,6 +18,7 @@ export interface Env {
   APP_ENV: AppEnvironment | string;
   X402_NETWORK: string;
   X402_PAY_TO: string;
+  X402_OWNERSHIP_PROOFS?: string;
   PUBLIC_BASE_URL?: string;
   CDP_API_KEY_ID?: string;
   CDP_API_KEY_SECRET?: string;

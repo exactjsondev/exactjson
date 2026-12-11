@@ -228,6 +228,7 @@ async function buildX402Instance(
             "Inspect the base64 PAYMENT-REQUIRED header (curl -i) and retry with PAYMENT-SIGNATURE via @x402/fetch, run `npx agentcash@latest fetch`, or connect via MCP: `npx -y exactjson-mcp`.",
           docs: `${baseUrl}/setup`,
           openapi: `${baseUrl}/openapi.json`,
+          sample_preview: `${baseUrl}/samples/${entry.id}.json`,
           terms_of_service: `${baseUrl}/terms`,
         },
       }),

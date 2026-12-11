@@ -1619,10 +1619,14 @@ describe("Two-tier cache singleflight budget isolation and lifecycle", () => {
         docs: string;
         pay_to: string;
         how_to_pay: string;
+        sample_preview: string;
       };
       expect(unpaidBody.docs).toBe("https://exactjson.com/setup");
       expect(unpaidBody.pay_to).toBe("0x7777777777777777777777777777777777777777");
       expect(unpaidBody.how_to_pay).toContain("npx agentcash@latest fetch");
+      expect(unpaidBody.sample_preview).toBe(
+        "https://exactjson.com/samples/oss_runtime_eol.json",
+      );
       const decodedReq = JSON.parse(
         Buffer.from(unpaid402.headers.get("PAYMENT-REQUIRED")!, "base64").toString("utf8"),
       ) as {

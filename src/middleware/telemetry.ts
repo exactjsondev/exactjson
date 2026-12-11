@@ -7,7 +7,7 @@ import {
   hasPaymentSignatureHeader,
 } from "../lib/headers";
 import { detectRequestTransport, getMcpOuterRequest } from "../lib/transport";
-import type { AppBindings, RequestOutcome } from "../types";
+import type { AppBindings, RequestOutcome, RequestTransport } from "../types";
 
 export function classifyOutcome(
   httpStatus: number,
@@ -121,9 +121,15 @@ export function extractTelemetryError(
 }
 
 const CHALLENGED_402_WINDOW_MS = 60_000;
-const CHALLENGED_402_MAX_PER_WINDOW = 60;
-let challenged402WindowStartMs = 0;
-let challenged402WindowCount = 0;
+const CHALLENGED_402_HTTP_MAX_PER_WINDOW = 8;
+const CHALLENGED_402_HTTP_FULL_BURST = 2;
+const CHALLENGED_402_HTTP_SAMPLE_EVERY = 10;
+const CHALLENGED_402_MCP_MAX_PER_WINDOW = 30;
+let challenged402HttpWindowStartMs = 0;
+let challenged402HttpSeenCount = 0;
+let challenged402HttpWrittenCount = 0;
+let challenged402McpWindowStartMs = 0;
+let challenged402McpWrittenCount = 0;
 
 const VERIFY_FAILED_WINDOW_MS = 60_000;
 const VERIFY_FAILED_MAX_PER_WINDOW = 30;
@@ -131,23 +137,56 @@ let verifyFailedWindowStartMs = 0;
 let verifyFailedWindowCount = 0;
 
 export function resetTelemetryRateLimits(): void {
-  challenged402WindowStartMs = 0;
-  challenged402WindowCount = 0;
+  challenged402HttpWindowStartMs = 0;
+  challenged402HttpSeenCount = 0;
+  challenged402HttpWrittenCount = 0;
+  challenged402McpWindowStartMs = 0;
+  challenged402McpWrittenCount = 0;
   verifyFailedWindowStartMs = 0;
   verifyFailedWindowCount = 0;
 }
 
-function allowChallenged402Write(nowMs: number = Date.now()): boolean {
-  if (nowMs - challenged402WindowStartMs >= CHALLENGED_402_WINDOW_MS) {
-    challenged402WindowStartMs = nowMs;
-    challenged402WindowCount = 1;
+function allowChallenged402Write(
+  transport: RequestTransport,
+  nowMs: number = Date.now(),
+): boolean {
+  if (transport === "mcp") {
+    if (nowMs - challenged402McpWindowStartMs >= CHALLENGED_402_WINDOW_MS) {
+      challenged402McpWindowStartMs = nowMs;
+      challenged402McpWrittenCount = 1;
+      return true;
+    }
+    if (challenged402McpWrittenCount >= CHALLENGED_402_MCP_MAX_PER_WINDOW) {
+      return false;
+    }
+    challenged402McpWrittenCount += 1;
     return true;
   }
-  if (challenged402WindowCount >= CHALLENGED_402_MAX_PER_WINDOW) {
+
+  if (nowMs - challenged402HttpWindowStartMs >= CHALLENGED_402_WINDOW_MS) {
+    challenged402HttpWindowStartMs = nowMs;
+    challenged402HttpSeenCount = 1;
+    challenged402HttpWrittenCount = 1;
+    return true;
+  }
+
+  challenged402HttpSeenCount += 1;
+  if (challenged402HttpWrittenCount >= CHALLENGED_402_HTTP_MAX_PER_WINDOW) {
     return false;
   }
-  challenged402WindowCount += 1;
-  return true;
+  if (challenged402HttpSeenCount <= CHALLENGED_402_HTTP_FULL_BURST) {
+    challenged402HttpWrittenCount += 1;
+    return true;
+  }
+  if (
+    (challenged402HttpSeenCount - CHALLENGED_402_HTTP_FULL_BURST) %
+      CHALLENGED_402_HTTP_SAMPLE_EVERY ===
+    0
+  ) {
+    challenged402HttpWrittenCount += 1;
+    return true;
+  }
+  return false;
 }
 
 function allowVerifyFailedWrite(nowMs: number = Date.now()): boolean {
@@ -203,8 +242,8 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
     return;
   }
 
-  // Bound unpaid 402 and verification-failure writes per isolate window without throttling revenue or outage telemetry
-  if (outcome === "CHALLENGED_402" && !allowChallenged402Write()) {
+  // Bound unpaid 402 (sampling high-frequency HTTP probes, keeping 100% MCP up to 30/min) and verification-failure writes without throttling revenue or outage telemetry
+  if (outcome === "CHALLENGED_402" && !allowChallenged402Write(transport)) {
     return;
   }
   if (outcome === "VERIFY_FAILED" && !allowVerifyFailedWrite()) {

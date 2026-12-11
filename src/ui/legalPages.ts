@@ -333,7 +333,7 @@ export function buildPrivacyMarkdown(baseUrl: string, imprint: OperatorImprint):
     "- **Public Base Blockchain (`eip155:8453`):** Settled USDC transfers are written publicly to the Base ledger by protocol design.",
     "",
     "## 4. Retention Schedule",
-    "- `CHALLENGED_402` (unpaid price quotes): automatically pruned daily after **7 days**.",
+    "- `CHALLENGED_402` (unpaid price quotes; high-frequency HTTP probes are sampled and rate-limited): automatically pruned daily after **7 days**.",
     "- `VERIFY_FAILED` (invalid signatures): automatically pruned daily after **14 days**.",
     "- `UNSETTLED_ERROR` (`400`, `404`, `405`, `503`): automatically pruned daily after **30 days**.",
     "- `UNSETTLED_ERROR` (`408` post-verification client disconnects and `500`/`502` server or upstream outages; pre-verification disconnects log zero rows): automatically pruned daily after **90 days**.",
@@ -420,7 +420,7 @@ export function renderPrivacyHtml(baseUrl: string, imprint: OperatorImprint): st
         <span class="coord ok">04 · Retention schedule</span>
         <h2>Automated daily deletion</h2>
         <dl class="legal-dl">
-          <dt>Unpaid <code>402</code> quotes</dt><dd>Deleted daily after <strong>7 days</strong></dd>
+          <dt>Unpaid <code>402</code> quotes</dt><dd>Deleted daily after <strong>7 days</strong> (high-frequency HTTP probes are sampled and rate-limited)</dd>
           <dt><code>VERIFY_FAILED</code> rows</dt><dd>Deleted daily after <strong>14 days</strong></dd>
           <dt>Client / pause errors (<code>400/404/405/503</code>)</dt><dd>Deleted daily after <strong>30 days</strong></dd>
           <dt>Post-verify disconnects &amp; server errors (<code>408/500/502</code>)</dt><dd>Deleted daily after <strong>90 days</strong> (pre-verify disconnects log zero rows)</dd>

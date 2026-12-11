@@ -28,6 +28,8 @@ import {
   privacyPageHandler,
   resolveBaseUrl,
   robotsTxtHandler,
+  sampleByIdHandler,
+  samplesIndexHandler,
   securityTxtHandler,
   setupPageHandler,
   sitemapXmlHandler,
@@ -104,6 +106,8 @@ app.use("/mcp", mcpCors);
 app.use("/mcp/*", mcpCors);
 app.use("/.well-known/*", x402Cors);
 app.use("/openapi.json", x402Cors);
+app.use("/samples", x402Cors);
+app.use("/samples/*", x402Cors);
 app.use("/llms.txt", x402Cors);
 app.use("/llms-full.txt", x402Cors);
 
@@ -133,6 +137,8 @@ app.get("/.well-known/agent-card.json", agentCardHandler);
 app.get("/.well-known/agent.json", agentCardHandler);
 app.get("/.well-known/security.txt", securityTxtHandler);
 app.get("/openapi.json", openApiHandler);
+app.get("/samples", samplesIndexHandler);
+app.get("/samples/:id", sampleByIdHandler);
 app.get("/llms.txt", llmsTxtHandler);
 
 // Remote Streamable HTTP MCP (stateless JSON-RPC 2.0; free discovery + paid /v1/* bridge)

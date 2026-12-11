@@ -1,0 +1,43 @@
+# Copy BOTH examples/ci-security-gate.mjs and this file (as
+# .github/workflows/supply-chain-gate.yml) into your repository.
+# Uses pull_request (never pull_request_target) so untrusted fork PRs cannot access
+# repository secrets and automatically fall back to $0 dry-run mode.
+
+name: ExactJSON Supply-Chain Gate
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  supply-chain-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Install x402 client dependencies (live paid mode only)
+        env:
+          HAS_BUYER_KEY: ${{ secrets.BUYER_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_BUYER_KEY" = "true" ]; then
+            npm install --no-save --ignore-scripts @x402/fetch @x402/evm viem
+          else
+            echo 'BUYER_PRIVATE_KEY unset; skipping live x402 install (running $0 dry-run).'
+          fi
+
+      - name: Run ExactJSON package & CVE check
+        env:
+          BUYER_PRIVATE_KEY: ${{ secrets.BUYER_PRIVATE_KEY }}
+          MAX_PAYMENT_USD: "$0.05"
+          PACKAGE_NAME: lodash
+          ECOSYSTEM: npm
+          CVE_ID: CVE-2024-3094
+        run: node examples/ci-security-gate.mjs "$PACKAGE_NAME" "$ECOSYSTEM" "$CVE_ID"
