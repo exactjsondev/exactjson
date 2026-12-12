@@ -15,7 +15,7 @@ const PACK_SPECS = {
     label: "Markets",
     plainTitle: "Perpetuals & U.S. Macro",
     samplePathWithQuery: "/v1/perps/snapshot?coin=BTC",
-    mcpRemotePath: "/mcp",
+    mcpRemotePath: "/mcp/markets",
     stdioArgs: ["-y", "exactjson-mcp"],
   },
   security: {
@@ -271,7 +271,47 @@ function renderJsonTokens(codeEl, rawJson) {
   codeEl.replaceChildren(frag);
 }
 
+function isOutsideDialogBounds(dialog, clientX, clientY) {
+  const rect = dialog.getBoundingClientRect();
+  return (
+    clientY < rect.top ||
+    clientY > rect.top + rect.height ||
+    clientX < rect.left ||
+    clientX > rect.left + rect.width
+  );
+}
+
 function initDialogs() {
+  let backdropPointerDownDialog = null;
+
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    document.addEventListener("pointerdown", (event) => {
+      if (
+        event.target instanceof HTMLDialogElement &&
+        event.target.classList.contains("modal-dialog") &&
+        event.target.open &&
+        isOutsideDialogBounds(event.target, event.clientX, event.clientY)
+      ) {
+        backdropPointerDownDialog = event.target;
+      } else {
+        backdropPointerDownDialog = null;
+      }
+    });
+
+    document.addEventListener("pointerup", (event) => {
+      const targetDialog = backdropPointerDownDialog;
+      backdropPointerDownDialog = null;
+      if (
+        targetDialog instanceof HTMLDialogElement &&
+        event.target === targetDialog &&
+        targetDialog.open &&
+        isOutsideDialogBounds(targetDialog, event.clientX, event.clientY)
+      ) {
+        targetDialog.close();
+      }
+    });
+  }
+
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || !(event.target instanceof Element)) return;
 
@@ -291,24 +331,6 @@ function initDialogs() {
       if (dialog instanceof HTMLDialogElement && dialog.open) {
         dialog.close();
       }
-      return;
-    }
-
-    if (
-      !("closedBy" in HTMLDialogElement.prototype) &&
-      event.target instanceof HTMLDialogElement &&
-      event.target.classList.contains("modal-dialog") &&
-      event.target.open
-    ) {
-      const rect = event.target.getBoundingClientRect();
-      const isInsideDialog =
-        rect.top <= event.clientY &&
-        event.clientY <= rect.top + rect.height &&
-        rect.left <= event.clientX &&
-        event.clientX <= rect.left + rect.width;
-      if (!isInsideDialog) {
-        event.target.close();
-      }
     }
   });
 }
@@ -319,7 +341,7 @@ function initToolPreviewDialog() {
   const eyebrowEl = dialog instanceof HTMLElement ? dialog.querySelector(".modal-eyebrow") : null;
   const summaryEl = document.getElementById("preview-dialog-summary");
   const urlCodeEl = document.getElementById("preview-dialog-url");
-  const urlLinkEl = document.getElementById("preview-dialog-url-link");
+  const sampleLinkEl = document.getElementById("preview-dialog-sample-link");
   const codeLabelEl = document.getElementById("preview-dialog-code-label");
   const jsonEl = document.getElementById("preview-dialog-json");
   const connectBtn = document.getElementById("preview-dialog-connect");
@@ -334,6 +356,7 @@ function initToolPreviewDialog() {
       const price = previewBtn.dataset.previewPrice || "";
       const summary = previewBtn.dataset.previewSummary || "";
       const sampleUrl = previewBtn.dataset.sampleUrl || "";
+      const samplePage = previewBtn.dataset.samplePage || "";
       const rawPack = previewBtn.dataset.previewPack || "all";
       const pack = Object.hasOwn(PACK_SPECS, rawPack) ? rawPack : "all";
       const packLabel = PACK_SPECS[pack].label;
@@ -342,7 +365,7 @@ function initToolPreviewDialog() {
         titleEl.textContent = path;
       }
       if (eyebrowEl) {
-        eyebrowEl.textContent = `${price} · ${packLabel}`;
+        eyebrowEl.textContent = `Illustrative sample ($0.00) · ${price} · ${packLabel}`;
       }
       if (summaryEl) {
         summaryEl.textContent = summary;
@@ -350,11 +373,11 @@ function initToolPreviewDialog() {
       if (urlCodeEl) {
         urlCodeEl.textContent = sampleUrl;
       }
-      if (urlLinkEl instanceof HTMLAnchorElement) {
-        urlLinkEl.href = SAFE_HTTP_URL_RE.test(sampleUrl) ? sampleUrl : "#";
+      if (sampleLinkEl instanceof HTMLAnchorElement) {
+        sampleLinkEl.href = SAFE_HTTP_URL_RE.test(samplePage) ? samplePage : "/samples";
       }
       if (codeLabelEl) {
-        codeLabelEl.textContent = `${path} · HTTP 200 OK`;
+        codeLabelEl.textContent = `Illustrative sample ($0.00) · ${path}`;
       }
       if (jsonEl instanceof HTMLElement) {
         const tpl = document.getElementById(`tpl-json-${toolId}`);
@@ -493,6 +516,20 @@ async def main() -> None:
 asyncio.run(main())`;
 }
 
+function buildZeroKeySnippet(baseUrl, packId) {
+  const spec = PACK_SPECS[packId];
+  const liveUrl = `${baseUrl}${spec.samplePathWithQuery}`;
+  return `# Option A — AgentCash CLI (zero exported private keys; pays /v1/* over HTTP)
+npx agentcash@latest fetch "${liveUrl}"
+
+# Option B — Coinbase Wallet MCP (zero exported private keys; call HTTP /v1/* via Wallet MCP)
+# Connect https://wallet-mcp.coinbase.com in your MCP host, then ask your agent to fetch:
+# ${liveUrl}
+
+# Note: x402-native MCP clients can connect directly to:
+# ${baseUrl}${spec.mcpRemotePath}`;
+}
+
 function initSetupGenerator() {
   const generators = Array.from(document.querySelectorAll("[data-setup-generator]"));
 
@@ -504,15 +541,19 @@ function initSetupGenerator() {
     const rawNetwork = (gen.dataset.network || "").trim();
     const network = /^eip155:\d+$/.test(rawNetwork) ? rawNetwork : "eip155:8453";
     const packButtons = Array.from(gen.querySelectorAll("[data-gen-pack]"));
+    const tabsBar = gen.querySelector(".gen-tabs");
+    const modeRadios = Array.from(gen.querySelectorAll("[data-gen-radio]"));
     const statusEl = gen.querySelector("[data-gen-status]");
     const promptLabelEl = gen.querySelector('[data-gen-label="prompt"]');
     const mcpLabelEl = gen.querySelector('[data-gen-label="mcp"]');
     const sdkLabelEl = gen.querySelector('[data-gen-label="sdk"]');
     const pythonLabelEl = gen.querySelector('[data-gen-label="python"]');
+    const zeroKeyLabelEl = gen.querySelector('[data-gen-label="zerokey"]');
     const promptCodeEl = gen.querySelector('[data-gen-code="prompt"]');
     const mcpCodeEl = gen.querySelector('[data-gen-code="mcp"]');
     const sdkCodeEl = gen.querySelector('[data-gen-code="sdk"]');
     const pythonCodeEl = gen.querySelector('[data-gen-code="python"]');
+    const zeroKeyCodeEl = gen.querySelector('[data-gen-code="zerokey"]');
     const remoteUrlEl = gen.querySelector("[data-gen-remote-url]");
 
     const selectPack = (packId) => {
@@ -542,6 +583,9 @@ function initSetupGenerator() {
       if (pythonLabelEl) {
         pythonLabelEl.textContent = `Python · ${spec.plainTitle}`;
       }
+      if (zeroKeyLabelEl) {
+        zeroKeyLabelEl.textContent = `Zero-Key · ${spec.plainTitle}`;
+      }
       if (promptCodeEl) {
         promptCodeEl.textContent = buildVibePrompt(baseUrl, packId);
       }
@@ -554,6 +598,9 @@ function initSetupGenerator() {
       if (pythonCodeEl) {
         pythonCodeEl.textContent = buildPythonSdkSnippet(baseUrl, packId, network);
       }
+      if (zeroKeyCodeEl) {
+        zeroKeyCodeEl.textContent = buildZeroKeySnippet(baseUrl, packId);
+      }
       if (remoteUrlEl) {
         remoteUrlEl.textContent = `${baseUrl}${spec.mcpRemotePath}`;
       }
@@ -564,6 +611,23 @@ function initSetupGenerator() {
       btn.addEventListener("click", () => {
         const packId = btn.dataset.genPack || "";
         selectPack(packId);
+      });
+    }
+
+    for (const radio of modeRadios) {
+      if (!(radio instanceof HTMLInputElement)) continue;
+      radio.addEventListener("change", () => {
+        if (!(tabsBar instanceof HTMLElement)) return;
+        const label = gen.querySelector(`label[for="${CSS.escape(radio.id)}"]`);
+        if (!(label instanceof HTMLElement)) return;
+        const targetLeft = Math.max(
+          0,
+          label.offsetLeft - Math.max(0, (tabsBar.clientWidth - label.offsetWidth) / 2),
+        );
+        tabsBar.scrollTo({
+          left: targetLeft,
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+        });
       });
     }
   }
@@ -671,7 +735,50 @@ function initEndpointSearch() {
   }
 }
 
+function initMobileNav() {
+  const navMenu = document.getElementById("site-nav-menu");
+  if (!(navMenu instanceof HTMLElement)) return;
+
+  const mq = window.matchMedia("(max-width: 760px)");
+  const syncPopoverAttr = () => {
+    if (mq.matches) {
+      if (!navMenu.hasAttribute("popover")) {
+        navMenu.setAttribute("popover", "auto");
+      }
+    } else {
+      if (typeof navMenu.hidePopover === "function") {
+        try {
+          if (navMenu.matches(":popover-open")) {
+            navMenu.hidePopover();
+          }
+        } catch {
+          // Ignore if popover is already dismissed or pseudo-class unsupported
+        }
+      }
+      navMenu.removeAttribute("popover");
+    }
+  };
+
+  syncPopoverAttr();
+  if (typeof mq.addEventListener === "function") {
+    mq.addEventListener("change", syncPopoverAttr);
+  }
+
+  navMenu.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    if (!event.target.closest("a[href]")) return;
+    if (typeof navMenu.hidePopover === "function") {
+      try {
+        navMenu.hidePopover();
+      } catch {
+        // Ignore on desktop where popover attribute is removed
+      }
+    }
+  });
+}
+
 initPolarity();
+initMobileNav();
 initCopyButtons();
 initDialogs();
 initToolPreviewDialog();

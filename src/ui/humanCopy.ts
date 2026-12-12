@@ -89,7 +89,7 @@ export const HUMAN_PACK_META: Readonly<Record<SetupPackChoice, HumanPackMeta>> =
       "Mark/oracle basis, funding APR, depth imbalance, and tier-by-tier VWAP slippage.",
     examplePrice: "$0.005–$0.01",
     samplePathWithQuery: "/v1/perps/snapshot?coin=BTC",
-    mcpRemotePath: "/mcp",
+    mcpRemotePath: "/mcp/markets",
     stdioArgs: ["-y", "exactjson-mcp"],
   },
   security: {
@@ -320,6 +320,20 @@ async def main() -> None:
 asyncio.run(main())`;
 }
 
+export function buildZeroKeySnippet(baseUrl: string, pack: SetupPackChoice): string {
+  const meta = HUMAN_PACK_META[pack];
+  const liveUrl = `${baseUrl}${meta.samplePathWithQuery}`;
+  return `# Option A — AgentCash CLI (zero exported private keys; pays /v1/* over HTTP)
+npx agentcash@latest fetch "${liveUrl}"
+
+# Option B — Coinbase Wallet MCP (zero exported private keys; call HTTP /v1/* via Wallet MCP)
+# Connect ${WALLET_LINKS.walletMcpEndpoint} in your MCP host, then ask your agent to fetch:
+# ${liveUrl}
+
+# Note: x402-native MCP clients can connect directly to:
+# ${baseUrl}${meta.mcpRemotePath}`;
+}
+
 export interface DialogOptions {
   id: string;
   title: string;
@@ -379,6 +393,7 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
   const mcpRaw = buildMcpConfigSnippet(opts.baseUrl, pack);
   const sdkRaw = buildSdkSnippet(opts.baseUrl, pack, network);
   const pythonRaw = buildPythonSdkSnippet(opts.baseUrl, pack, network);
+  const zeroKeyRaw = buildZeroKeySnippet(opts.baseUrl, pack);
   const packMeta = HUMAN_PACK_META[pack];
   const statusText =
     pack === "all"
@@ -403,6 +418,8 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
       <label class="tab-trigger" for="${safeId}-mode-sdk">3. TypeScript SDK</label>
       <input type="radio" name="${safeId}-mode" id="${safeId}-mode-python" data-gen-radio="python" class="sr-control">
       <label class="tab-trigger" for="${safeId}-mode-python">4. Python SDK</label>
+      <input type="radio" name="${safeId}-mode" id="${safeId}-mode-zerokey" data-gen-radio="zerokey" class="sr-control">
+      <label class="tab-trigger" for="${safeId}-mode-zerokey">5. Zero-Key (AgentCash)</label>
     </div>
 
     <div class="gen-pane" data-gen-pane="prompt">
@@ -460,6 +477,21 @@ export function renderPackSetupWidget(opts: PackSetupWidgetOptions): string {
         receiptRight: "Payment is authentication",
         codeDataAttr: 'data-gen-code="python"',
         labelDataAttr: 'data-gen-label="python"',
+      })}
+    </div>
+
+    <div class="gen-pane" data-gen-pane="zerokey">
+      <p class="gen-note">Prefer zero exported private keys? Call <code>/v1/*</code> directly over HTTP via <strong><a href="${WALLET_LINKS.agentCash}" target="_blank" rel="noopener noreferrer">AgentCash ↗</a></strong> or <strong><a href="${WALLET_LINKS.walletMcpDocs}" target="_blank" rel="noopener noreferrer">Coinbase Wallet MCP ↗</a></strong> (passkey-friendly; no raw <code>0x...</code> key required).</p>
+      ${renderCodeWell({
+        id: `${opts.idPrefix}-code-zerokey`,
+        label: `Zero-Key · ${packMeta.plainTitle}`,
+        copyLabel: "Copy zero-key AgentCash and Coinbase Wallet MCP snippet",
+        codeHtml: highlightCode(zeroKeyRaw, "bash"),
+        receiptLeft: "Zero exported private keys · $0 ETH gas",
+        receiptRight: "400 / 404 / 502 = $0.00",
+        codeDataAttr: 'data-gen-code="zerokey"',
+        labelDataAttr: 'data-gen-label="zerokey"',
+        wrap: true,
       })}
     </div>
   </div>`;

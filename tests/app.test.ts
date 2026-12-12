@@ -468,7 +468,14 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain('id="discovery"');
     expect(html).toContain("@x402/fetch");
     expect(html).toContain('<meta name="color-scheme" content="light">');
-    expect(html).toContain('id="tool-preview-dialog"');
+    expect(html).toContain("1. Sample Output");
+    expect(html).toContain("Illustrative sample ($0.00)");
+    expect(html).toContain('id="site-nav-menu"');
+    expect(html).toContain('popover="auto"');
+    expect(html).toContain('class="nav-menu-btn"');
+    expect(html).toContain('href="http://localhost:8787/samples/oss_package_audit"');
+    expect(html).toContain('id="preview-dialog-sample-link"');
+    expect(html).not.toContain('id="preview-dialog-url-link"');
     expect(html).not.toContain('id="wallet-quick-dialog"');
     expect(html).not.toContain('id="disclaimer-dialog"');
     expect(html).toContain("data-setup-generator");
@@ -534,8 +541,17 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     );
     expect(jsonOverMd.headers.get("content-type")).toContain("application/json");
 
-    // Dedicated setup, docs, pricing, and trust pages (HTML + Markdown negotiation)
-    for (const pagePath of ["/setup", "/docs", "/pricing", "/about", "/contact", "/privacy"]) {
+    // Dedicated setup, samples, docs, pricing, and trust pages (HTML + Markdown negotiation)
+    for (const pagePath of [
+      "/setup",
+      "/samples",
+      "/samples/oss_package_audit",
+      "/docs",
+      "/pricing",
+      "/about",
+      "/contact",
+      "/privacy",
+    ]) {
       const htmlPage = await app.request(
         `http://localhost:8787${pagePath}`,
         { headers: { Accept: "text/html" } },
@@ -561,6 +577,26 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
           "https://www.x402scan.com/server/fd682ffe-1911-48a2-9fee-1c7ac6eed7bc",
         );
         expect(body).toContain('<details class="sample-details">');
+        expect(body).toContain("4 paid + 2 free = 6 tools");
+        expect(body).toContain('class="param-chip-list"');
+        expect(body).toContain("View sample ($0) →");
+        expect(body).not.toMatch(/<a[^>]+href="[^"]*\/v1\//);
+      }
+      if (pagePath === "/pricing") {
+        expect(body).toContain("PAYMENT-RESPONSE");
+        expect(body).toContain("Art. 52(4) AWR");
+      }
+      if (pagePath === "/samples") {
+        expect(body).toContain("Static sample outputs");
+        expect(body).toContain("Illustrative samples · $0.00");
+        expect(body).toContain('class="swiss-section pack-filter-scope no-bottom-border"');
+        expect(body).toContain("/samples/oss_package_audit.json");
+      }
+      if (pagePath === "/samples/oss_package_audit") {
+        expect(body).toContain("Illustrative sample ($0.00)");
+        expect(body).toContain('<span class="tok-kw">npx</span> agentcash@latest fetch');
+        expect(body).toContain("Primary source notices");
+        expect(body).toContain("not a substitute for full code review");
       }
       if (pagePath === "/setup") {
         expect(body).toContain("3-Step Quickstart Pipeline");
@@ -587,6 +623,8 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
           "Selected: Security (Code, Domain &amp; MLOps Safety) · Remote MCP: /mcp/security",
         );
         expect(body).toContain("4. Python SDK");
+        expect(body).toContain("5. Zero-Key (AgentCash)");
+        expect(body).toContain("npx agentcash@latest fetch");
         expect(body).toContain("x402HttpxClient(client)");
         expect(body).toContain("set_spend_controls");
         expect(body).toContain("register_policy");
@@ -620,6 +658,9 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       expect(mdText.startsWith("# ")).toBe(true);
       if (pagePath === "/setup") {
         expect(mdText).toContain("Point directly to `http://localhost:8787/mcp`");
+        expect(mdText).toContain("Option E: Zero-Key");
+        expect(mdText).toContain("npx agentcash@latest fetch");
+        expect(mdText).toContain("http://localhost:8787/mcp/markets");
         expect(mdText).toContain("MAX_SESSION_SPEND_USD");
         const hexKeyCast = ["process.env.BUYER_PRIVATE_KEY as `0x$", "{string}`"].join("");
         expect(mdText).toContain(hexKeyCast);
@@ -1154,7 +1195,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(bareRes.status).toBe(200);
     expect(bareRes.headers.get("cache-control")).toBe("public, max-age=86400");
 
-    // Unknown and prototype keys return 404 with Cache-Control: no-store
+    // Unknown and prototype keys return 404 with Cache-Control: no-store and Vary: Accept across JSON, HTML, and Markdown
     for (const badId of ["does_not_exist", "__proto__", "constructor.json", "toString"]) {
       const badRes = await app.request(
         `https://preview.exactjson.example/samples/${badId}`,
@@ -1163,7 +1204,66 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       );
       expect(badRes.status, `Expected 404 for sample '${badId}'`).toBe(404);
       expect(badRes.headers.get("cache-control")).toBe("no-store");
+      expect(badRes.headers.get("vary")).toContain("Accept");
     }
+
+    // Explicit .json suffix always returns JSON 404 even when browser Accept: text/html is sent
+    const badJsonHtmlAccept = await app.request(
+      "https://preview.exactjson.example/samples/unknown_id.json",
+      { headers: { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" } },
+      env,
+    );
+    expect(badJsonHtmlAccept.status).toBe(404);
+    expect(badJsonHtmlAccept.headers.get("cache-control")).toBe("no-store");
+    expect(badJsonHtmlAccept.headers.get("vary")).toContain("Accept");
+    expect(badJsonHtmlAccept.headers.get("content-type")).toContain("application/json");
+    expect(((await badJsonHtmlAccept.json()) as { error: string }).error).toBe("SAMPLE_NOT_FOUND");
+
+    // Browser HTML 404 and agent Markdown 404 escape untrusted :id cleanly
+    const badHtmlSample = await app.request(
+      "https://preview.exactjson.example/samples/does_not_exist",
+      { headers: { Accept: "text/html" } },
+      env,
+    );
+    expect(badHtmlSample.status).toBe(404);
+    expect(badHtmlSample.headers.get("cache-control")).toBe("no-store");
+    expect(badHtmlSample.headers.get("vary")).toContain("Accept");
+    expect(badHtmlSample.headers.get("content-type")).toContain("text/html");
+    expect(badHtmlSample.headers.get("content-security-policy")).toContain("default-src 'none'");
+
+    const badMdSample = await app.request(
+      "https://preview.exactjson.example/samples/%5Bbad%5D%60id%60",
+      { headers: { Accept: "text/markdown" } },
+      env,
+    );
+    expect(badMdSample.status).toBe(404);
+    expect(badMdSample.headers.get("cache-control")).toBe("no-store");
+    expect(badMdSample.headers.get("vary")).toContain("Accept");
+    expect(badMdSample.headers.get("content-type")).toContain("text/markdown");
+    const badMdText = await badMdSample.text();
+    expect(badMdText).toContain("# 404 Not Found");
+    expect(badMdText).not.toContain("[bad]`id`");
+
+    // Verify /samples HTML and Markdown 200 responses emit Vary: Accept + Cache-Control
+    const htmlSamplesRes = await app.request(
+      "https://preview.exactjson.example/samples",
+      { headers: { Accept: "text/html" } },
+      env,
+    );
+    expect(htmlSamplesRes.status).toBe(200);
+    expect(htmlSamplesRes.headers.get("vary")).toContain("Accept");
+    expect(htmlSamplesRes.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(htmlSamplesRes.headers.get("content-security-policy")).toContain("default-src 'none'");
+
+    const mdSampleRes = await app.request(
+      "https://preview.exactjson.example/samples/oss_package_audit",
+      { headers: { Accept: "text/markdown" } },
+      env,
+    );
+    expect(mdSampleRes.status).toBe(200);
+    expect(mdSampleRes.headers.get("vary")).toContain("Accept");
+    expect(mdSampleRes.headers.get("content-type")).toContain("text/markdown");
+    expect(await mdSampleRes.text()).toContain("# Static Sample — GET /v1/oss/package-audit");
 
     // Zero D1 writes from /samples traffic
     expect(insertedRows.length).toBe(0);

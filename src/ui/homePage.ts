@@ -28,6 +28,7 @@ import {
   renderPackSetupWidget,
 } from "./humanCopy";
 import type { OperatorImprint } from "./legalPages";
+import { renderParamChips } from "./samplesPage";
 import { renderBrandJsonLd, renderSwissShell } from "./shell";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in src/ui/* to keep GET / cold starts < 10ms.
@@ -78,8 +79,10 @@ export function renderEndpointRows(
     .map((entry) => {
       const sampleQuery = `${entry.path}?${new URLSearchParams(entry.exampleQueryParams).toString()}`;
       const sampleUrl = `${baseUrl}${sampleQuery}`;
+      const samplePageUrl = `${baseUrl}/samples/${entry.id}`;
       const highlightedJson = getHighlightedSample(entry);
       const snippetId = `${idPrefix}-json-${entry.id}`;
+      const urlSnippetId = `${idPrefix}-url-${entry.id}`;
       const oneLiner = HUMAN_ENDPOINT_ONE_LINER[entry.id];
       const searchBlob = `${entry.path} ${entry.summary} ${oneLiner} ${entry.pack} ${entry.tags.join(" ")}`;
 
@@ -89,14 +92,26 @@ export function renderEndpointRows(
         <td>
           <strong>${escapeHtml(entry.summary)}</strong>
           <div class="desc">${escapeHtml(stripPackDisclaimer(entry))}</div>
-          <div class="sample">
-            <a href="${escapeHtml(sampleUrl)}"><code>${escapeHtml(sampleUrl)}</code></a>
+          ${renderParamChips(entry)}
+          <div class="sample-url-row">
+            <code id="${escapeHtml(urlSnippetId)}" class="sample-url-code">${escapeHtml(sampleUrl)}</code>
+            <span class="sample-url-actions">
+              <span class="copy-wrap">
+                <button type="button" class="copy-btn copy-btn-light" command="--copy" commandfor="${escapeHtml(urlSnippetId)}" aria-label="Copy live x402 URL for ${escapeHtml(entry.path)}">
+                  <span class="copy-text-idle" aria-hidden="true">Copy URL</span>
+                  <span class="copy-text-done" aria-hidden="true">✓ Copied</span>
+                  <span class="copy-text-fail" aria-hidden="true">! Failed</span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+              <a class="sample-link" href="${escapeHtml(samplePageUrl)}">View sample ($0) →</a>
+            </span>
           </div>
           <details class="sample-details">
             <summary>Sample JSON response (${escapeHtml(entry.path)})</summary>
             <div class="sample-json-wrap">
               <div class="code-well-bar">
-                <span class="code-well-label">${escapeHtml(entry.method)} ${escapeHtml(entry.path)} · HTTP 200 OK</span>
+                <span class="code-well-label">Illustrative sample ($0.00) · ${escapeHtml(entry.method)} ${escapeHtml(entry.path)}</span>
                 <span class="copy-wrap">
                   <button type="button" class="copy-btn" command="--copy" commandfor="${escapeHtml(snippetId)}" aria-label="Copy sample JSON for ${escapeHtml(entry.path)}">
                     <span class="copy-text-idle" aria-hidden="true">Copy</span>
@@ -123,6 +138,7 @@ function renderCompactEndpointRows(
     .map((entry) => {
       const sampleQuery = `${entry.path}?${new URLSearchParams(entry.exampleQueryParams).toString()}`;
       const sampleUrl = `${baseUrl}${sampleQuery}`;
+      const samplePageUrl = `${baseUrl}/samples/${entry.id}`;
       const isPopular = POPULAR_ENDPOINT_SET.has(entry.id);
       const packLabel = HUMAN_PACK_META[entry.pack].label;
       const oneLiner = HUMAN_ENDPOINT_ONE_LINER[entry.id];
@@ -130,10 +146,10 @@ function renderCompactEndpointRows(
       const escapedJson = getEscapedSampleJson(entry);
 
       return `<tr data-endpoint-row data-pack="${escapeHtml(entry.pack)}" data-popular="${isPopular ? "true" : "false"}" data-search-text="${escapeHtml(searchBlob)}">
-        <th scope="row" class="ep-cell"><a href="${escapeHtml(sampleUrl)}"><code>GET ${escapeHtml(entry.path)}</code></a><span class="pack-chip" data-pack="${escapeHtml(entry.pack)}"><span class="pack-dot" aria-hidden="true"></span>${escapeHtml(packLabel)}</span></th>
+        <th scope="row" class="ep-cell"><a href="${escapeHtml(samplePageUrl)}"><code>GET ${escapeHtml(entry.path)}</code></a><span class="pack-chip" data-pack="${escapeHtml(entry.pack)}"><span class="pack-dot" aria-hidden="true"></span>${escapeHtml(packLabel)}</span></th>
         <td class="price">${escapeHtml(entry.priceFormatted)}</td>
         <td>${escapeHtml(oneLiner)}</td>
-        <td class="action-cell"><button type="button" class="preview-btn" data-preview-tool="${escapeHtml(entry.id)}" data-preview-path="GET ${escapeHtml(entry.path)}" data-preview-price="${escapeHtml(entry.priceFormatted)} USDC" data-preview-summary="${escapeHtml(oneLiner)}" data-sample-url="${escapeHtml(sampleUrl)}" data-preview-pack="${escapeHtml(entry.pack)}">Preview</button><template id="tpl-json-${escapeHtml(entry.id)}">${escapedJson}</template></td>
+        <td class="action-cell"><button type="button" class="preview-btn" data-preview-tool="${escapeHtml(entry.id)}" data-preview-path="GET ${escapeHtml(entry.path)}" data-preview-price="${escapeHtml(entry.priceFormatted)} USDC" data-preview-summary="${escapeHtml(oneLiner)}" data-sample-url="${escapeHtml(sampleUrl)}" data-sample-page="${escapeHtml(samplePageUrl)}" data-preview-pack="${escapeHtml(entry.pack)}">Preview</button><template id="tpl-json-${escapeHtml(entry.id)}">${escapedJson}</template></td>
       </tr>`;
     })
     .join("\n");
@@ -247,20 +263,20 @@ export function renderLandingHtml(
       </details>`,
   ).join("\n      ");
 
-  // Floating Modals: Reusable Tool Preview Dialog + Quick Wallet Guide
+  // Floating Modals: Reusable Tool Preview Dialog
   const toolPreviewModal = renderDialog({
     id: "tool-preview-dialog",
-    eyebrow: "Sample JSON Response",
-    title: "Live tool preview",
+    eyebrow: "Illustrative sample ($0.00)",
+    title: "Sample tool preview",
     bodyHtml: `
       <p id="preview-dialog-summary" class="modal-lead"></p>
       <div class="modal-url-bar">
         <div class="modal-url-scroll">
-          <a id="preview-dialog-url-link" href="#" target="_blank" rel="noopener noreferrer"><span id="preview-dialog-url"></span></a>
+          <code id="preview-dialog-url"></code>
         </div>
         <span class="copy-wrap">
-          <button type="button" class="copy-btn" command="--copy" commandfor="preview-dialog-url" aria-label="Copy sample request URL">
-            <span class="copy-text-idle" aria-hidden="true">Copy</span>
+          <button type="button" class="copy-btn" command="--copy" commandfor="preview-dialog-url" aria-label="Copy live x402 request URL">
+            <span class="copy-text-idle" aria-hidden="true">Copy URL</span>
             <span class="copy-text-done" aria-hidden="true">✓ Copied</span>
             <span class="copy-text-fail" aria-hidden="true">! Failed</span>
           </button>
@@ -269,7 +285,7 @@ export function renderLandingHtml(
       </div>
       <div class="code-well">
         <div class="code-well-bar">
-          <span id="preview-dialog-code-label" class="code-well-label">HTTP 200 OK · Sample JSON</span>
+          <span id="preview-dialog-code-label" class="code-well-label">Illustrative sample ($0.00) · HTTP 200 OK</span>
           <span class="copy-wrap">
             <button type="button" class="copy-btn" command="--copy" commandfor="preview-dialog-json" aria-label="Copy sample JSON response">
               <span class="copy-text-idle" aria-hidden="true">Copy</span>
@@ -283,7 +299,7 @@ export function renderLandingHtml(
       </div>`,
     footerHtml: `
       <button type="button" class="swiss-btn primary" id="preview-dialog-connect" data-connect-pack="markets">Connect this pack →</button>
-      <button type="button" class="swiss-btn" data-close-dialog>Close</button>`,
+      <a class="swiss-btn" id="preview-dialog-sample-link" href="${safeBase}/samples">Open full sample ($0) →</a>`,
   });
 
   const mainHtml = `
@@ -303,6 +319,7 @@ export function renderLandingHtml(
         <div class="btn-row">
           <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
           <a class="swiss-btn" href="#endpoints">Explore ${CATALOG.length} Tools</a>
+          <a class="swiss-btn" href="${safeBase}/samples">Browse Samples ($0)</a>
           <a class="swiss-btn" href="${safeBase}/docs">Docs</a>
         </div>
 
@@ -326,10 +343,10 @@ export function renderLandingHtml(
         </div>
       </div>
 
-      <div class="hero-inspector" role="region" aria-label="Live output, agent prompt, and MCP inspector">
+      <div class="hero-inspector" role="region" aria-label="Sample output, agent prompt, and MCP inspector">
         <div class="inspector-tabs" role="radiogroup" aria-label="Inspector view">
           <input type="radio" name="hero-mode" id="hero-mode-payload" class="sr-control" checked>
-          <label class="tab-trigger" for="hero-mode-payload">1. Live Output</label>
+          <label class="tab-trigger" for="hero-mode-payload">1. Sample Output</label>
           <input type="radio" name="hero-mode" id="hero-mode-prompt" class="sr-control">
           <label class="tab-trigger" for="hero-mode-prompt">2. Agent Prompt</label>
           <input type="radio" name="hero-mode" id="hero-mode-mcp" class="sr-control">
@@ -348,6 +365,10 @@ export function renderLandingHtml(
               <span class="compare-metric ok">2.1 KB · -99.5% tokens</span>
               <div class="compare-track" aria-hidden="true"><div class="compare-bar-exact"></div></div>
             </div>
+          </div>
+          <div class="compression-bar">
+            <span>Illustrative sample ($0.00) · Live call fetches fresh data</span>
+            <a class="coord ok" href="${safeBase}/samples/${escapeHtml(flagship.id)}">Full sample →</a>
           </div>
           ${payloadWell}
         </div>
@@ -398,7 +419,7 @@ export function renderLandingHtml(
       </div>
     </section>
 
-    <section id="endpoints" class="swiss-section" aria-labelledby="endpoints-heading">
+    <section id="endpoints" class="swiss-section pack-filter-scope" aria-labelledby="endpoints-heading">
       <div class="section-bar">
         <h2 id="endpoints-heading" class="section-title">Explore live endpoints</h2>
         <span id="endpoint-count-live" class="coord ok" role="status" aria-live="polite">${POPULAR_ENDPOINT_IDS.length} popular tools (${CATALOG.length} total)</span>
@@ -467,7 +488,7 @@ export function renderLandingHtml(
         <div class="spec-cell">
           <span class="coord">Accept: text/markdown</span>
           <h3>Clean Markdown</h3>
-          <p>Serves compact Markdown directly from <code>/</code>, <code>/setup</code>, <code>/docs</code>, <code>/pricing</code>, <code>/about</code>, <code>/contact</code>, <code>/terms</code>, <code>/privacy</code>, and <code>/attributions</code>.</p>
+          <p>Serves compact Markdown directly from <code>/</code>, <code>/setup</code>, <code>/samples</code>, <code>/docs</code>, <code>/pricing</code>, <code>/about</code>, <code>/contact</code>, <code>/terms</code>, <code>/privacy</code>, and <code>/attributions</code>.</p>
         </div>
         <div class="spec-cell">
           <span class="coord">Accept: application/json</span>

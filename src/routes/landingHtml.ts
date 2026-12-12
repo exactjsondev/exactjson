@@ -13,10 +13,17 @@ export {
   resolveOperatorImprint,
 } from "../ui/legalPages";
 export {
+  buildNotFoundMarkdown,
   renderMcpGuideHtml,
   renderNotFoundHtml,
   renderPaywallHtml,
 } from "../ui/protocolPages";
+export {
+  buildSampleDetailMarkdown,
+  buildSamplesIndexMarkdown,
+  renderSampleDetailHtml,
+  renderSamplesIndexHtml,
+} from "../ui/samplesPage";
 export { renderSetupHtml } from "../ui/setupPage";
 export {
   renderAboutHtml,

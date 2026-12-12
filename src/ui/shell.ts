@@ -88,6 +88,7 @@ export interface SwissShellOptions {
   activeNav?:
     | "/"
     | "/setup"
+    | "/samples"
     | "/docs"
     | "/pricing"
     | "/about"
@@ -171,13 +172,20 @@ export function renderSwissShell(opts: SwissShellOptions): string {
         </a>
         ${opts.headerMetaHtml ?? ""}
       </div>
-      <nav class="nav-cluster" aria-label="Primary">
-        <a href="${safeBase}/setup"${cur("/setup")}>Quickstart</a>
-        <a href="${toolsHref}">Tools</a>
-        <a href="${safeBase}/pricing"${cur("/pricing")}>Pricing</a>
-        <a href="${safeBase}/docs"${cur("/docs")}>Docs</a>
-        <a href="${safeBase}/contact"${cur("/contact")}>Contact</a>
-        <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <nav class="site-nav" aria-label="Primary">
+        <button type="button" class="nav-menu-btn" popovertarget="site-nav-menu" popovertargetaction="toggle" aria-controls="site-nav-menu">
+          <svg class="nav-menu-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          <span>Menu</span>
+        </button>
+        <ul id="site-nav-menu" class="nav-cluster" popover="auto">
+          <li><a href="${safeBase}/setup"${cur("/setup")}>Quickstart</a></li>
+          <li><a href="${toolsHref}">Tools</a></li>
+          <li><a href="${safeBase}/samples"${cur("/samples")}>Samples</a></li>
+          <li><a href="${safeBase}/pricing"${cur("/pricing")}>Pricing</a></li>
+          <li><a href="${safeBase}/docs"${cur("/docs")}>Docs</a></li>
+          <li><a href="${safeBase}/contact"${cur("/contact")}>Contact</a></li>
+          <li><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+        </ul>
       </nav>
     </div>
   </header>
@@ -202,6 +210,7 @@ export function renderSwissShell(opts: SwissShellOptions): string {
           <ul class="footer-links">
             <li><a href="${safeBase}/setup"${cur("/setup")}>Quickstart</a></li>
             <li><a href="${toolsHref}">Tools</a></li>
+            <li><a href="${safeBase}/samples"${cur("/samples")}>Samples</a></li>
             <li><a href="${safeBase}/pricing"${cur("/pricing")}>Pricing</a></li>
             <li><a href="${safeBase}/docs"${cur("/docs")}>Docs</a></li>
           </ul>

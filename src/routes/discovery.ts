@@ -17,15 +17,21 @@ import type { AppBindings } from "../types";
 import { buildSetupMarkdown } from "../ui/setupPage";
 import {
   buildAttributionsMarkdown,
+  buildNotFoundMarkdown,
   buildPrivacyMarkdown,
+  buildSampleDetailMarkdown,
+  buildSamplesIndexMarkdown,
   buildTermsMarkdown,
   renderAboutHtml,
   renderAttributionsHtml,
   renderContactHtml,
   renderDocsHtml,
   renderLandingHtml,
+  renderNotFoundHtml,
   renderPricingHtml,
   renderPrivacyHtml,
+  renderSampleDetailHtml,
+  renderSamplesIndexHtml,
   renderSetupHtml,
   renderTermsHtml,
   resolveOperatorImprint,
@@ -226,7 +232,26 @@ export function wellKnownX402Handler(c: Context<AppBindings>) {
 
 export function samplesIndexHandler(c: Context<AppBindings>) {
   const baseUrl = resolveBaseUrl(c);
+  const network = c.env.X402_NETWORK || "eip155:8453";
+  const format = negotiateContentType(c.req.header("accept"));
+
   c.header("Cache-Control", "public, max-age=86400");
+  c.header("Vary", "Accept");
+  c.header("X-Content-Type-Options", "nosniff");
+
+  if (format === "html") {
+    applyHtmlSecurityHeaders(c);
+    return c.html(renderSamplesIndexHtml(baseUrl, network, resolveOperatorImprint(c.env)));
+  }
+
+  if (format === "markdown") {
+    c.header("X-Frame-Options", "DENY");
+    c.header("Content-Security-Policy", "default-src 'none'; sandbox");
+    return c.text(buildSamplesIndexMarkdown(baseUrl), 200, {
+      "Content-Type": "text/markdown; charset=utf-8",
+    });
+  }
+
   return c.json({
     sample: true,
     notice:
@@ -247,11 +272,28 @@ export function samplesIndexHandler(c: Context<AppBindings>) {
 
 export function sampleByIdHandler(c: Context<AppBindings>) {
   const baseUrl = resolveBaseUrl(c);
+  const network = c.env.X402_NETWORK || "eip155:8453";
   const rawId = (c.req.param("id") ?? "").trim();
-  const normalizedId = rawId.endsWith(".json") ? rawId.slice(0, -5) : rawId;
+  const forceJson = rawId.endsWith(".json");
+  const normalizedId = forceJson ? rawId.slice(0, -5) : rawId;
+  const format = forceJson ? "json" : negotiateContentType(c.req.header("accept"));
+
+  c.header("Vary", "Accept");
+  c.header("X-Content-Type-Options", "nosniff");
 
   if (!normalizedId || !Object.hasOwn(CATALOG_BY_ID, normalizedId)) {
     c.header("Cache-Control", "no-store");
+    if (format === "html") {
+      applyHtmlSecurityHeaders(c);
+      return c.html(renderNotFoundHtml(baseUrl, c.req.path, resolveOperatorImprint(c.env)), 404);
+    }
+    if (format === "markdown") {
+      c.header("X-Frame-Options", "DENY");
+      c.header("Content-Security-Policy", "default-src 'none'; sandbox");
+      return c.text(buildNotFoundMarkdown(baseUrl, c.req.path), 404, {
+        "Content-Type": "text/markdown; charset=utf-8",
+      });
+    }
     return c.json(
       {
         error: "SAMPLE_NOT_FOUND",
@@ -265,6 +307,20 @@ export function sampleByIdHandler(c: Context<AppBindings>) {
   const entry = CATALOG_BY_ID[normalizedId as keyof typeof CATALOG_BY_ID];
   const liveExampleUrl = `${baseUrl}${entry.path}?${new URLSearchParams(entry.exampleQueryParams).toString()}`;
   c.header("Cache-Control", "public, max-age=86400");
+
+  if (format === "html") {
+    applyHtmlSecurityHeaders(c);
+    return c.html(renderSampleDetailHtml(entry, baseUrl, network, resolveOperatorImprint(c.env)));
+  }
+
+  if (format === "markdown") {
+    c.header("X-Frame-Options", "DENY");
+    c.header("Content-Security-Policy", "default-src 'none'; sandbox");
+    return c.text(buildSampleDetailMarkdown(entry, baseUrl), 200, {
+      "Content-Type": "text/markdown; charset=utf-8",
+    });
+  }
+
   return c.json({
     sample: true,
     notice:
@@ -794,7 +850,9 @@ export function pricingPageHandler(c: Context<AppBindings>) {
   const markdown = [
     `# ExactJSON Pricing — Pay-Per-Call Base USDC (${network})`,
     "",
-    "Zero subscriptions, zero API keys. Prices are exclusive of VAT (excl. btw, where applicable). Only HTTP 200 responses settle payment.",
+    "Zero subscriptions, zero API keys. ExactJSON is offered for business, developer, and research integrations (B2B); prices are stated exclusive of VAT (excl. btw, where applicable). Only HTTP 200 responses settle payment.",
+    "",
+    "Every settled HTTP 200 call returns a verifiable Base on-chain receipt in `PAYMENT-RESPONSE` and retains minimal statutory fiscal metadata per Dutch bookkeeping rules (Art. 52(4) AWR) — see `/terms` and `/privacy`.",
     "",
     "| Endpoint | Price (USDC) | Summary |",
     "| --- | --- | --- |",
@@ -920,6 +978,7 @@ export function sitemapXmlHandler(c: Context<AppBindings>) {
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     `  <url><loc>${safeBaseUrl}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
     `  <url><loc>${safeBaseUrl}/setup</loc><changefreq>weekly</changefreq><priority>0.95</priority></url>`,
+    `  <url><loc>${safeBaseUrl}/samples</loc><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
     `  <url><loc>${safeBaseUrl}/docs</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
     `  <url><loc>${safeBaseUrl}/pricing</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
     `  <url><loc>${safeBaseUrl}/about</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>`,

@@ -26,6 +26,8 @@ const AI_CRAWLER_USER_AGENTS = [
 const SSR_CRAWLER_PATHS = [
   "/",
   "/setup",
+  "/samples",
+  "/samples/oss_package_audit",
   "/docs",
   "/pricing",
   "/about",

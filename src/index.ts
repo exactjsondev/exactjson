@@ -37,7 +37,11 @@ import {
   termsPageHandler,
   wellKnownX402Handler,
 } from "./routes/discovery";
-import { renderNotFoundHtml, resolveOperatorImprint } from "./routes/landingHtml";
+import {
+  buildNotFoundMarkdown,
+  renderNotFoundHtml,
+  resolveOperatorImprint,
+} from "./routes/landingHtml";
 import { createMcpHandler } from "./routes/mcp";
 import type { AppBindings, Env } from "./types";
 
@@ -197,28 +201,9 @@ app.notFound((c) => {
   if (format === "markdown") {
     c.header("X-Frame-Options", "DENY");
     c.header("Content-Security-Policy", "default-src 'none'; sandbox");
-    const safeMdPath = path
-      .slice(0, 200)
-      .replace(/[\r\n]+/g, " ")
-      .replace(/([`[\]\\])/g, "\\$1");
-    const md = [
-      `# 404 Not Found — ${safeMdPath}`,
-      "",
-      `No ExactJSON route matches \`${safeMdPath}\`. All paid endpoints live under \`/v1/*\`.`,
-      "",
-      "## Helpful Links",
-      `- [Setup Guide](${baseUrl}/setup)`,
-      `- [API Docs](${baseUrl}/docs)`,
-      `- [Pricing](${baseUrl}/pricing)`,
-      `- [Terms of Service](${baseUrl}/terms)`,
-      `- [Privacy](${baseUrl}/privacy)`,
-      `- [Data Attributions](${baseUrl}/attributions)`,
-      `- [llms.txt](${baseUrl}/llms.txt)`,
-      `- [OpenAPI 3.1](${baseUrl}/openapi.json)`,
-      `- [Sitemap](${baseUrl}/sitemap.xml)`,
-      "",
-    ].join("\n");
-    return c.text(md, 404, { "Content-Type": "text/markdown; charset=utf-8" });
+    return c.text(buildNotFoundMarkdown(baseUrl, path), 404, {
+      "Content-Type": "text/markdown; charset=utf-8",
+    });
   }
 
   return c.json(
@@ -229,6 +214,7 @@ app.notFound((c) => {
       discovery: {
         index: `${baseUrl}/`,
         setup: `${baseUrl}/setup`,
+        samples: `${baseUrl}/samples`,
         docs: `${baseUrl}/docs`,
         pricing: `${baseUrl}/pricing`,
         terms: `${baseUrl}/terms`,

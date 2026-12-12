@@ -18,7 +18,7 @@ import { renderSwissShell } from "./shell";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in src/ui/* to keep GET / cold starts < 10ms.
 
-function renderParamRows(entry: EndpointCatalogEntry): string {
+export function renderParamRows(entry: EndpointCatalogEntry): string {
   const requiredSet = new Set(entry.inputSchema.required ?? []);
   return Object.entries(entry.inputSchema.properties)
     .map(([name, prop]) => {
@@ -327,6 +327,31 @@ export function renderMcpGuideHtml(
   });
 }
 
+export function buildNotFoundMarkdown(baseUrl: string, requestedPath: string): string {
+  const safeMdPath = requestedPath
+    .slice(0, 200)
+    .replace(/[\r\n]+/g, " ")
+    .replace(/([`[\]\\])/g, "\\$1");
+  return [
+    `# 404 Not Found — ${safeMdPath}`,
+    "",
+    `No ExactJSON route matches \`${safeMdPath}\`. All paid endpoints live under \`/v1/*\`.`,
+    "",
+    "## Helpful Links",
+    `- [Setup Guide](${baseUrl}/setup)`,
+    `- [Static Samples ($0.00)](${baseUrl}/samples)`,
+    `- [API Docs](${baseUrl}/docs)`,
+    `- [Pricing](${baseUrl}/pricing)`,
+    `- [Terms of Service](${baseUrl}/terms)`,
+    `- [Privacy](${baseUrl}/privacy)`,
+    `- [Data Attributions](${baseUrl}/attributions)`,
+    `- [llms.txt](${baseUrl}/llms.txt)`,
+    `- [OpenAPI 3.1](${baseUrl}/openapi.json)`,
+    `- [Sitemap](${baseUrl}/sitemap.xml)`,
+    "",
+  ].join("\n");
+}
+
 export function renderNotFoundHtml(
   baseUrl: string,
   requestedPath: string,
@@ -344,6 +369,7 @@ export function renderNotFoundHtml(
       </p>
       <div class="btn-row btn-row-sm">
         <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
+        <a class="swiss-btn" href="${safeBase}/samples">Browse Samples ($0)</a>
         <a class="swiss-btn" href="${safeBase}/#endpoints">Browse All ${CATALOG.length} Tools</a>
         <a class="swiss-btn" href="${safeBase}/docs">Go to ExactJSON Docs</a>
         <a class="swiss-btn" href="${safeBase}/pricing">Pricing</a>

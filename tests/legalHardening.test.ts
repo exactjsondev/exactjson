@@ -271,6 +271,7 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     expect(oa.components.schemas.PaymentRequiredResponse.properties.terms_of_service).toBeDefined();
 
     const sitemap = await (await app.request("https://exactjson.com/sitemap.xml", {}, env)).text();
+    expect(sitemap).toContain("<loc>https://exactjson.com/samples</loc>");
     expect(sitemap).toContain("<loc>https://exactjson.com/terms</loc>");
     expect(sitemap).toContain("<loc>https://exactjson.com/attributions</loc>");
 
@@ -285,6 +286,8 @@ describe("legal, licensing, attribution, and privacy compliance", () => {
     for (const pagePath of [
       "/",
       "/setup",
+      "/samples",
+      "/samples/oss_package_audit",
       "/docs",
       "/pricing",
       "/about",

@@ -8,6 +8,8 @@ interface BrowserViewportProbe {
 const PUBLIC_HTML_ROUTES: ReadonlyArray<{ path: string; expectedH1: RegExp }> = [
   { path: "/", expectedH1: /Live facts and exact math/i },
   { path: "/setup", expectedH1: /Connect your agent/i },
+  { path: "/samples", expectedH1: /Static sample outputs/i },
+  { path: "/samples/oss_package_audit", expectedH1: /\/v1\/oss\/package-audit/i },
   { path: "/docs", expectedH1: /API|Documentation|Reference|Endpoints/i },
   { path: "/pricing", expectedH1: /Half a cent to 1\.5 cents/i },
   { path: "/about", expectedH1: /About|ExactJSON/i },
@@ -135,7 +137,16 @@ test.describe("Public SSR HTML routes, strict CSP, asset loading, and responsive
     test(`prevents horizontal viewport overflow at ${viewport.label}`, async ({ page }) => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
 
-      for (const path of ["/", "/setup", "/docs", "/pricing", "/terms", "/privacy"]) {
+      for (const path of [
+        "/",
+        "/setup",
+        "/samples",
+        "/samples/oss_package_audit",
+        "/docs",
+        "/pricing",
+        "/terms",
+        "/privacy",
+      ]) {
         await page.goto(path, { waitUntil: "domcontentloaded" });
         const dims = await page.evaluate((): BrowserViewportProbe => {
           const g = globalThis as unknown as {

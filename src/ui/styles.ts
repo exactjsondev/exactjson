@@ -3,6 +3,18 @@
 export const SWISS_CSS = `
   @layer reset, tokens, grid, components, utilities;
 
+  @property --fade-start {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @property --fade-end {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
   @font-face {
     font-family: "Inter";
     font-style: normal;
@@ -193,13 +205,14 @@ export const SWISS_CSS = `
     .setup-generator:has([data-gen-radio="mcp"]:focus-visible) label[for$="-mode-mcp"],
     .setup-generator:has([data-gen-radio="sdk"]:focus-visible) label[for$="-mode-sdk"],
     .setup-generator:has([data-gen-radio="python"]:focus-visible) label[for$="-mode-python"],
-    #endpoints:has(#pack-tab-popular:focus-visible) label[for="pack-tab-popular"],
-    #endpoints:has(#pack-tab-all:focus-visible) label[for="pack-tab-all"],
-    #endpoints:has(#pack-tab-markets:focus-visible) label[for="pack-tab-markets"],
-    #endpoints:has(#pack-tab-security:focus-visible) label[for="pack-tab-security"],
-    #endpoints:has(#pack-tab-world:focus-visible) label[for="pack-tab-world"],
-    #endpoints:has(#pack-tab-commerce:focus-visible) label[for="pack-tab-commerce"],
-    #endpoints:has(#pack-tab-research:focus-visible) label[for="pack-tab-research"] {
+    .setup-generator:has([data-gen-radio="zerokey"]:focus-visible) label[for$="-mode-zerokey"],
+    .pack-filter-scope:has(#pack-tab-popular:focus-visible) label[for="pack-tab-popular"],
+    .pack-filter-scope:has(#pack-tab-all:focus-visible) label[for="pack-tab-all"],
+    .pack-filter-scope:has(#pack-tab-markets:focus-visible) label[for="pack-tab-markets"],
+    .pack-filter-scope:has(#pack-tab-security:focus-visible) label[for="pack-tab-security"],
+    .pack-filter-scope:has(#pack-tab-world:focus-visible) label[for="pack-tab-world"],
+    .pack-filter-scope:has(#pack-tab-commerce:focus-visible) label[for="pack-tab-commerce"],
+    .pack-filter-scope:has(#pack-tab-research:focus-visible) label[for="pack-tab-research"] {
       outline: 2px solid var(--signal-ok);
       outline-offset: -2px;
     }
@@ -270,15 +283,45 @@ export const SWISS_CSS = `
       font-variant-numeric: tabular-nums;
     }
 
-    .nav-cluster {
+    .site-nav {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 1.25rem;
+    }
+
+    .nav-menu-btn {
+      appearance: none;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      min-inline-size: 44px;
+      min-block-size: 44px;
+      padding: 0.4rem 0.85rem;
+      border: 1px solid var(--grid-line-strong);
+      border-radius: 6px;
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      font-weight: 600;
+      anchor-name: --nav-menu-btn;
+    }
+    .nav-menu-btn:hover {
+      border-color: var(--signal-ok);
+      color: var(--signal-ok);
+    }
+
+    .nav-cluster {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .nav-cluster li {
+      margin: 0;
     }
 
     .nav-cluster a {
-      min-block-size: 32px;
+      min-block-size: 36px;
       display: inline-flex;
       align-items: center;
       font-size: 0.9rem;
@@ -295,21 +338,84 @@ export const SWISS_CSS = `
       text-decoration-thickness: 2px;
     }
 
-    @media (max-width: 560px) {
+    @media (min-width: 761px) {
+      .nav-menu-btn {
+        display: none;
+      }
+      .header-band .nav-cluster {
+        position: static;
+        inset: auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 1.15rem;
+        width: auto;
+        height: auto;
+        overflow: visible;
+        border: 0;
+        padding: 0;
+        margin: 0;
+        background: transparent;
+        color: inherit;
+        box-shadow: none;
+      }
+    }
+
+    @media (max-width: 760px) {
       html {
-        scroll-padding-top: 108px;
+        scroll-padding-top: 76px;
       }
       .header-inner {
-        min-block-size: 56px;
-        padding: 0.65rem 1rem;
+        min-block-size: 60px;
+        padding: 0.55rem 1rem;
         gap: 0.5rem;
+        flex-wrap: nowrap;
       }
-      .nav-cluster {
-        gap: 0.35rem 0.85rem;
+      .header-band .nav-cluster:is(:popover-open, .\\:popover-open) {
+        position: fixed;
+        inset: auto;
+        inset-block-start: 4.1rem;
+        inset-block-start: calc(anchor(--nav-menu-btn bottom) + 0.4rem);
+        inset-inline-end: 1rem;
+        margin: 0;
+        min-inline-size: min(240px, calc(100vw - 2rem));
+        max-block-size: calc(100dvh - 5rem);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 0.45rem;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.15rem;
+        border: 1px solid var(--grid-line-strong);
+        border-radius: 8px;
+        background: var(--bg-surface);
+        color: var(--ink-primary);
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.18);
       }
-      .nav-cluster a {
-        font-size: 0.85rem;
-        min-block-size: 28px;
+      .header-band .nav-cluster a {
+        display: flex;
+        inline-size: 100%;
+        min-block-size: 44px;
+        padding: 0.45rem 0.75rem;
+        border-radius: 6px;
+        font-size: 0.95rem;
+      }
+      .header-band .nav-cluster a:hover,
+      .header-band .nav-cluster a[aria-current="page"] {
+        background: var(--bg-elevated);
+        color: var(--signal-ok);
+        text-decoration: none;
+      }
+      @supports not selector(:popover-open) {
+        .nav-menu-btn {
+          display: none;
+        }
+        .header-band .nav-cluster {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 0.35rem 0.85rem;
+        }
       }
     }
 
@@ -760,7 +866,22 @@ export const SWISS_CSS = `
       color: var(--ink-muted);
     }
 
-    /* 3-Mode Pure-CSS Inspector & Setup Generator Tabs */
+    /* Pure-CSS Inspector & Setup Generator Tabs */
+    @keyframes tab-scroll-fade {
+      0% {
+        --fade-start: 0px;
+        --fade-end: 28px;
+      }
+      5%, 95% {
+        --fade-start: 28px;
+        --fade-end: 28px;
+      }
+      100% {
+        --fade-start: 28px;
+        --fade-end: 0px;
+      }
+    }
+
     .inspector-tabs,
     .gen-tabs {
       position: relative;
@@ -768,9 +889,23 @@ export const SWISS_CSS = `
       flex-wrap: nowrap;
       overflow-x: auto;
       scroll-snap-type: inline proximity;
+      scroll-padding-inline: 2.5rem;
       scrollbar-width: thin;
       background: var(--bg-elevated);
       border-bottom: 1px solid var(--grid-line);
+    }
+    @supports (animation-timeline: scroll()) {
+      .gen-tabs {
+        mask-image: linear-gradient(
+          to right,
+          transparent,
+          #000 var(--fade-start),
+          #000 calc(100% - var(--fade-end)),
+          transparent
+        );
+        animation: tab-scroll-fade linear both;
+        animation-timeline: scroll(self inline);
+      }
     }
     .tab-trigger {
       position: relative;
@@ -835,7 +970,8 @@ export const SWISS_CSS = `
     .setup-generator:has([data-gen-radio="prompt"]:checked) label[for$="-mode-prompt"],
     .setup-generator:has([data-gen-radio="mcp"]:checked) label[for$="-mode-mcp"],
     .setup-generator:has([data-gen-radio="sdk"]:checked) label[for$="-mode-sdk"],
-    .setup-generator:has([data-gen-radio="python"]:checked) label[for$="-mode-python"] {
+    .setup-generator:has([data-gen-radio="python"]:checked) label[for$="-mode-python"],
+    .setup-generator:has([data-gen-radio="zerokey"]:checked) label[for$="-mode-zerokey"] {
       background: var(--bg-invert);
       color: var(--ink-on-invert);
     }
@@ -846,7 +982,8 @@ export const SWISS_CSS = `
     .setup-generator:has([data-gen-radio="prompt"]:checked) label[for$="-mode-prompt"]::after,
     .setup-generator:has([data-gen-radio="mcp"]:checked) label[for$="-mode-mcp"]::after,
     .setup-generator:has([data-gen-radio="sdk"]:checked) label[for$="-mode-sdk"]::after,
-    .setup-generator:has([data-gen-radio="python"]:checked) label[for$="-mode-python"]::after {
+    .setup-generator:has([data-gen-radio="python"]:checked) label[for$="-mode-python"]::after,
+    .setup-generator:has([data-gen-radio="zerokey"]:checked) label[for$="-mode-zerokey"]::after {
       content: "";
       position: absolute;
       inset: auto 0 0;
@@ -859,7 +996,8 @@ export const SWISS_CSS = `
     .setup-generator:has([data-gen-radio="prompt"]:checked) .gen-pane[data-gen-pane="prompt"],
     .setup-generator:has([data-gen-radio="mcp"]:checked) .gen-pane[data-gen-pane="mcp"],
     .setup-generator:has([data-gen-radio="sdk"]:checked) .gen-pane[data-gen-pane="sdk"],
-    .setup-generator:has([data-gen-radio="python"]:checked) .gen-pane[data-gen-pane="python"] {
+    .setup-generator:has([data-gen-radio="python"]:checked) .gen-pane[data-gen-pane="python"],
+    .setup-generator:has([data-gen-radio="zerokey"]:checked) .gen-pane[data-gen-pane="zerokey"] {
       display: flex;
     }
 
@@ -916,6 +1054,7 @@ export const SWISS_CSS = `
       flex-direction: column;
       flex: 1;
       min-width: 0;
+      max-inline-size: 100%;
     }
     .hero-inspector .code-well {
       border: none;
@@ -924,6 +1063,8 @@ export const SWISS_CSS = `
     .hero-inspector .code-well pre {
       max-block-size: 380px;
       overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
     .code-well.is-prose pre {
       white-space: pre-wrap;
@@ -1050,6 +1191,7 @@ export const SWISS_CSS = `
       display: flex;
       flex-direction: column;
       gap: 0.85rem;
+      min-width: 0;
       background: var(--bg-canvas);
     }
     .spec-cell.surface {
@@ -1312,6 +1454,7 @@ export const SWISS_CSS = `
       font-size: 0.96rem;
       color: var(--ink-secondary);
       max-width: 66ch;
+      overflow-wrap: anywhere;
     }
 
     /* Pack-Tabbed Endpoint Explorer */
@@ -1338,7 +1481,7 @@ export const SWISS_CSS = `
       appearance: none;
       display: inline-flex;
       align-items: center;
-      min-block-size: 36px;
+      min-block-size: 40px;
       padding: 0.35rem 0.85rem;
       border: 1px solid var(--grid-line-strong);
       border-radius: 6px;
@@ -1360,24 +1503,29 @@ export const SWISS_CSS = `
       border-color: var(--bg-invert);
     }
 
-    #endpoints:has(#pack-tab-popular:checked) label[for="pack-tab-popular"],
-    #endpoints:has(#pack-tab-all:checked) label[for="pack-tab-all"],
-    #endpoints:has(#pack-tab-markets:checked) label[for="pack-tab-markets"],
-    #endpoints:has(#pack-tab-security:checked) label[for="pack-tab-security"],
-    #endpoints:has(#pack-tab-world:checked) label[for="pack-tab-world"],
-    #endpoints:has(#pack-tab-commerce:checked) label[for="pack-tab-commerce"],
-    #endpoints:has(#pack-tab-research:checked) label[for="pack-tab-research"] {
+    .pack-filter-scope:has(#pack-tab-popular:checked) label[for="pack-tab-popular"],
+    .pack-filter-scope:has(#pack-tab-all:checked) label[for="pack-tab-all"],
+    .pack-filter-scope:has(#pack-tab-markets:checked) label[for="pack-tab-markets"],
+    .pack-filter-scope:has(#pack-tab-security:checked) label[for="pack-tab-security"],
+    .pack-filter-scope:has(#pack-tab-world:checked) label[for="pack-tab-world"],
+    .pack-filter-scope:has(#pack-tab-commerce:checked) label[for="pack-tab-commerce"],
+    .pack-filter-scope:has(#pack-tab-research:checked) label[for="pack-tab-research"] {
       background: var(--bg-invert);
       color: var(--ink-on-invert);
       border-color: var(--bg-invert);
     }
 
-    #endpoints:has(#pack-tab-popular:checked) tr[data-endpoint-row]:not([data-popular="true"]),
-    #endpoints:has(#pack-tab-markets:checked) tr[data-endpoint-row]:not([data-pack="markets"]),
-    #endpoints:has(#pack-tab-security:checked) tr[data-endpoint-row]:not([data-pack="security"]),
-    #endpoints:has(#pack-tab-world:checked) tr[data-endpoint-row]:not([data-pack="world"]),
-    #endpoints:has(#pack-tab-commerce:checked) tr[data-endpoint-row]:not([data-pack="commerce"]),
-    #endpoints:has(#pack-tab-research:checked) tr[data-endpoint-row]:not([data-pack="research"]) {
+    .pack-filter-scope:has(#pack-tab-popular:checked) tr[data-endpoint-row]:not([data-popular="true"]),
+    .pack-filter-scope:has(#pack-tab-markets:checked) tr[data-endpoint-row]:not([data-pack="markets"]),
+    .pack-filter-scope:has(#pack-tab-security:checked) tr[data-endpoint-row]:not([data-pack="security"]),
+    .pack-filter-scope:has(#pack-tab-world:checked) tr[data-endpoint-row]:not([data-pack="world"]),
+    .pack-filter-scope:has(#pack-tab-commerce:checked) tr[data-endpoint-row]:not([data-pack="commerce"]),
+    .pack-filter-scope:has(#pack-tab-research:checked) tr[data-endpoint-row]:not([data-pack="research"]),
+    .pack-filter-scope:has(#pack-tab-markets:checked) [data-pack-section]:not([data-pack-section="markets"]),
+    .pack-filter-scope:has(#pack-tab-security:checked) [data-pack-section]:not([data-pack-section="security"]),
+    .pack-filter-scope:has(#pack-tab-world:checked) [data-pack-section]:not([data-pack-section="world"]),
+    .pack-filter-scope:has(#pack-tab-commerce:checked) [data-pack-section]:not([data-pack-section="commerce"]),
+    .pack-filter-scope:has(#pack-tab-research:checked) [data-pack-section]:not([data-pack-section="research"]) {
       display: none;
     }
 
@@ -1511,7 +1659,9 @@ export const SWISS_CSS = `
     .preview-btn {
       appearance: none;
       cursor: pointer;
-      min-block-size: 34px;
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 36px;
       padding: 0.3rem 0.8rem;
       border: 1px solid var(--grid-line-strong);
       border-radius: 6px;
@@ -1520,10 +1670,119 @@ export const SWISS_CSS = `
       font-family: var(--font-sans);
       font-size: 0.85rem;
       font-weight: 600;
+      text-decoration: none;
     }
     .preview-btn:hover {
       border-color: var(--signal-ok);
       color: var(--signal-ok);
+      text-decoration: none;
+    }
+
+    .sample-row-actions {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.6rem;
+    }
+
+    .sample-json-link {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .sample-json-link:hover {
+      color: var(--signal-ok);
+      text-decoration: underline;
+    }
+
+    .param-chip-list {
+      list-style: none;
+      margin: 0.5rem 0 0;
+      padding: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+    }
+    .param-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.16rem 0.55rem;
+      border: 1px solid var(--grid-line);
+      border-radius: 5px;
+      background: var(--bg-elevated);
+      font-size: 0.78rem;
+      color: var(--ink-secondary);
+    }
+    .param-chip.is-required {
+      border-color: var(--signal-ok-border);
+      background: var(--signal-ok-subtle);
+    }
+    .param-chip code {
+      padding: 0;
+      background: transparent;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+    .param-chip-meta {
+      font-size: 0.74rem;
+      color: var(--ink-muted);
+    }
+
+    .sample-url-row {
+      margin-top: 0.55rem;
+      padding: 0.45rem 0.65rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 0.75rem;
+      border: 1px solid var(--grid-line);
+      border-radius: 6px;
+      background: var(--bg-canvas);
+    }
+    .sample-url-code {
+      padding: 0;
+      background: transparent;
+      font-size: 0.8rem;
+      color: var(--ink-secondary);
+      word-break: break-all;
+    }
+    .sample-url-actions {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.55rem;
+      flex-shrink: 0;
+    }
+    .copy-btn-light {
+      border-color: var(--grid-line-strong);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+    }
+    .copy-btn-light:hover,
+    .copy-btn-light[data-copied] {
+      border-color: var(--signal-ok);
+      color: var(--signal-ok);
+    }
+    .copy-btn-light[data-failed] {
+      border-color: var(--signal-warn);
+      color: var(--signal-warn);
+    }
+    .sample-link {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--signal-ok);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .sample-link:hover {
+      text-decoration: underline;
     }
 
     .pack-chip {
@@ -1672,9 +1931,14 @@ export const SWISS_CSS = `
       display: flex;
       flex-direction: column;
     }
+    .modal-dialog:modal {
+      overscroll-behavior: contain;
+    }
     .modal-dialog::backdrop {
       background: rgba(7, 7, 8, 0.62);
       backdrop-filter: blur(2px);
+      overflow: hidden;
+      overscroll-behavior: contain;
     }
     .modal-head {
       display: flex;
@@ -1748,6 +2012,7 @@ export const SWISS_CSS = `
     .modal-body {
       padding: 1.35rem;
       overflow-y: auto;
+      overscroll-behavior: contain;
       display: flex;
       flex-direction: column;
       gap: 1rem;
@@ -1825,6 +2090,9 @@ export const SWISS_CSS = `
       }
       .action-cell {
         text-align: left;
+      }
+      .sample-row-actions {
+        justify-content: flex-start;
       }
       tbody td.price::before,
       tbody td.req-cell::before {
@@ -2142,6 +2410,12 @@ export const SWISS_CSS = `
       .footer-links a {
         min-block-size: 36px;
       }
+      .pack-pill {
+        min-block-size: 44px;
+      }
+      .preview-btn {
+        min-block-size: 40px;
+      }
     }
     @media (max-width: 900px) {
       .footer-grid {
@@ -2157,6 +2431,9 @@ export const SWISS_CSS = `
       }
     }
     @media (max-width: 560px) {
+      .spec-cell {
+        padding: 1.5rem 1.25rem;
+      }
       .page-hero,
       .protocol-hero,
       .not-found-hero {

@@ -33,14 +33,14 @@ export function renderDocsHtml(
   const totalTools = 2 + CATALOG.length;
 
   const packRouteLines = [
-    `POST ${baseUrl}/mcp            # Default markets pack (${2 + getPackEndpoints(["markets"]).length} tools)`,
-    ...activePacks
-      .filter((p) => p.id !== "markets")
-      .map(
-        (p) =>
-          `POST ${baseUrl}${p.mcpPath.padEnd(15, " ")}# ${p.id} pack (${2 + getPackEndpoints([p.id]).length} tools, <=15 per pack)`,
-      ),
-    `POST ${baseUrl}/mcp/all        # All packs combined (${totalTools} tools)`,
+    "# Each pack exposes 2 free utility tools (exactjson_health, exactjson_catalog) + paid pack tools",
+    ...activePacks.map((p) => {
+      const paidCount = getPackEndpoints([p.id]).length;
+      const totalPackTools = 2 + paidCount;
+      const aliasNote = p.id === "markets" ? "; default alias: /mcp" : "";
+      return `POST ${baseUrl}${p.mcpPath.padEnd(15, " ")}# ${p.id} pack (${paidCount} paid + 2 free = ${totalPackTools} tools${aliasNote})`;
+    }),
+    `POST ${baseUrl}/mcp/all        # All packs combined (${CATALOG.length} paid + 2 free = ${totalTools} tools)`,
   ].join("\n");
 
   const packTablesHtml = activePacks
@@ -106,6 +106,7 @@ export function renderDocsHtml(
           </p>
           <div class="btn-row">
             <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
+            <a class="swiss-btn" href="${safeBase}/samples">Browse Samples ($0)</a>
             <a class="swiss-btn" href="${safeBase}/openapi.json" target="_blank" rel="noopener noreferrer">OpenAPI 3.1 ↗</a>
             <a class="swiss-btn" href="${safeBase}/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt ↗</a>
             <a class="swiss-btn" href="${safeBase}/pricing">Pricing</a>
@@ -276,6 +277,7 @@ export function renderPricingHtml(
       </p>
       <div class="btn-row">
         <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
+        <a class="swiss-btn" href="${safeBase}/samples">Browse Samples ($0)</a>
         <a class="swiss-btn" href="${safeBase}/openapi.json" target="_blank" rel="noopener noreferrer">OpenAPI 3.1 ↗</a>
       </div>
     </section>
@@ -355,16 +357,21 @@ export function renderPricingHtml(
 
     ${packPricingTables}
 
-    <section class="grid-2 no-bottom-border">
+    <section class="grid-3 no-bottom-border">
       <div class="spec-cell surface">
         <span class="coord ok">Always $0.00</span>
         <h2>Free routes &amp; discovery</h2>
-        <p><code>GET /health</code>, <code>/</code>, <code>/setup</code>, <code>/docs</code>, <code>/pricing</code>, <code>/about</code>, <code>/contact</code>, <code>/terms</code>, <code>/terms.md</code>, <code>/privacy</code>, <code>/attributions</code>, <code>/openapi.json</code>, <code>/llms.txt</code>, <code>/.well-known/*</code>, and MCP <code>initialize</code> / <code>tools/list</code> / <code>exactjson_health</code> / <code>exactjson_catalog</code> are always free.</p>
+        <p><code>GET /health</code>, <code>/</code>, <code>/setup</code>, <code>/samples</code>, <code>/samples/*</code>, <code>/docs</code>, <code>/pricing</code>, <code>/about</code>, <code>/contact</code>, <code>/terms</code>, <code>/terms.md</code>, <code>/privacy</code>, <code>/attributions</code>, <code>/openapi.json</code>, <code>/llms.txt</code>, <code>/.well-known/*</code>, and MCP <code>initialize</code> / <code>tools/list</code> / <code>exactjson_health</code> / <code>exactjson_catalog</code> are always free.</p>
       </div>
       <div class="spec-cell surface">
         <span class="coord">Client-side spend protection</span>
         <h2>Hard client-side spend caps</h2>
         <p>Set hard limits before signing with <code>MAX_PAYMENT_USD="$0.05"</code> per call and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per session in <code>exactjson-mcp</code>, or <code>.setSpendControls({ maxAmountPerPayment: "$0.05" })</code> in <code>@x402/fetch</code>.</p>
+      </div>
+      <div class="spec-cell surface">
+        <span class="coord">B2B VAT &amp; fiscal receipts</span>
+        <h2>Excl. VAT &amp; on-chain receipts</h2>
+        <p>ExactJSON is offered for business, developer, and research integrations (B2B); prices are stated exclusive of VAT (excl. btw, where applicable). Every settled HTTP <code>200</code> call returns a verifiable Base on-chain receipt in <code>PAYMENT-RESPONSE</code> and retains minimal statutory fiscal metadata per Dutch bookkeeping rules (Art. 52(4) AWR) — see <a href="${safeBase}/terms">Terms</a> and <a href="${safeBase}/privacy">Privacy</a>.</p>
       </div>
     </section>`;
 

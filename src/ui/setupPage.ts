@@ -5,6 +5,7 @@ import {
   buildPythonSdkSnippet,
   buildSdkSnippet,
   buildVibePrompt,
+  buildZeroKeySnippet,
   HUMAN_PACK_META,
   renderDialog,
   renderPackSetupWidget,
@@ -36,9 +37,7 @@ export function renderSetupHtml(
         <li><strong>Export the signing key:</strong> Open the address menu, select <strong>Backup / Export Private Key</strong>, and copy the <code>0x...</code> key.</li>
         <li><strong>Configure locally:</strong> Set <code>BUYER_PRIVATE_KEY</code> in your local <code>.env</code> or MCP config alongside <code>MAX_PAYMENT_USD="$0.05"</code>.</li>
       </ol>`,
-    footerHtml: `
-      <a class="swiss-btn primary" href="${WALLET_LINKS.rabby}" target="_blank" rel="noopener noreferrer">Open rabby.io ↗</a>
-      <button type="button" class="swiss-btn" data-close-dialog>Close</button>`,
+    footerHtml: `<a class="swiss-btn primary" href="${WALLET_LINKS.rabby}" target="_blank" rel="noopener noreferrer">Open rabby.io ↗</a>`,
   });
 
   const metamaskDialog = renderDialog({
@@ -56,9 +55,7 @@ export function renderSetupHtml(
       <div class="callout-box warn">
         <strong>Standard EOA accounts only:</strong> Passkey-only smart wallets do not export a raw <code>0x...</code> private key.
       </div>`,
-    footerHtml: `
-      <a class="swiss-btn primary" href="${WALLET_LINKS.metamask}" target="_blank" rel="noopener noreferrer">Open metamask.io ↗</a>
-      <button type="button" class="swiss-btn" data-close-dialog>Close</button>`,
+    footerHtml: `<a class="swiss-btn primary" href="${WALLET_LINKS.metamask}" target="_blank" rel="noopener noreferrer">Open metamask.io ↗</a>`,
   });
 
   const usdcDialog = renderDialog({
@@ -85,10 +82,9 @@ export function renderSetupHtml(
       </div>`,
     footerHtml: `
       <div class="btn-row">
-        <a class="swiss-btn" href="${WALLET_LINKS.baseDocs}" target="_blank" rel="noopener noreferrer">Base Docs ↗</a>
+        <a class="swiss-btn primary" href="${WALLET_LINKS.baseDocs}" target="_blank" rel="noopener noreferrer">Base Docs ↗</a>
         <a class="swiss-btn" href="${WALLET_LINKS.x402}" target="_blank" rel="noopener noreferrer">x402.org ↗</a>
-      </div>
-      <button type="button" class="swiss-btn primary" data-close-dialog>Done</button>`,
+      </div>`,
   });
 
   const mcpPathsDialog = renderDialog({
@@ -134,7 +130,6 @@ export function renderSetupHtml(
           })}
         </div>
       </details>`,
-    footerHtml: `<button type="button" class="swiss-btn primary" data-close-dialog>Close</button>`,
   });
 
   const mainHtml = `
@@ -153,7 +148,7 @@ export function renderSetupHtml(
       <div class="pipeline-step">
         <div class="pipeline-num">Step 01</div>
         <strong>Connect your client</strong>
-        <span>Agent Prompt, MCP, or SDK</span>
+        <span>Agent Prompt, MCP, SDK, or Zero-Key</span>
       </div>
       <div class="pipeline-step">
         <div class="pipeline-num">Step 02</div>
@@ -217,7 +212,7 @@ export function renderSetupHtml(
       <div class="grid-2">
         <div class="spec-cell surface">
           <h3>Smoke-test before spending</h3>
-          <p>Run <code>exactjson_health</code> or <code>exactjson_catalog</code> ($0.00) in MCP, or run <code>curl -i</code> against any <code>/v1/*</code> route to inspect the live <code>PAYMENT-REQUIRED</code> quote before settling a paid call.</p>
+          <p>Browse <a href="${safeBase}/samples">static sample outputs ($0.00)</a>, run <code>exactjson_health</code> or <code>exactjson_catalog</code> ($0.00) in MCP, or run <code>curl -i</code> against any <code>/v1/*</code> route to inspect the live <code>PAYMENT-REQUIRED</code> quote before settling a paid call.</p>
           <div class="callout-box ok">
             <strong>Non-200 never settles:</strong> Invalid inputs (<code>400</code>), missing targets (<code>404</code>), fail-closed outages (<code>502</code>), and pauses (<code>503</code>) always charge <strong>$0.00</strong>.
           </div>
@@ -316,6 +311,11 @@ export function buildSetupMarkdown(baseUrl: string, network: string): string {
     '### Option D: Python SDK (`pip install "x402[httpx,evm]"`)',
     "```python",
     buildPythonSdkSnippet(baseUrl, "security", network),
+    "```",
+    "",
+    "### Option E: Zero-Key (AgentCash CLI & Coinbase Wallet MCP)",
+    "```bash",
+    buildZeroKeySnippet(baseUrl, "security"),
     "```",
     "",
     "## Step 2 — Add a Base USDC Signing Key (or Use Zero-Key Wallet MCP / AgentCash)",
