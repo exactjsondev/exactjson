@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -12,6 +13,7 @@ import {
   SERVICE_VERSION,
 } from "../src/config/catalog";
 import { formatMcpPaidToolDescription, RESERVED_X402_OUTPUT_KEYS } from "../src/lib/mcpTools";
+import { UI_JS_HASH } from "../src/ui/shell";
 import { renderMcpManifestSource } from "./sync-mcp-manifest";
 
 const ROOT = process.cwd();
@@ -284,6 +286,17 @@ function main() {
         `skills/exactjson/SKILL.md endpoint table row for '${entry.path}' does not match price '${entry.priceFormatted}'`,
       );
     }
+  }
+
+  // Enforce cache-busting hash sync between public/ui.js and src/ui/shell.ts
+  const expectedUiJsHash = createHash("sha256")
+    .update(normalizeNewlines(readText("public/ui.js")), "utf8")
+    .digest("hex")
+    .slice(0, 8);
+  if (UI_JS_HASH !== expectedUiJsHash) {
+    failures.push(
+      `src/ui/shell.ts UI_JS_HASH '${UI_JS_HASH}' !== public/ui.js sha256 '${expectedUiJsHash}' (update UI_JS_HASH in src/ui/shell.ts)`,
+    );
   }
 
   if (failures.length > 0) {

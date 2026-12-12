@@ -14,6 +14,8 @@ import type { OperatorImprint } from "./legalPages";
 import { SWISS_CSS } from "./styles";
 
 // IMPORTANT: Never import @x402/* or @coinbase/x402 in src/ui/* to keep GET / cold starts < 10ms.
+// 8-char SHA-256 prefix of LF-normalized public/ui.js (enforced by scripts/sync-check.ts)
+export const UI_JS_HASH = "b2d78505" as const;
 
 export function renderBrandJsonLd(baseUrl: string, includeOffers = false): string {
   const organization = {
@@ -253,7 +255,7 @@ export function renderSwissShell(opts: SwissShellOptions): string {
     </div>
   </footer>
 
-  <script src="/ui.js" defer></script>
+  <script src="/ui.js?v=${UI_JS_HASH}" defer></script>
 </body>
 </html>`;
 }

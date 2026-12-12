@@ -14,6 +14,7 @@ import { classifyFacilitatorInitError } from "../src/middleware/x402";
 import { renderNotFoundHtml, renderPaywallHtml } from "../src/routes/landingHtml";
 import type { Env } from "../src/types";
 import { highlightJson } from "../src/ui/escape";
+import { UI_JS_HASH } from "../src/ui/shell";
 
 function createMockDb(initialPaused = false) {
   let paused = initialPaused ? 1 : 0;
@@ -822,7 +823,8 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain('command="--copy"');
     expect(html).toContain("/fonts/inter-latin.woff2");
     expect(html).toContain("/fonts/jetbrains-mono-latin.woff2");
-    expect(html).toContain('<script src="/ui.js" defer></script>');
+    expect(UI_JS_HASH).toMatch(/^[0-9a-f]{8}$/);
+    expect(html).toContain(`<script src="/ui.js?v=${UI_JS_HASH}" defer></script>`);
 
     // Verify public/ui.js modal & pack generator hooks stay strictly XSS-safe (zero innerHTML)
     const uiJs = readFileSync(resolve(process.cwd(), "public/ui.js"), "utf8");
@@ -1252,7 +1254,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     );
     expect(htmlSamplesRes.status).toBe(200);
     expect(htmlSamplesRes.headers.get("vary")).toContain("Accept");
-    expect(htmlSamplesRes.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(htmlSamplesRes.headers.get("cache-control")).toBe("public, max-age=300");
     expect(htmlSamplesRes.headers.get("content-security-policy")).toContain("default-src 'none'");
 
     const mdSampleRes = await app.request(
@@ -1262,6 +1264,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     );
     expect(mdSampleRes.status).toBe(200);
     expect(mdSampleRes.headers.get("vary")).toContain("Accept");
+    expect(mdSampleRes.headers.get("cache-control")).toBe("public, max-age=300");
     expect(mdSampleRes.headers.get("content-type")).toContain("text/markdown");
     expect(await mdSampleRes.text()).toContain("# Static Sample — GET /v1/oss/package-audit");
 

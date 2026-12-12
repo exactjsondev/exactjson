@@ -235,22 +235,25 @@ export function samplesIndexHandler(c: Context<AppBindings>) {
   const network = c.env.X402_NETWORK || "eip155:8453";
   const format = negotiateContentType(c.req.header("accept"));
 
-  c.header("Cache-Control", "public, max-age=86400");
   c.header("Vary", "Accept");
   c.header("X-Content-Type-Options", "nosniff");
 
   if (format === "html") {
+    c.header("Cache-Control", "public, max-age=300");
     applyHtmlSecurityHeaders(c);
     return c.html(renderSamplesIndexHtml(baseUrl, network, resolveOperatorImprint(c.env)));
   }
 
   if (format === "markdown") {
+    c.header("Cache-Control", "public, max-age=300");
     c.header("X-Frame-Options", "DENY");
     c.header("Content-Security-Policy", "default-src 'none'; sandbox");
     return c.text(buildSamplesIndexMarkdown(baseUrl), 200, {
       "Content-Type": "text/markdown; charset=utf-8",
     });
   }
+
+  c.header("Cache-Control", "public, max-age=86400");
 
   return c.json({
     sample: true,
@@ -306,20 +309,23 @@ export function sampleByIdHandler(c: Context<AppBindings>) {
 
   const entry = CATALOG_BY_ID[normalizedId as keyof typeof CATALOG_BY_ID];
   const liveExampleUrl = `${baseUrl}${entry.path}?${new URLSearchParams(entry.exampleQueryParams).toString()}`;
-  c.header("Cache-Control", "public, max-age=86400");
 
   if (format === "html") {
+    c.header("Cache-Control", "public, max-age=300");
     applyHtmlSecurityHeaders(c);
     return c.html(renderSampleDetailHtml(entry, baseUrl, network, resolveOperatorImprint(c.env)));
   }
 
   if (format === "markdown") {
+    c.header("Cache-Control", "public, max-age=300");
     c.header("X-Frame-Options", "DENY");
     c.header("Content-Security-Policy", "default-src 'none'; sandbox");
     return c.text(buildSampleDetailMarkdown(entry, baseUrl), 200, {
       "Content-Type": "text/markdown; charset=utf-8",
     });
   }
+
+  c.header("Cache-Control", "public, max-age=86400");
 
   return c.json({
     sample: true,
