@@ -56,7 +56,8 @@ export function extractPaymentResponse(
   headers: Headers
 ): DecodedPaymentResponse | null {
   const raw =
-    headers.get("PAYMENT-RESPONSE") ?? headers.get("X-PAYMENT-RESPONSE");
+    headers.get("PAYMENT-RESPONSE")?.trim() ||
+    headers.get("X-PAYMENT-RESPONSE")?.trim();
   return decodeBase64Json<DecodedPaymentResponse>(raw);
 }
 

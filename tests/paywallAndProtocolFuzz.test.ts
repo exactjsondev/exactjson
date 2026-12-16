@@ -7,6 +7,7 @@ import {
   type DecodedPaymentResponse,
   decodeBase64Json,
   encodeBase64Json,
+  extractPaymentResponse,
   hasPaymentSignatureHeader,
 } from "../src/lib/headers";
 import { clearServiceControlCache } from "../src/middleware/serviceControl";
@@ -337,6 +338,42 @@ describe("x402 paywall, settlement classification, header codecs, and content ne
         },
       ),
       { numRuns: 120 },
+    );
+
+    // Empty or whitespace-only primary payment headers must fall back cleanly to legacy headers
+    fc.assert(
+      fc.property(
+        evmAddressArb,
+        fc.constantFrom("", " ", "\t", "   "),
+        fc.boolean(),
+        (addr, blankPrimary, usePermit2) => {
+          const payload = usePermit2
+            ? { permit2Authorization: { from: addr } }
+            : { authorization: { from: addr } };
+          const reqHeaders = new Headers({
+            "PAYMENT-SIGNATURE": blankPrimary,
+            "X-PAYMENT": encodeBase64Json({ x402Version: 2, payload }),
+          });
+          expect(extractPayerAddressFromHeaders(reqHeaders)).toBe(addr.toLowerCase());
+
+          const resHeaders = new Headers({
+            "PAYMENT-RESPONSE": blankPrimary,
+            "X-PAYMENT-RESPONSE": encodeBase64Json({
+              success: true,
+              payer: addr,
+              transaction: "0xabc123",
+              network: "eip155:8453",
+            }),
+          });
+          expect(extractPaymentResponse(resHeaders)).toEqual({
+            success: true,
+            payer: addr,
+            transaction: "0xabc123",
+            network: "eip155:8453",
+          });
+        },
+      ),
+      { numRuns: 80 },
     );
   });
 });

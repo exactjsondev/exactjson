@@ -41,6 +41,7 @@ interface MemoizedX402Instance {
   resourceServer: x402ResourceServer;
   middleware: MiddlewareHandler;
   unpaidFallbackMiddleware: MiddlewareHandler | null;
+  unpaidFallbackPromise: Promise<MiddlewareHandler> | null;
   buildUnpaidFallbackMiddleware: () => Promise<MiddlewareHandler>;
   initialized: boolean;
   initPromise: Promise<void> | null;
@@ -118,7 +119,7 @@ export const enforceAuthorizationDeadlineSlack: BeforeVerifyHook = async ({ paym
 };
 
 export function extractPayerAddressFromHeaders(headers: Headers): string | null {
-  const raw = headers.get("PAYMENT-SIGNATURE") ?? headers.get("X-PAYMENT");
+  const raw = headers.get("PAYMENT-SIGNATURE")?.trim() || headers.get("X-PAYMENT")?.trim();
   if (!raw) return null;
   const decoded = decodeBase64Json<Record<string, unknown>>(raw);
   if (!decoded || !isPlainRecord(decoded.payload)) {
@@ -305,6 +306,7 @@ async function buildX402Instance(
     resourceServer,
     middleware,
     unpaidFallbackMiddleware: null,
+    unpaidFallbackPromise: null,
     buildUnpaidFallbackMiddleware,
     initialized: false,
     initPromise: null,
@@ -455,10 +457,22 @@ async function ensureInitialized(instance: MemoizedX402Instance): Promise<void> 
 async function getUnpaidFallbackMiddleware(
   instance: MemoizedX402Instance,
 ): Promise<MiddlewareHandler> {
-  if (!instance.unpaidFallbackMiddleware) {
-    instance.unpaidFallbackMiddleware = await instance.buildUnpaidFallbackMiddleware();
+  if (instance.unpaidFallbackMiddleware) {
+    return instance.unpaidFallbackMiddleware;
   }
-  return instance.unpaidFallbackMiddleware;
+  if (!instance.unpaidFallbackPromise) {
+    instance.unpaidFallbackPromise = instance
+      .buildUnpaidFallbackMiddleware()
+      .then((mw) => {
+        instance.unpaidFallbackMiddleware = mw;
+        return mw;
+      })
+      .catch((err) => {
+        instance.unpaidFallbackPromise = null;
+        throw err;
+      });
+  }
+  return instance.unpaidFallbackPromise;
 }
 
 export async function resetX402IsolateState(): Promise<void> {
@@ -578,22 +592,20 @@ export const x402PaywallMiddleware: MiddlewareHandler<AppBindings> = async (c, n
       imprint,
     );
     instance.imprint = imprint;
+    // Unpaid 402 discovery/uptime probes never need CDP /supported on cold PoPs because
+    // ExactBaseUsdcServerScheme derives all Base USDC payment requirements locally.
+    if (!hasPaymentHeader) {
+      const unpaidMiddleware = await getUnpaidFallbackMiddleware(instance);
+      const unpaidRes = await unpaidMiddleware(c, async () => {
+        throw new Error("Unpaid challenge middleware must never invoke paid route handler");
+      });
+      const targetRes = unpaidRes instanceof Response ? unpaidRes : c.res;
+      finalizePaywallHeaders(targetRes, baseUrl);
+      return unpaidRes;
+    }
     await ensureInitialized(instance);
     activeMiddleware = instance.middleware;
   } catch (err) {
-    // Unpaid 402 discovery/uptime probes remain 100% resilient even on cold PoPs during CDP /supported blips
-    if (!hasPaymentHeader && instance! !== undefined) {
-      try {
-        const fallbackMiddleware = await getUnpaidFallbackMiddleware(instance!);
-        const fallbackRes = await fallbackMiddleware(c, async () => {});
-        const targetRes = fallbackRes instanceof Response ? fallbackRes : c.res;
-        finalizePaywallHeaders(targetRes, baseUrl);
-        return fallbackRes;
-      } catch {
-        // Fall through to 502 FACILITATOR_UNAVAILABLE if network lacks a local USDC asset definition
-      }
-    }
-
     const detail = err instanceof Error ? err.message : "Facilitator initialization failed";
     console.error("x402 facilitator error:", detail);
     c.set("upstream_error", classifyFacilitatorInitError(err));

@@ -1597,6 +1597,7 @@ describe("Two-tier cache singleflight budget isolation and lifecycle", () => {
       // Simulate a 100% cold PoP (both referenceCache and caches.default empty) during a live CDP 503 outage
       edgeStore.clear();
       await resetX402IsolateState();
+      fetchSpy.mockClear();
       fetchSpy.mockImplementation(async () => new Response("Service Unavailable", { status: 503 }));
 
       const coldApp = new Hono();
@@ -1609,12 +1610,50 @@ describe("Two-tier cache singleflight budget isolation and lifecycle", () => {
         PUBLIC_BASE_URL: "https://exactjson.com",
       };
 
-      // Unpaid 402 probe STILL succeeds with full iconUrl, maxTimeoutSeconds: 300, /setup docs, and pay_to
-      const unpaid402 = await coldApp.fetch(
-        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs"),
-        env,
-      );
+      // Concurrent cold-PoP unpaid 402 probes (GET, HEAD, browser HTML, and whitespace-only header) resolve locally with 0 facilitator calls
+      const [unpaid402, unpaidConcurrent, unpaidHead, unpaidHtml, unpaidWhitespace] =
+        await Promise.all([
+          coldApp.fetch(new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs"), env),
+          coldApp.fetch(new Request("https://exactjson.com/v1/oss/runtime-eol?product=python"), env),
+          coldApp.fetch(
+            new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+              method: "HEAD",
+            }),
+            env,
+          ),
+          coldApp.fetch(
+            new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+              headers: {
+                Accept: "text/html",
+                "User-Agent": "Mozilla/5.0",
+              },
+            }),
+            env,
+          ),
+          coldApp.fetch(
+            new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+              headers: {
+                "PAYMENT-SIGNATURE": "   ",
+              },
+            }),
+            env,
+          ),
+        ]);
+      expect(fetchSpy).toHaveBeenCalledTimes(0);
       expect(unpaid402.status).toBe(402);
+      expect(unpaidConcurrent.status).toBe(402);
+      expect(unpaidHead.status).toBe(402);
+      expect(unpaidHead.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
+      expect(unpaidHtml.status).toBe(402);
+      expect(unpaidHtml.headers.get("content-type")).toContain("text/html");
+      expect(unpaidHtml.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+      expect(unpaidWhitespace.status).toBe(402);
+      expect(unpaid402.headers.get("cache-control")).toBe("no-store");
+      expect(unpaid402.headers.get("vary")).toBe("Accept");
+      expect(unpaid402.headers.get("link")).toBe(
+        '<https://exactjson.com/terms>; rel="terms-of-service"',
+      );
+
       const unpaidBody = (await unpaid402.json()) as {
         docs: string;
         pay_to: string;
@@ -1637,7 +1676,7 @@ describe("Two-tier cache singleflight budget isolation and lifecycle", () => {
       expect(decodedReq.accepts[0]?.maxTimeoutSeconds).toBe(ROUTE_MAX_TIMEOUT_SECONDS);
       expect(ROUTE_MAX_TIMEOUT_SECONDS).toBe(300);
 
-      // Paid request on the same cold-PoP outage fails closed with 502 FACILITATOR_UNAVAILABLE
+      // Paid request on the same cold-PoP outage contacts facilitator and fails closed with 502 FACILITATOR_UNAVAILABLE
       const signedOutage = await coldApp.fetch(
         new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
           headers: {
@@ -1649,6 +1688,7 @@ describe("Two-tier cache singleflight budget isolation and lifecycle", () => {
         }),
         env,
       );
+      expect(fetchSpy).toHaveBeenCalled();
       expect(signedOutage.status).toBe(502);
       expect(((await signedOutage.json()) as { error: string }).error).toBe(
         "FACILITATOR_UNAVAILABLE",
@@ -1897,6 +1937,20 @@ describe("Two-tier cache singleflight budget isolation and lifecycle", () => {
       expect(d1Inserts).toBe(4);
       expect(getInFlightPayerCount(walletA)).toBe(0);
       expect(getInFlightPayerCount(walletB)).toBe(0);
+
+      // 4. Empty PAYMENT-SIGNATURE alongside X-PAYMENT still extracts payer cleanly and fails closed on v2 without leaking slots
+      const legacyHeaders = new Headers({
+        "PAYMENT-SIGNATURE": "",
+        "X-PAYMENT": buildSignedHeader(walletA, nowSec + 300, "201"),
+      });
+      const legacyRes = await guardedApp.fetch(
+        new Request("https://exactjson.com/v1/oss/runtime-eol?product=nodejs", {
+          headers: legacyHeaders,
+        }),
+        env,
+      );
+      expect(legacyRes.status).toBe(402);
+      expect(getInFlightPayerCount(walletA)).toBe(0);
     } finally {
       releaseSlowHandlers();
       fetchSpy.mockRestore();
