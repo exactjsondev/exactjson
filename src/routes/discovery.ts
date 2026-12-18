@@ -9,10 +9,12 @@ import {
   SERVICE_VERSION,
   toHttpInputSchema,
 } from "../config/catalog";
+import { isolateCache } from "../lib/cache";
 import { negotiateContentType } from "../lib/contentNegotiation";
 import { buildMcpTools } from "../lib/mcpTools";
 import { applyHtmlSecurityHeaders, resolveBaseUrl } from "../lib/securityHeaders";
 import { getServiceControlState } from "../middleware/serviceControl";
+import { createWaitUntil } from "../middleware/telemetry";
 import type { AppBindings } from "../types";
 import { buildSetupMarkdown } from "../ui/setupPage";
 import {
@@ -202,7 +204,9 @@ export async function healthHandler(c: Context<AppBindings>) {
   const mainnetMissingDb = c.env.APP_ENV === "mainnet" && !c.env.DB;
   const control = mainnetMissingDb
     ? { paused: true, updated_at: null, unavailable: true }
-    : await getServiceControlState(c.env.DB);
+    : await getServiceControlState(c.env.DB, isolateCache, {
+        waitUntil: createWaitUntil(c),
+      });
   const isUnavailable = Boolean(control.unavailable);
   c.header("Cache-Control", "no-store");
   return c.json(
