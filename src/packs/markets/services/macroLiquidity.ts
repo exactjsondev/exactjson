@@ -16,11 +16,7 @@ function round(val: number, decimals: number): number {
   return rounded === 0 ? 0 : rounded;
 }
 
-export type MacroLiquidityResult = Omit<MacroLiquidityResponse, "liquidity_impulse"> & {
-  liquidity_impulse: Omit<MacroLiquidityResponse["liquidity_impulse"], "regime"> & {
-    regime: LiquidityImpulseRegime | null;
-  };
-};
+export type MacroLiquidityResult = MacroLiquidityResponse;
 
 export interface MacroLiquidityInput {
   debt?: TreasuryDebtObservation[];

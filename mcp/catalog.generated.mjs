@@ -3099,7 +3099,7 @@ export const ENDPOINTS = [
       "category": "consumer"
     },
     "sources": [
-      "us_cpsc"
+      "us_cpsc_recalls"
     ],
     "inputSchema": {
       "properties": {

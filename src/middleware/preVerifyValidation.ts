@@ -36,7 +36,7 @@ export interface PreVerifyQueryError {
 
 export type QueryParamGetter = (name: string) => string | undefined;
 
-const STRICT_NON_NEGATIVE_DECIMAL_RE = /^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const STRICT_NON_NEGATIVE_DECIMAL_RE = /^\d+(?:\.\d+)?$/;
 const STRICT_POSITIVE_INT_RE = /^\d+$/;
 const MIN_QUOTE_SIZE_USD = 10;
 const MAX_PERPS_QUOTE_SIZE_USD = 50_000_000;
@@ -56,7 +56,7 @@ function parseStrictOptionalDecimal(
   }
   const trimmed = raw.trim();
   if (!STRICT_NON_NEGATIVE_DECIMAL_RE.test(trimmed)) {
-    return { ok: false, error: `Expected a finite number between ${min} and ${max}.` };
+    return { ok: false, error: `Expected a finite decimal number between ${min} and ${max}.` };
   }
   const num = Number(trimmed);
   if (!Number.isFinite(num) || num < min || num > max) {
@@ -107,8 +107,8 @@ function parseQuoteCheckSizes(raw: string | undefined): ValidationResult<number[
     return { ok: false, error: "Query parameter 'sizes_usd' is too long." };
   }
 
-  const rawParts = raw.split(",");
-  if (rawParts.length === 0 || rawParts.length > MAX_PERPS_QUOTE_TIERS) {
+  const parts = raw.split(",").map((p) => p.trim());
+  if (parts.length === 0 || parts.length > MAX_PERPS_QUOTE_TIERS || parts.some((p) => p.length === 0)) {
     return {
       ok: false,
       error: `Query parameter 'sizes_usd' accepts between 1 and ${MAX_PERPS_QUOTE_TIERS} comma-separated USD tiers.`,
@@ -116,12 +116,11 @@ function parseQuoteCheckSizes(raw: string | undefined): ValidationResult<number[
   }
 
   const deduped = new Set<number>();
-  for (const rawPart of rawParts) {
-    const part = rawPart.trim();
-    if (part.length === 0 || !STRICT_NON_NEGATIVE_DECIMAL_RE.test(part)) {
+  for (const part of parts) {
+    if (!STRICT_NON_NEGATIVE_DECIMAL_RE.test(part)) {
       return {
         ok: false,
-        error: `Each tier in 'sizes_usd' must be between ${MIN_QUOTE_SIZE_USD} and ${MAX_PERPS_QUOTE_SIZE_USD}.`,
+        error: `Each tier in 'sizes_usd' must be a decimal number between ${MIN_QUOTE_SIZE_USD} and ${MAX_PERPS_QUOTE_SIZE_USD}.`,
       };
     }
     const num = Number(part);

@@ -808,7 +808,7 @@ export function mcpServerCardHandler(c: Context<AppBindings>) {
   });
 }
 
-function escapeXml(value: string): string {
+export function escapeXml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -981,9 +981,9 @@ export function attributionsPageHandler(c: Context<AppBindings>) {
   );
 }
 
-export function sitemapXmlHandler(c: Context<AppBindings>) {
-  const safeBaseUrl = escapeXml(resolveBaseUrl(c));
-  const xml = [
+export function buildSitemapXml(baseUrl: string): string {
+  const safeBaseUrl = escapeXml(baseUrl);
+  return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     `  <url><loc>${safeBaseUrl}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
@@ -1001,8 +1001,10 @@ export function sitemapXmlHandler(c: Context<AppBindings>) {
     "</urlset>",
     "",
   ].join("\n");
+}
 
-  return c.body(xml, 200, {
+export function sitemapXmlHandler(c: Context<AppBindings>) {
+  return c.body(buildSitemapXml(resolveBaseUrl(c)), 200, {
     "Content-Type": "application/xml; charset=utf-8",
     "Cache-Control": "public, max-age=300",
   });

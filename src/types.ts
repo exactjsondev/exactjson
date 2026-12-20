@@ -246,7 +246,7 @@ export interface MacroLiquidityResponse {
     tga_liquidity_effect_usd: number | null;
     rrp_liquidity_effect_usd: number | null;
     combined_net_impulse_usd: number | null;
-    regime: LiquidityImpulseRegime;
+    regime: LiquidityImpulseRegime | null;
   };
   metadata: {
     fetched_at: string;

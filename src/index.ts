@@ -5,7 +5,7 @@ import { negotiateContentType } from "./lib/contentNegotiation";
 import { DEFAULT_REQUEST_UPSTREAM_BUDGET_MS, runWithUpstreamBudget } from "./lib/http";
 import { applyHtmlSecurityHeaders, HSTS_HEADER } from "./lib/securityHeaders";
 import { serviceControlMiddleware } from "./middleware/serviceControl";
-import { telemetryMiddleware } from "./middleware/telemetry";
+import { MAX_DAILY_PRUNE_ROWS, telemetryMiddleware } from "./middleware/telemetry";
 import { x402PaywallMiddleware } from "./middleware/x402";
 import { registerCommercePackRoutes } from "./packs/commerce";
 import { registerMarketsPackRoutes } from "./packs/markets";
@@ -266,7 +266,6 @@ const RETENTION_DAYS_402 = 7;
 const RETENTION_DAYS_VERIFY_FAILED = 14;
 const RETENTION_DAYS_NON_REVENUE_ERROR = 30;
 const RETENTION_DAYS_SERVER_ERROR = 90;
-export const MAX_DAILY_PRUNE_ROWS = 8_000;
 const PRUNE_BATCH_LIMIT = 2_000;
 const MAX_PRUNE_ITERATIONS = 4;
 

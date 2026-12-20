@@ -129,6 +129,7 @@ export const CHALLENGED_402_MCP_MAX_PER_WINDOW = 8;
 export const VERIFY_FAILED_MAX_PER_WINDOW = 8;
 export const UNSETTLED_ERROR_MAX_PER_WINDOW = 6;
 export const CLIENT_400_MAX_PER_WINDOW = 2;
+export const MAX_DAILY_PRUNE_ROWS = 8_000;
 
 let nonSettledWindowStartMs = 0;
 let nonSettledWrittenCount = 0;

@@ -2,7 +2,7 @@ import { FacilitatorResponseError, FacilitatorTimeoutError } from "@x402/core/ty
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CATALOG } from "../src/config/catalog";
-import app, { MAX_DAILY_PRUNE_ROWS, pruneOldChallengedRequests } from "../src/index";
+import app, { pruneOldChallengedRequests } from "../src/index";
 import { decodeBase64Json, encodeBase64Json } from "../src/lib/headers";
 import { markMcpInternalRequest } from "../src/lib/transport";
 import {
@@ -15,6 +15,7 @@ import {
   CHALLENGED_402_HTTP_MAX_PER_WINDOW,
   CHALLENGED_402_MCP_MAX_PER_WINDOW,
   CLIENT_400_MAX_PER_WINDOW,
+  MAX_DAILY_PRUNE_ROWS,
   NON_SETTLED_MAX_PER_WINDOW,
   resetTelemetryRateLimits,
   telemetryMiddleware,
@@ -724,13 +725,23 @@ describe("Paywall, telemetry, routing, and facilitator security regressions", ()
     const invalidCases = [
       { path: "/v1/perps/snapshot", expectedError: "INVALID_COIN" },
       { path: "/v1/perps/screener?min_oi_usd=0x10", expectedError: "INVALID_MIN_OI" },
+      { path: "/v1/perps/screener?min_oi_usd=0b101", expectedError: "INVALID_MIN_OI" },
+      { path: "/v1/perps/screener?min_oi_usd=1e5", expectedError: "INVALID_MIN_OI" },
       {
         path: "/v1/execution/quote-check?coin=BTC&sizes_usd=1000,,2000",
+        expectedError: "INVALID_SIZES",
+      },
+      {
+        path: "/v1/execution/quote-check?coin=BTC&sizes_usd=0x10",
         expectedError: "INVALID_SIZES",
       },
       { path: "/v1/macro/liquidity?lookback_obs=0x5", expectedError: "INVALID_LOOKBACK" },
       { path: "/v1/oss/package-audit", expectedError: "INVALID_PACKAGE_INPUT" },
       { path: "/v1/aviation/airport-delays?airport=12345", expectedError: "INVALID_AIRPORT" },
+      {
+        path: "/v1/geo/hazard-brief?address=1600+Pennsylvania+Ave+NW+Washington+DC&zip=20500",
+        expectedError: "INVALID_LOCATION",
+      },
       { path: "/v1/commerce/vat-verify", expectedError: "INVALID_VAT_VERIFY_QUERY" },
       { path: "/v1/chem/hazard-profile", expectedError: "INVALID_CHEM_QUERY" },
     ];

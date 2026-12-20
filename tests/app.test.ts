@@ -11,6 +11,7 @@ import {
 } from "../src/middleware/serviceControl";
 import { classifyOutcome, extractTelemetryError } from "../src/middleware/telemetry";
 import { classifyFacilitatorInitError } from "../src/middleware/x402";
+import { buildSitemapXml } from "../src/routes/discovery";
 import { renderNotFoundHtml, renderPaywallHtml } from "../src/routes/landingHtml";
 import type { Env } from "../src/types";
 import { highlightJson } from "../src/ui/escape";
@@ -742,14 +743,37 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(json404Body.discovery.x402).toBe("http://localhost:8787/.well-known/x402");
   });
 
-  it("escapes XML special characters in /sitemap.xml and rejects zero burn-address X402_PAY_TO", async () => {
+  it("rejects query-bearing PUBLIC_BASE_URL in /sitemap.xml, escapes sitemap XML characters, and rejects zero burn-address X402_PAY_TO", async () => {
     const { db } = createMockDb(false);
-    const xmlEnv = makeEnv(db, { PUBLIC_BASE_URL: "https://exactjson.com/?a=1&b=<tag>" });
-    const sitemapRes = await app.request("http://localhost:8787/sitemap.xml", {}, xmlEnv);
-    expect(sitemapRes.status).toBe(200);
-    const sitemapXml = await sitemapRes.text();
-    expect(sitemapXml).toContain("&amp;b=&lt;tag&gt;/");
-    expect(sitemapXml).not.toContain("<tag>");
+    const invalidBaseUrl = "https://exactjson.com/?a=1&b=<tag>";
+
+    // Query-bearing PUBLIC_BASE_URL is rejected by resolveBaseUrl() and falls back safely
+    const testnetSitemapRes = await app.request(
+      "http://localhost:8787/sitemap.xml",
+      {},
+      makeEnv(db, { PUBLIC_BASE_URL: invalidBaseUrl }),
+    );
+    expect(testnetSitemapRes.status).toBe(200);
+    const testnetSitemapXml = await testnetSitemapRes.text();
+    expect(testnetSitemapXml).toContain("<loc>http://localhost:8787/</loc>");
+    expect(testnetSitemapXml).not.toContain("<tag>");
+    expect(testnetSitemapXml).not.toContain("?a=1");
+
+    const mainnetSitemapRes = await app.request(
+      "http://localhost:8787/sitemap.xml",
+      {},
+      makeEnv(db, { APP_ENV: "mainnet", PUBLIC_BASE_URL: invalidBaseUrl }),
+    );
+    expect(mainnetSitemapRes.status).toBe(200);
+    const mainnetSitemapXml = await mainnetSitemapRes.text();
+    expect(mainnetSitemapXml).toContain("<loc>https://exactjson.com/</loc>");
+    expect(mainnetSitemapXml).not.toContain("<tag>");
+    expect(mainnetSitemapXml).not.toContain("?a=1");
+
+    // Defense-in-depth XML escaping in sitemap rendering
+    const escapedSitemap = buildSitemapXml(`https://exactjson.com/?a=1&b=<tag>"'`);
+    expect(escapedSitemap).toContain("&amp;b=&lt;tag&gt;&quot;&apos;/");
+    expect(escapedSitemap).not.toContain("<tag>");
 
     const burnEnv = makeEnv(db, {
       X402_PAY_TO: "0x0000000000000000000000000000000000000000",

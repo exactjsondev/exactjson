@@ -48,10 +48,12 @@ describe("BoundedTtlCache", () => {
     expect(cache.get("b", 2000).hit).toBe(true);
     expect(cache.get("d", 2000).hit).toBe(true);
 
-    // At t=2100, none expired -> oldest ("b") evicted
+    // At t=2100, none expired -> least-recently-used ("c") evicted ("b" and "d" were touched above)
     cache.set("e", 5, 5000, 2100);
     expect(cache.size).toBe(3);
-    expect(cache.get("b", 2100).hit).toBe(false);
+    expect(cache.get("c", 2100).hit).toBe(false);
+    expect(cache.get("b", 2100).hit).toBe(true);
+    expect(cache.get("d", 2100).hit).toBe(true);
     expect(cache.get("e", 2100).hit).toBe(true);
   });
 });
