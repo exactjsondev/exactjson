@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { CATALOG, DISCLAIMER, getEndpointById, getEndpointByPath } from "../src/config/catalog";
 import app, { pruneOldChallengedRequests } from "../src/index";
-import { isolateCache } from "../src/lib/cache";
+import { referenceCache } from "../src/lib/cache";
 import {
   clearServiceControlCache,
   getServiceControlState,
@@ -1060,7 +1060,7 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
   });
 
   it("bypasses stale service_control cache when bypassCache is requested", async () => {
-    isolateCache.clear();
+    clearServiceControlCache();
     let dbPaused = 0;
     const controlDb = {
       prepare(sql: string) {
@@ -1078,15 +1078,15 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       },
     } as unknown as D1Database;
 
-    const initial = await getServiceControlState(controlDb, isolateCache, false);
+    const initial = await getServiceControlState(controlDb, referenceCache, false);
     expect(initial.paused).toBe(false);
 
     // Simulate external D1 update while this isolate's 15s cache still holds paused=false
     dbPaused = 1;
-    const cached = await getServiceControlState(controlDb, isolateCache, false);
+    const cached = await getServiceControlState(controlDb, referenceCache, false);
     expect(cached.paused).toBe(false);
 
-    const refreshed = await getServiceControlState(controlDb, isolateCache, {
+    const refreshed = await getServiceControlState(controlDb, referenceCache, {
       bypassCache: true,
       throwOnError: true,
     });

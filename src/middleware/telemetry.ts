@@ -1,5 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
-import { getEndpointByPath } from "../config/catalog";
+import { getEndpointByStrictPath } from "../config/catalog";
 import {
   extractExtensionResponses,
   extractPaymentRequired,
@@ -120,23 +120,33 @@ export function extractTelemetryError(
   return null;
 }
 
-const CHALLENGED_402_WINDOW_MS = 60_000;
-const CHALLENGED_402_HTTP_MAX_PER_WINDOW = 8;
+export const NON_SETTLED_WINDOW_MS = 60_000;
+export const NON_SETTLED_MAX_PER_WINDOW = 12;
+export const CHALLENGED_402_HTTP_MAX_PER_WINDOW = 6;
 const CHALLENGED_402_HTTP_FULL_BURST = 2;
 const CHALLENGED_402_HTTP_SAMPLE_EVERY = 10;
-const CHALLENGED_402_MCP_MAX_PER_WINDOW = 30;
+export const CHALLENGED_402_MCP_MAX_PER_WINDOW = 8;
+export const VERIFY_FAILED_MAX_PER_WINDOW = 8;
+export const UNSETTLED_ERROR_MAX_PER_WINDOW = 6;
+export const CLIENT_400_MAX_PER_WINDOW = 2;
+
+let nonSettledWindowStartMs = 0;
+let nonSettledWrittenCount = 0;
 let challenged402HttpWindowStartMs = 0;
 let challenged402HttpSeenCount = 0;
 let challenged402HttpWrittenCount = 0;
 let challenged402McpWindowStartMs = 0;
 let challenged402McpWrittenCount = 0;
-
-const VERIFY_FAILED_WINDOW_MS = 60_000;
-const VERIFY_FAILED_MAX_PER_WINDOW = 30;
 let verifyFailedWindowStartMs = 0;
 let verifyFailedWindowCount = 0;
+let unsettledErrorWindowStartMs = 0;
+let unsettledErrorWrittenCount = 0;
+let client400WindowStartMs = 0;
+let client400WrittenCount = 0;
 
 export function resetTelemetryRateLimits(): void {
+  nonSettledWindowStartMs = 0;
+  nonSettledWrittenCount = 0;
   challenged402HttpWindowStartMs = 0;
   challenged402HttpSeenCount = 0;
   challenged402HttpWrittenCount = 0;
@@ -144,14 +154,15 @@ export function resetTelemetryRateLimits(): void {
   challenged402McpWrittenCount = 0;
   verifyFailedWindowStartMs = 0;
   verifyFailedWindowCount = 0;
+  unsettledErrorWindowStartMs = 0;
+  unsettledErrorWrittenCount = 0;
+  client400WindowStartMs = 0;
+  client400WrittenCount = 0;
 }
 
-function allowChallenged402Write(
-  transport: RequestTransport,
-  nowMs: number = Date.now(),
-): boolean {
+function allowChallenged402SubBucket(transport: RequestTransport, nowMs: number): boolean {
   if (transport === "mcp") {
-    if (nowMs - challenged402McpWindowStartMs >= CHALLENGED_402_WINDOW_MS) {
+    if (nowMs - challenged402McpWindowStartMs >= NON_SETTLED_WINDOW_MS) {
       challenged402McpWindowStartMs = nowMs;
       challenged402McpWrittenCount = 1;
       return true;
@@ -163,7 +174,7 @@ function allowChallenged402Write(
     return true;
   }
 
-  if (nowMs - challenged402HttpWindowStartMs >= CHALLENGED_402_WINDOW_MS) {
+  if (nowMs - challenged402HttpWindowStartMs >= NON_SETTLED_WINDOW_MS) {
     challenged402HttpWindowStartMs = nowMs;
     challenged402HttpSeenCount = 1;
     challenged402HttpWrittenCount = 1;
@@ -189,8 +200,8 @@ function allowChallenged402Write(
   return false;
 }
 
-function allowVerifyFailedWrite(nowMs: number = Date.now()): boolean {
-  if (nowMs - verifyFailedWindowStartMs >= VERIFY_FAILED_WINDOW_MS) {
+function allowVerifyFailedSubBucket(nowMs: number): boolean {
+  if (nowMs - verifyFailedWindowStartMs >= NON_SETTLED_WINDOW_MS) {
     verifyFailedWindowStartMs = nowMs;
     verifyFailedWindowCount = 1;
     return true;
@@ -202,12 +213,66 @@ function allowVerifyFailedWrite(nowMs: number = Date.now()): boolean {
   return true;
 }
 
+function allowUnsettledErrorSubBucket(httpStatus: number, nowMs: number): boolean {
+  if (nowMs - unsettledErrorWindowStartMs >= NON_SETTLED_WINDOW_MS) {
+    unsettledErrorWindowStartMs = nowMs;
+    unsettledErrorWrittenCount = 0;
+  }
+  if (unsettledErrorWrittenCount >= UNSETTLED_ERROR_MAX_PER_WINDOW) {
+    return false;
+  }
+
+  if (httpStatus === 400) {
+    if (nowMs - client400WindowStartMs >= NON_SETTLED_WINDOW_MS) {
+      client400WindowStartMs = nowMs;
+      client400WrittenCount = 0;
+    }
+    if (client400WrittenCount >= CLIENT_400_MAX_PER_WINDOW) {
+      return false;
+    }
+    client400WrittenCount += 1;
+  }
+
+  unsettledErrorWrittenCount += 1;
+  return true;
+}
+
+function allowNonSettledWrite(
+  outcome: Exclude<RequestOutcome, "SETTLED">,
+  transport: RequestTransport,
+  httpStatus: number,
+  nowMs: number = Date.now(),
+): boolean {
+  if (nowMs - nonSettledWindowStartMs >= NON_SETTLED_WINDOW_MS) {
+    nonSettledWindowStartMs = nowMs;
+    nonSettledWrittenCount = 0;
+  }
+  if (nonSettledWrittenCount >= NON_SETTLED_MAX_PER_WINDOW) {
+    return false;
+  }
+
+  let subAllowed = false;
+  if (outcome === "CHALLENGED_402") {
+    subAllowed = allowChallenged402SubBucket(transport, nowMs);
+  } else if (outcome === "VERIFY_FAILED") {
+    subAllowed = allowVerifyFailedSubBucket(nowMs);
+  } else {
+    subAllowed = allowUnsettledErrorSubBucket(httpStatus, nowMs);
+  }
+
+  if (!subAllowed) {
+    return false;
+  }
+  nonSettledWrittenCount += 1;
+  return true;
+}
+
 /**
  * Mounted BEFORE x402 paymentMiddleware on /v1/*.
  * Logs paid endpoint outcomes asynchronously via safeWaitUntil() while protecting D1 write ceilings.
  */
 export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, next) => {
-  const endpoint = c.get("matched_endpoint") ?? getEndpointByPath(c.req.path);
+  const endpoint = c.get("matched_endpoint") ?? getEndpointByStrictPath(c.req.path);
   const methodMatches =
     endpoint !== undefined &&
     (c.req.method === endpoint.method || (endpoint.method === "GET" && c.req.method === "HEAD"));
@@ -230,11 +295,14 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
   const outcome = classifyOutcome(httpStatus, hadPaymentHeader, paymentResponse);
   const explicitError = c.get("upstream_error");
 
-  // Skip D1 writes for unauthenticated rejected probes and pre-verify single-wallet burst caps (paused/unavailable 503, signed HEAD 405, oversized payment header 400, unverified disconnect 408, payer concurrency 429)
+  // Skip D1 writes for unauthenticated/pre-verify rejections and burst/backoff caps so zero-spend probes cannot exhaust daily write quotas
   if (
     httpStatus === 405 ||
     explicitError === "PAYMENT_HEADER_TOO_LARGE" ||
     explicitError === "PAYER_CONCURRENCY_LIMIT" ||
+    explicitError === "PAYER_UNSETTLED_BACKOFF" ||
+    explicitError === "PRE_VERIFY_CONCURRENCY_LIMIT" ||
+    (httpStatus === 400 && !c.get("payment_verified")) ||
     (!c.get("payment_verified") && explicitError === "CLIENT_DISCONNECTED") ||
     (httpStatus === 503 &&
       (explicitError === "SERVICE_PAUSED" || explicitError === "SERVICE_CONTROL_UNAVAILABLE"))
@@ -242,11 +310,8 @@ export const telemetryMiddleware: MiddlewareHandler<AppBindings> = async (c, nex
     return;
   }
 
-  // Bound unpaid 402 (sampling high-frequency HTTP probes, keeping 100% MCP up to 30/min) and verification-failure writes without throttling revenue or outage telemetry
-  if (outcome === "CHALLENGED_402" && !allowChallenged402Write(transport)) {
-    return;
-  }
-  if (outcome === "VERIFY_FAILED" && !allowVerifyFailedWrite()) {
+  // Keep SETTLED fiscal receipts 100% unthrottled while bounding all non-SETTLED D1 writes under one combined per-isolate budget
+  if (outcome !== "SETTLED" && !allowNonSettledWrite(outcome, transport, httpStatus)) {
     return;
   }
 

@@ -43,7 +43,7 @@ export function decodeBase64Json<T = Record<string, unknown>>(
     }
     const jsonText = new TextDecoder().decode(bytes);
     const parsed: unknown = JSON.parse(jsonText);
-    if (parsed !== null && typeof parsed === "object") {
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed as T;
     }
     return null;

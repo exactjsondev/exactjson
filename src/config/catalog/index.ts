@@ -100,6 +100,30 @@ export function getEndpointByPath(path: string): EndpointCatalogEntry | undefine
   return Object.hasOwn(CATALOG_BY_PATH, normalized) ? CATALOG_BY_PATH[normalized] : undefined;
 }
 
+/**
+ * Matches a request path that has already been single-slash normalized by Hono (`strict: false`),
+ * so double trailing slashes (e.g., `/v1/perps/snapshot//` -> `c.req.path === "/v1/perps/snapshot/"`)
+ * never match a paid route or trigger a dead 402/verify round-trip.
+ */
+export function getEndpointByStrictPath(path: string): EndpointCatalogEntry | undefined {
+  if (/%2f|%5c/i.test(path)) {
+    return undefined;
+  }
+  if (path.length > 1 && path.endsWith("/")) {
+    return undefined;
+  }
+  let decoded = path;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    decoded = path;
+  }
+  if (decoded.length > 1 && decoded.endsWith("/")) {
+    return undefined;
+  }
+  return Object.hasOwn(CATALOG_BY_PATH, decoded) ? CATALOG_BY_PATH[decoded] : undefined;
+}
+
 export function getPackEndpoints(
   packs: readonly PackId[],
   catalogEntries: readonly EndpointCatalogEntry[] = CATALOG,

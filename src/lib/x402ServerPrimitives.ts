@@ -1,14 +1,21 @@
 import { HTTPFacilitatorClient } from "@x402/core/server";
-import type {
-  AssetAmount,
-  MoneyParser,
-  Network,
-  PaymentFlowConfig,
-  PaymentRequirements,
-  Price,
-  SchemeNetworkServer,
-  SupportedKind,
-  SupportedResponse,
+import {
+  type AssetAmount,
+  FacilitatorResponseError,
+  FacilitatorTimeoutError,
+  type MoneyParser,
+  type Network,
+  type PaymentFlowConfig,
+  type PaymentPayload,
+  type PaymentRequirements,
+  type Price,
+  type SchemeNetworkServer,
+  SettleError,
+  type SettleResponse,
+  type SupportedKind,
+  type SupportedResponse,
+  VerifyError,
+  type VerifyResponse,
 } from "@x402/core/types";
 import { convertToTokenAmount, parseMoney } from "@x402/core/utils";
 import { referenceCache, TTL_MS, withTwoTierCache } from "./cache";
@@ -474,6 +481,74 @@ function isValidSupportedResponseForNetwork(
   );
 }
 
+export type FacilitatorOperation = "verify" | "settle";
+
+/**
+ * Facilitator boundary error carrying a generic client-safe message and a compact internal
+ * telemetry classification code, preventing raw upstream status codes or response bodies from
+ * leaking into HTTP 402/502 payloads.
+ */
+export class SanitizedFacilitatorError extends FacilitatorResponseError {
+  readonly operation: FacilitatorOperation;
+  readonly telemetryCode: string;
+
+  constructor(operation: FacilitatorOperation, telemetryCode: string) {
+    super(`Facilitator ${operation} temporarily unavailable.`);
+    this.name = "SanitizedFacilitatorError";
+    this.operation = operation;
+    this.telemetryCode = telemetryCode;
+  }
+}
+
+export function classifyFacilitatorOperationError(
+  operation: FacilitatorOperation,
+  err: unknown,
+): string {
+  const prefix = operation === "verify" ? "FACILITATOR_VERIFY" : "FACILITATOR_SETTLE";
+  if (err instanceof SanitizedFacilitatorError) {
+    return err.telemetryCode;
+  }
+  if (err instanceof FacilitatorTimeoutError) {
+    return `${prefix}_TIMEOUT`;
+  }
+  const msg = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  const name = err instanceof Error ? err.name : "";
+  if (name === "AbortError" || name === "TimeoutError" || /timeout|timed out|abort/i.test(msg)) {
+    return `${prefix}_TIMEOUT`;
+  }
+  if (err instanceof FacilitatorResponseError || /invalid json|invalid data/i.test(msg)) {
+    return `${prefix}_INVALID_RESPONSE`;
+  }
+  const statusMatch = /\((\d{3})\)/.exec(msg);
+  const status = statusMatch ? Number(statusMatch[1]) : null;
+  if (status === 401 || /\b401\b|unauthorized/i.test(msg)) {
+    return `${prefix}_401`;
+  }
+  if (status === 403 || /\b403\b|forbidden/i.test(msg)) {
+    return `${prefix}_403`;
+  }
+  if (status === 429 || /\b429\b|rate limit|too many requests/i.test(msg)) {
+    return `${prefix}_429`;
+  }
+  if ((status !== null && status >= 500 && status <= 599) || /\b5\d{2}\b/.test(msg)) {
+    return `${prefix}_5XX`;
+  }
+  return `${prefix}_ERROR`;
+}
+
+function sanitizeFacilitatorBoundaryError(
+  operation: FacilitatorOperation,
+  err: unknown,
+  timeoutMs: number,
+): FacilitatorResponseError {
+  const telemetryCode = classifyFacilitatorOperationError(operation, err);
+  console.error(`x402 facilitator ${operation} failed (${telemetryCode})`);
+  if (telemetryCode.endsWith("_TIMEOUT")) {
+    return new FacilitatorTimeoutError(operation, timeoutMs);
+  }
+  return new SanitizedFacilitatorError(operation, telemetryCode);
+}
+
 /**
  * Facilitator client that signs only 1 WebCrypto JWT per operation (`verify`, `settle`, or `supported`)
  * and caches `GET /supported` in `referenceCache` + Cloudflare `caches.default` (`3600s` TTL).
@@ -484,6 +559,7 @@ export class CachedCdpFacilitatorClient extends HTTPFacilitatorClient {
   private readonly apiKeySecret: string | undefined;
   private readonly requestHost: string;
   private readonly basePath: string;
+  private readonly requestTimeoutMs: number;
 
   constructor(config: CachedCdpFacilitatorClientConfig) {
     super({
@@ -494,6 +570,7 @@ export class CachedCdpFacilitatorClient extends HTTPFacilitatorClient {
     this.network = config.network;
     this.apiKeyId = config.apiKeyId?.trim() || undefined;
     this.apiKeySecret = config.apiKeySecret?.trim() || undefined;
+    this.requestTimeoutMs = config.timeoutMs ?? 90_000;
 
     const parsedUrl = new URL(this.url);
     this.requestHost = parsedUrl.host;
@@ -522,6 +599,34 @@ export class CachedCdpFacilitatorClient extends HTTPFacilitatorClient {
     }
 
     return { headers };
+  }
+
+  override async verify(
+    paymentPayload: PaymentPayload,
+    paymentRequirements: PaymentRequirements,
+  ): Promise<VerifyResponse> {
+    try {
+      return await super.verify(paymentPayload, paymentRequirements);
+    } catch (err) {
+      if (err instanceof VerifyError) {
+        throw err;
+      }
+      throw sanitizeFacilitatorBoundaryError("verify", err, this.requestTimeoutMs);
+    }
+  }
+
+  override async settle(
+    paymentPayload: PaymentPayload,
+    paymentRequirements: PaymentRequirements,
+  ): Promise<SettleResponse> {
+    try {
+      return await super.settle(paymentPayload, paymentRequirements);
+    } catch (err) {
+      if (err instanceof SettleError) {
+        throw err;
+      }
+      throw sanitizeFacilitatorBoundaryError("settle", err, this.requestTimeoutMs);
+    }
   }
 
   override async getSupported(): Promise<SupportedResponse> {

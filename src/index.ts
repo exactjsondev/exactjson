@@ -1,6 +1,6 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
-import { getEndpointByPath } from "./config/catalog";
+import { getEndpointByStrictPath } from "./config/catalog";
 import { negotiateContentType } from "./lib/contentNegotiation";
 import { DEFAULT_REQUEST_UPSTREAM_BUDGET_MS, runWithUpstreamBudget } from "./lib/http";
 import { applyHtmlSecurityHeaders, HSTS_HEADER } from "./lib/securityHeaders";
@@ -152,42 +152,20 @@ app.all("/mcp", mcpMethodNotAllowedHandler);
 app.all("/mcp/:pack", mcpMethodNotAllowedHandler);
 app.get("/llms-full.txt", llmsTxtHandler);
 
-// Paid /v1/* pipeline: no-store header -> request deadline -> telemetry -> operator pause gate -> lazy x402 V2 paywall -> pack route handlers
-app.use("/v1/*", async (c, next) => {
-  await runWithUpstreamBudget(DEFAULT_REQUEST_UPSTREAM_BUDGET_MS, () => next());
-  c.res.headers.set("Cache-Control", "no-store");
-});
-app.use("/v1/*", telemetryMiddleware);
-app.use("/v1/*", serviceControlMiddleware);
-app.use("/v1/*", x402PaywallMiddleware);
-registerMarketsPackRoutes(app);
-registerSecurityPackRoutes(app);
-registerWorldPackRoutes(app);
-registerCommercePackRoutes(app);
-registerResearchPackRoutes(app);
+const NOT_FOUND_CONTROL_AND_BIDI_RE =
+  /[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g;
+const MAX_NOT_FOUND_PATH_LEN = 200;
 
-// Return 405 Method Not Allowed when a known /v1/* endpoint is called with a non-GET/HEAD method
-app.all("/v1/*", (c, next) => {
-  const endpoint = c.get("matched_endpoint") ?? getEndpointByPath(c.req.path);
-  if (endpoint && c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS") {
-    c.header("Allow", "GET, HEAD, OPTIONS");
-    return c.json(
-      {
-        error: "METHOD_NOT_ALLOWED",
-        message: `All ExactJSON endpoints use HTTP GET. Use GET ${endpoint.path} instead.`,
-        allowed_methods: ["GET", "HEAD", "OPTIONS"],
-        endpoint: endpoint.path,
-      },
-      405,
-    );
-  }
-  return next();
-});
+function sanitizeNotFoundPath(rawPath: string): string {
+  const cleaned = rawPath.replace(NOT_FOUND_CONTROL_AND_BIDI_RE, "");
+  return cleaned.length <= MAX_NOT_FOUND_PATH_LEN
+    ? cleaned
+    : cleaned.slice(0, MAX_NOT_FOUND_PATH_LEN);
+}
 
-// Branded HTML/Markdown/JSON 404 with discovery links for browsers and agents
-app.notFound((c) => {
+function renderNotFoundResponse(c: Context<AppBindings>): Response {
   const baseUrl = resolveBaseUrl(c);
-  const path = c.req.path;
+  const rawPath = c.req.path;
   const format = negotiateContentType(c.req.header("accept"));
   c.header("Cache-Control", "no-store");
   c.header("Vary", "Accept");
@@ -195,22 +173,23 @@ app.notFound((c) => {
 
   if (format === "html") {
     applyHtmlSecurityHeaders(c);
-    return c.html(renderNotFoundHtml(baseUrl, path, resolveOperatorImprint(c.env)), 404);
+    return c.html(renderNotFoundHtml(baseUrl, rawPath, resolveOperatorImprint(c.env)), 404);
   }
 
   if (format === "markdown") {
     c.header("X-Frame-Options", "DENY");
     c.header("Content-Security-Policy", "default-src 'none'; sandbox");
-    return c.text(buildNotFoundMarkdown(baseUrl, path), 404, {
+    return c.text(buildNotFoundMarkdown(baseUrl, rawPath), 404, {
       "Content-Type": "text/markdown; charset=utf-8",
     });
   }
 
+  const safePath = sanitizeNotFoundPath(rawPath);
   return c.json(
     {
       error: "NOT_FOUND",
-      message: `No ExactJSON route matches ${path}.`,
-      path,
+      message: `No ExactJSON route matches ${safePath}.`,
+      path: safePath,
       discovery: {
         index: `${baseUrl}/`,
         setup: `${baseUrl}/setup`,
@@ -228,7 +207,47 @@ app.notFound((c) => {
     },
     404,
   );
+}
+
+// Paid /v1/* pipeline: double-slash 404 guard -> no-store header -> request deadline -> telemetry -> operator pause gate -> lazy x402 V2 paywall -> pack route handlers
+app.use("/v1/*", async (c, next) => {
+  // Hono strict:false already strips one trailing slash; a remaining trailing slash means raw URL had //
+  if (c.req.path.length > 1 && c.req.path.endsWith("/")) {
+    return renderNotFoundResponse(c);
+  }
+  await runWithUpstreamBudget(DEFAULT_REQUEST_UPSTREAM_BUDGET_MS, () => next());
+  c.res.headers.set("Cache-Control", "no-store");
+  return undefined;
 });
+app.use("/v1/*", telemetryMiddleware);
+app.use("/v1/*", serviceControlMiddleware);
+app.use("/v1/*", x402PaywallMiddleware);
+registerMarketsPackRoutes(app);
+registerSecurityPackRoutes(app);
+registerWorldPackRoutes(app);
+registerCommercePackRoutes(app);
+registerResearchPackRoutes(app);
+
+// Return 405 Method Not Allowed when a known /v1/* endpoint is called with a non-GET/HEAD method
+app.all("/v1/*", (c, next) => {
+  const endpoint = c.get("matched_endpoint") ?? getEndpointByStrictPath(c.req.path);
+  if (endpoint && c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS") {
+    c.header("Allow", "GET, HEAD, OPTIONS");
+    return c.json(
+      {
+        error: "METHOD_NOT_ALLOWED",
+        message: `All ExactJSON endpoints use HTTP GET. Use GET ${endpoint.path} instead.`,
+        allowed_methods: ["GET", "HEAD", "OPTIONS"],
+        endpoint: endpoint.path,
+      },
+      405,
+    );
+  }
+  return next();
+});
+
+// Branded HTML/Markdown/JSON 404 with discovery links for browsers and agents
+app.notFound((c) => renderNotFoundResponse(c));
 
 app.onError((err, c) => {
   console.error("Unhandled Worker error:", err instanceof Error ? err.message : err);
@@ -247,7 +266,8 @@ const RETENTION_DAYS_402 = 7;
 const RETENTION_DAYS_VERIFY_FAILED = 14;
 const RETENTION_DAYS_NON_REVENUE_ERROR = 30;
 const RETENTION_DAYS_SERVER_ERROR = 90;
-const PRUNE_BATCH_LIMIT = 5000;
+export const MAX_DAILY_PRUNE_ROWS = 8_000;
+const PRUNE_BATCH_LIMIT = 2_000;
 const MAX_PRUNE_ITERATIONS = 4;
 
 export async function pruneOldChallengedRequests(db: Env["DB"]): Promise<number> {
@@ -289,28 +309,50 @@ export async function pruneOldChallengedRequests(db: Env["DB"]): Promise<number>
          LIMIT ?
        )`;
 
+  const categories = [
+    {
+      drained: false,
+      run: (limit: number) =>
+        db.prepare(deleteOutcomeSql).bind("CHALLENGED_402", cutoff402, limit).run(),
+    },
+    {
+      drained: false,
+      run: (limit: number) =>
+        db.prepare(deleteOutcomeSql).bind("VERIFY_FAILED", cutoffVerifyFailed, limit).run(),
+    },
+    {
+      drained: false,
+      run: (limit: number) =>
+        db.prepare(deleteNonRevenueErrorSql).bind(cutoffNonRevenueError, limit).run(),
+    },
+    {
+      drained: false,
+      run: (limit: number) =>
+        db.prepare(deleteServerErrorSql).bind(cutoffServerError, limit).run(),
+    },
+  ];
+
+  // Cap total daily deletions <= MAX_DAILY_PRUNE_ROWS (~40k-48k rows_written) so cron never breaches D1 daily write ceilings
   let totalDeleted = 0;
-  for (let i = 0; i < MAX_PRUNE_ITERATIONS; i += 1) {
-    const [res402, resVerify, resNonRevErr, resSrvErr] = await Promise.all([
-      db.prepare(deleteOutcomeSql).bind("CHALLENGED_402", cutoff402, PRUNE_BATCH_LIMIT).run(),
-      db.prepare(deleteOutcomeSql).bind("VERIFY_FAILED", cutoffVerifyFailed, PRUNE_BATCH_LIMIT).run(),
-      db
-        .prepare(deleteNonRevenueErrorSql)
-        .bind(cutoffNonRevenueError, PRUNE_BATCH_LIMIT)
-        .run(),
-      db.prepare(deleteServerErrorSql).bind(cutoffServerError, PRUNE_BATCH_LIMIT).run(),
-    ]);
-    const c402 = Number(res402.meta?.changes ?? 0);
-    const cVer = Number(resVerify.meta?.changes ?? 0);
-    const cErr = Number(resNonRevErr.meta?.changes ?? 0);
-    const cSrv = Number(resSrvErr.meta?.changes ?? 0);
-    totalDeleted += c402 + cVer + cErr + cSrv;
-    if (
-      c402 < PRUNE_BATCH_LIMIT &&
-      cVer < PRUNE_BATCH_LIMIT &&
-      cErr < PRUNE_BATCH_LIMIT &&
-      cSrv < PRUNE_BATCH_LIMIT
-    ) {
+  let remainingBudget = MAX_DAILY_PRUNE_ROWS;
+
+  for (let i = 0; i < MAX_PRUNE_ITERATIONS && remainingBudget > 0; i += 1) {
+    let anyActive = false;
+    for (const category of categories) {
+      if (category.drained || remainingBudget <= 0) {
+        continue;
+      }
+      anyActive = true;
+      const batchLimit = Math.min(PRUNE_BATCH_LIMIT, remainingBudget);
+      const res = await category.run(batchLimit);
+      const deleted = Math.max(0, Number(res.meta?.changes ?? 0));
+      totalDeleted += deleted;
+      remainingBudget = Math.max(0, remainingBudget - deleted);
+      if (deleted < batchLimit) {
+        category.drained = true;
+      }
+    }
+    if (!anyActive || categories.every((cat) => cat.drained)) {
       break;
     }
   }

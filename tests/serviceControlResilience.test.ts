@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/index";
-import { BoundedTtlCache, isolateCache, TTL_MS } from "../src/lib/cache";
+import { BoundedTtlCache, isolateCache, referenceCache, TTL_MS } from "../src/lib/cache";
 import {
   clearServiceControlCache,
   EDGE_PAUSE_CACHE_KEY,
@@ -310,14 +310,14 @@ describe("serviceControl resilience (bounded timeout, PoP edge cache, SWR)", () 
       DB: db,
     } as Env;
 
-    // Warm isolate cache with unpaused state, then expire only the 15s cache key while keeping lastKnown
-    const warmed = await getServiceControlState(db, isolateCache, false);
+    // Warm reference cache with unpaused state, then expire only the 15s cache key while keeping lastKnown
+    const warmed = await getServiceControlState(db, referenceCache, false);
     expect(warmed.paused).toBe(false);
     expect(d1Reads).toBe(1);
 
-    // Flip D1 to paused and expire the 15s isolate entry
+    // Flip D1 to paused and expire the 15s reference cache entry
     dbPaused = 1;
-    isolateCache.delete("service_control:state");
+    referenceCache.delete("service_control:state");
 
     // Signed paid request MUST NOT use SWR — it queries D1 synchronously and fails closed 503 SERVICE_PAUSED
     const paidRes = await app.request(
@@ -358,7 +358,7 @@ describe("serviceControl resilience (bounded timeout, PoP edge cache, SWR)", () 
     expect(warmUnpaidRes.status).toBe(402);
 
     // Expire the 15s cache entry while keeping lastKnown, then stall D1 completely
-    isolateCache.delete("service_control:state");
+    referenceCache.delete("service_control:state");
     stallD1 = true;
 
     try {
@@ -372,6 +372,52 @@ describe("serviceControl resilience (bounded timeout, PoP edge cache, SWR)", () 
     } finally {
       releaseStalledD1?.({ paused: 0, updated_at: "2026-12-18T12:00:00.000Z" });
     }
+  });
+
+  it("isolates service_control:state in referenceCache under distinct control edge key and fails closed on non-testnet or mainnet-network missing DB", async () => {
+    clearServiceControlCache();
+    expect(EDGE_PAUSE_CACHE_KEY).toBe("control:service_control:state");
+
+    let d1Reads = 0;
+    const db = createControllableDb(() => {
+      d1Reads += 1;
+      return Promise.resolve({ paused: 1, updated_at: "2026-12-20T00:00:00.000Z" });
+    });
+
+    const initial = await getServiceControlState(db);
+    expect(initial.paused).toBe(true);
+    expect(d1Reads).toBe(1);
+
+    // Heavy entity churn in isolateCache (> 1000 keys) must never evict service_control:state
+    for (let i = 0; i < 1200; i += 1) {
+      isolateCache.set(`entity:churn:${i}`, { ok: true }, 60_000);
+    }
+    const afterChurn = await getServiceControlState(db);
+    expect(afterChurn.paused).toBe(true);
+    expect(d1Reads).toBe(1);
+
+    // Non-testnet APP_ENV variants and Base Mainnet network without DB binding all fail closed with 503
+    const failClosedEnvs: Array<Partial<Env>> = [
+      { APP_ENV: "MAINNET", X402_NETWORK: "eip155:8453" },
+      { APP_ENV: "production", X402_NETWORK: "eip155:84532" },
+      { APP_ENV: "", X402_NETWORK: "eip155:84532" },
+      { APP_ENV: "testnet", X402_NETWORK: "eip155:8453" },
+    ];
+    for (const overrides of failClosedEnvs) {
+      clearServiceControlCache();
+      const res = await app.request(
+        "https://exactjson.com/v1/perps/snapshot?coin=BTC",
+        {},
+        {
+          X402_PAY_TO: "0x1111111111111111111111111111111111111111",
+          PUBLIC_BASE_URL: "https://exactjson.com",
+          ...overrides,
+        } as Env,
+      );
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as { error: string }).error).toBe("SERVICE_CONTROL_UNAVAILABLE");
+    }
+    isolateCache.clear();
   });
 
   it("prevents a slow in-flight D1 read from overwriting a newer setServicePaused update", async () => {

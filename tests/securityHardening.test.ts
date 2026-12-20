@@ -18,9 +18,12 @@ import {
   setServicePaused,
 } from "../src/middleware/serviceControl";
 import {
+  CHALLENGED_402_HTTP_MAX_PER_WINDOW,
   classifyOutcome,
+  NON_SETTLED_MAX_PER_WINDOW,
   resetTelemetryRateLimits,
   telemetryMiddleware,
+  UNSETTLED_ERROR_MAX_PER_WINDOW,
 } from "../src/middleware/telemetry";
 import { MAX_PAYMENT_HEADER_BYTES } from "../src/middleware/x402";
 import {
@@ -249,7 +252,7 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
     clearServiceControlCache(cache);
   });
 
-  it("samples and caps HTTP CHALLENGED_402 D1 inserts while logging MCP 402s up to 30/min and never throttling SETTLED or UNSETTLED_ERROR rows", async () => {
+  it("enforces a combined per-isolate non-SETTLED D1 write budget across 402/VERIFY_FAILED/UNSETTLED_ERROR while keeping SETTLED 100% unthrottled", async () => {
     resetTelemetryRateLimits();
     let inserts = 0;
     const mockDb = {
@@ -279,26 +282,38 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
         c.set("upstream_error", "UPSTREAM_TEST");
         return c.json({ error: "UPSTREAM_UNAVAILABLE" }, 502);
       }
+      if (c.req.query("bad") === "1") {
+        c.set("upstream_error", "INVALID_COIN");
+        return c.json({ error: "INVALID_COIN" }, 400);
+      }
       return c.json({ error: "Payment required" }, 402);
     });
 
     const env = { DB: mockDb, X402_NETWORK: "eip155:8453" } as Env;
-    // First 2 HTTP 402 probes write immediately, then 1-in-10 sampling up to 8/min hard cap
+
+    // Pre-verify unverified 400 client validation errors write 0 D1 rows
+    for (let i = 0; i < 5; i += 1) {
+      await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&bad=1", {}, env);
+    }
+    await new Promise((r) => setTimeout(r, 10));
+    expect(inserts).toBe(0);
+
+    // First 2 HTTP 402 probes write immediately, then 1-in-10 sampling up to the 6/min sub-cap
     for (let i = 0; i < 10; i += 1) {
       await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC", {}, env);
     }
     await new Promise((r) => setTimeout(r, 10));
     expect(inserts).toBe(2);
 
-    // Remaining 70 probes hit #12, #22, #32, #42, #52, #62 (6 more writes -> cap 8/min)
     for (let i = 0; i < 70; i += 1) {
       await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC", {}, env);
     }
     await new Promise((r) => setTimeout(r, 10));
-    expect(inserts).toBe(8);
+    expect(inserts).toBe(CHALLENGED_402_HTTP_MAX_PER_WINDOW);
+    expect(inserts).toBe(6);
 
-    // MCP CHALLENGED_402 rows use an independent 100% bucket up to 30/min
-    for (let i = 0; i < 35; i += 1) {
+    // MCP 402, VERIFY_FAILED, and UNSETTLED_ERROR share the remaining combined 12/min budget (6 left)
+    for (let i = 0; i < 10; i += 1) {
       const mcpReq = markMcpInternalRequest(
         new Request("http://localhost/v1/perps/snapshot?coin=BTC"),
         new Request("http://localhost/mcp"),
@@ -306,28 +321,38 @@ describe("Kill switch fail-closed, telemetry rate cap, headers, and routing", ()
       await testApp.fetch(mcpReq, env);
     }
     await new Promise((r) => setTimeout(r, 10));
-    expect(inserts).toBe(38);
+    expect(inserts).toBe(NON_SETTLED_MAX_PER_WINDOW);
+    expect(inserts).toBe(12);
 
-    // SETTLED and UNSETTLED_ERROR rows are never throttled even after 402 windows are exhausted
-    await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&settle=1", {}, env);
-    await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&fail=1", {}, env);
-    await new Promise((r) => setTimeout(r, 10));
-    expect(inserts).toBe(40);
-
-    // VERIFY_FAILED rows are independently capped per isolate window (30/min) while SETTLED remains unthrottled
-    for (let i = 0; i < 40; i += 1) {
+    // Additional VERIFY_FAILED and UNSETTLED_ERROR writes are blocked once the combined 12/min budget is spent
+    for (let i = 0; i < 10; i += 1) {
       await testApp.request(
         "http://localhost/v1/perps/snapshot?coin=BTC",
         { headers: { "PAYMENT-SIGNATURE": "invalid-garbage-sig" } },
         env,
       );
+      await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&fail=1", {}, env);
     }
     await new Promise((r) => setTimeout(r, 10));
-    expect(inserts).toBe(70);
+    expect(inserts).toBe(NON_SETTLED_MAX_PER_WINDOW);
 
-    await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&settle=1", {}, env);
+    // SETTLED fiscal receipts remain 100% unthrottled even after the combined non-SETTLED window is exhausted
+    for (let i = 0; i < 5; i += 1) {
+      await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&settle=1", {}, env);
+    }
     await new Promise((r) => setTimeout(r, 10));
-    expect(inserts).toBe(71);
+    expect(inserts).toBe(NON_SETTLED_MAX_PER_WINDOW + 5);
+
+    // Fresh window verifies UNSETTLED_ERROR independently obeys its tight 6/min sub-cap
+    resetTelemetryRateLimits();
+    inserts = 0;
+    for (let i = 0; i < 12; i += 1) {
+      await testApp.request("http://localhost/v1/perps/snapshot?coin=BTC&fail=1", {}, env);
+    }
+    await new Promise((r) => setTimeout(r, 10));
+    expect(inserts).toBe(UNSETTLED_ERROR_MAX_PER_WINDOW);
+    expect(inserts).toBe(6);
+
     resetTelemetryRateLimits();
   });
 

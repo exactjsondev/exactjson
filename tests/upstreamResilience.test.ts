@@ -1770,7 +1770,13 @@ describe("Two-tier cache singleflight budget isolation and lifecycle", () => {
         const parsedVerify =
           typeof init?.body === "string"
             ? (JSON.parse(init.body) as {
-                paymentPayload?: { payload?: { signature?: string } };
+                paymentPayload?: {
+                  payload?: {
+                    signature?: string;
+                    authorization?: { from?: string };
+                    permit2Authorization?: { from?: string };
+                  };
+                };
               })
             : null;
         if (parsedVerify?.paymentPayload?.payload?.signature === "0xforged") {
@@ -1779,8 +1785,12 @@ describe("Two-tier cache singleflight budget isolation and lifecycle", () => {
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
+        const submittedFrom =
+          parsedVerify?.paymentPayload?.payload?.permit2Authorization?.from ??
+          parsedVerify?.paymentPayload?.payload?.authorization?.from ??
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         return new Response(
-          JSON.stringify({ isValid: true, payer: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+          JSON.stringify({ isValid: true, payer: submittedFrom.toLowerCase() }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }

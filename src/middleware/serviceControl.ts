@@ -1,9 +1,10 @@
 import type { MiddlewareHandler } from "hono";
-import { getEndpointByPath } from "../config/catalog";
+import { getEndpointByStrictPath } from "../config/catalog";
 import {
   type BoundedTtlCache,
   isolateCache,
   readEdgeCache,
+  referenceCache,
   TTL_MS,
   writeEdgeCache,
 } from "../lib/cache";
@@ -12,11 +13,24 @@ import type { AppBindings } from "../types";
 import { createWaitUntil } from "./telemetry";
 
 const PAUSE_CACHE_KEY = "service_control:state";
-export const EDGE_PAUSE_CACHE_KEY = "isolate:service_control:state";
+export const EDGE_PAUSE_CACHE_KEY = "control:service_control:state";
 export const MAX_UNPAUSED_STALE_MS = 60_000;
 export const SERVICE_CONTROL_READ_TIMEOUT_MS = 2_000;
 export const PAUSE_PROACTIVE_REFRESH_MS = 10_000;
 const MAX_EDGE_CLOCK_SKEW_MS = 5_000;
+
+function resolveControlCache(cache: BoundedTtlCache): BoundedTtlCache {
+  // Keep operator pause state in referenceCache so high-churn entity lookups in isolateCache cannot evict it
+  return cache === isolateCache ? referenceCache : cache;
+}
+
+export function requiresServiceControlDb(
+  env: Pick<AppBindings["Bindings"], "APP_ENV" | "X402_NETWORK">,
+): boolean {
+  const normalizedEnv = env.APP_ENV?.trim().toLowerCase();
+  const normalizedNetwork = env.X402_NETWORK?.trim().toLowerCase();
+  return normalizedEnv !== "testnet" || normalizedNetwork === "eip155:8453";
+}
 
 export interface ServiceControlState {
   paused: boolean;
@@ -161,9 +175,10 @@ function resolveFallbackControlState(
 
 export async function getServiceControlState(
   db: D1Database | undefined,
-  cache: BoundedTtlCache = isolateCache,
+  cache: BoundedTtlCache = referenceCache,
   bypassCacheOrOptions: boolean | GetServiceControlOptions = false,
 ): Promise<ServiceControlState> {
+  const targetCache = resolveControlCache(cache);
   const options: GetServiceControlOptions =
     typeof bypassCacheOrOptions === "boolean"
       ? { bypassCache: bypassCacheOrOptions }
@@ -175,7 +190,7 @@ export async function getServiceControlState(
   const waitUntil = options.waitUntil;
   const allowStaleWhileRevalidate = Boolean(options.allowStaleWhileRevalidate);
   const readTimeoutMs = options.readTimeoutMs ?? SERVICE_CONTROL_READ_TIMEOUT_MS;
-  const useEdgeCache = options.useEdgeCache ?? cache === isolateCache;
+  const useEdgeCache = options.useEdgeCache ?? targetCache === referenceCache;
   const readEdge = options.readEdge ?? readEdgeCache<EdgeServiceControlEntry>;
   const writeEdge = options.writeEdge ?? writeEdgeCache<EdgeServiceControlEntry>;
 
@@ -199,7 +214,7 @@ export async function getServiceControlState(
       return Promise.resolve({ paused: false, updated_at: null });
     }
 
-    const startMeta = getOrCreateCacheMeta(cache);
+    const startMeta = getOrCreateCacheMeta(targetCache);
     const startGeneration = startMeta.generation;
 
     const readPromise = (async (): Promise<ServiceControlState> => {
@@ -209,9 +224,9 @@ export async function getServiceControlState(
           if (edge.hit) {
             const parsed = parseEdgeServiceControlEntry(edge.value, nowMs);
             if (parsed) {
-              const currentMeta = cacheMetaByCache.get(cache);
+              const currentMeta = cacheMetaByCache.get(targetCache);
               if (currentMeta === startMeta && currentMeta.generation === startGeneration) {
-                cache.set(PAUSE_CACHE_KEY, parsed.state, parsed.remainingFreshMs, nowMs);
+                targetCache.set(PAUSE_CACHE_KEY, parsed.state, parsed.remainingFreshMs, nowMs);
                 currentMeta.lastKnown = {
                   state: parsed.state,
                   recordedAtMs: parsed.recordedAtMs,
@@ -232,9 +247,9 @@ export async function getServiceControlState(
         updated_at: row?.updated_at ?? null,
       };
 
-      const currentMeta = cacheMetaByCache.get(cache);
+      const currentMeta = cacheMetaByCache.get(targetCache);
       if (currentMeta === startMeta && currentMeta.generation === startGeneration) {
-        cache.set(PAUSE_CACHE_KEY, state, TTL_MS.PAUSE_STATE, nowMs);
+        targetCache.set(PAUSE_CACHE_KEY, state, TTL_MS.PAUSE_STATE, nowMs);
         currentMeta.lastKnown = { state, recordedAtMs: nowMs };
         currentMeta.backoffUntilMs = 0;
         await persistEdgeState({
@@ -248,7 +263,7 @@ export async function getServiceControlState(
     })();
 
     if (!bypassCache) {
-      inFlightControlReads.set(cache, readPromise);
+      inFlightControlReads.set(targetCache, readPromise);
     }
 
     return readPromise
@@ -261,32 +276,32 @@ export async function getServiceControlState(
 
         // Preserve recent last-known state on transient D1 blips; fail closed once stale or on cold isolates
         const errNowMs = options.nowMs !== undefined ? options.nowMs : Date.now();
-        const fallback = resolveFallbackControlState(cache, errNowMs);
-        const currentMeta = cacheMetaByCache.get(cache);
+        const fallback = resolveFallbackControlState(targetCache, errNowMs);
+        const currentMeta = cacheMetaByCache.get(targetCache);
         if (currentMeta === startMeta && currentMeta.generation === startGeneration) {
-          cache.set(PAUSE_CACHE_KEY, fallback.state, fallback.backoffTtlMs, errNowMs);
+          targetCache.set(PAUSE_CACHE_KEY, fallback.state, fallback.backoffTtlMs, errNowMs);
           currentMeta.backoffUntilMs = errNowMs + fallback.backoffTtlMs;
         }
         return fallback.state;
       })
       .finally(() => {
-        if (!bypassCache && inFlightControlReads.get(cache) === readPromise) {
-          inFlightControlReads.delete(cache);
+        if (!bypassCache && inFlightControlReads.get(targetCache) === readPromise) {
+          inFlightControlReads.delete(targetCache);
         }
       });
   };
 
   if (!bypassCache) {
-    const cached = cache.get<ServiceControlState>(PAUSE_CACHE_KEY, nowMs);
+    const cached = targetCache.get<ServiceControlState>(PAUSE_CACHE_KEY, nowMs);
     if (cached.hit) {
       // Proactive background refresh near TTL expiry keeps warm isolates at 0ms foreground latency
       if (db && waitUntil && !cached.value.paused && !cached.value.unavailable) {
-        const meta = cacheMetaByCache.get(cache);
+        const meta = cacheMetaByCache.get(targetCache);
         if (
           meta?.lastKnown &&
           !meta.lastKnown.state.paused &&
           nowMs >= meta.backoffUntilMs &&
-          !inFlightControlReads.has(cache)
+          !inFlightControlReads.has(targetCache)
         ) {
           const ageMs = nowMs - meta.lastKnown.recordedAtMs;
           if (ageMs >= PAUSE_PROACTIVE_REFRESH_MS && ageMs < TTL_MS.PAUSE_STATE) {
@@ -304,13 +319,13 @@ export async function getServiceControlState(
 
   // Unpaid 402 probes can never settle funds; serve recent unpaused state immediately and refresh in background
   if (!bypassCache && allowStaleWhileRevalidate && waitUntil) {
-    const meta = cacheMetaByCache.get(cache);
+    const meta = cacheMetaByCache.get(targetCache);
     if (
       meta?.lastKnown &&
       !meta.lastKnown.state.paused &&
       nowMs - meta.lastKnown.recordedAtMs <= MAX_UNPAUSED_STALE_MS
     ) {
-      if (nowMs >= meta.backoffUntilMs && !inFlightControlReads.has(cache)) {
+      if (nowMs >= meta.backoffUntilMs && !inFlightControlReads.has(targetCache)) {
         waitUntil(startControlRefresh(false, false));
       }
       return meta.lastKnown.state;
@@ -318,14 +333,14 @@ export async function getServiceControlState(
   }
 
   if (!bypassCache) {
-    const existingFlight = inFlightControlReads.get(cache);
+    const existingFlight = inFlightControlReads.get(targetCache);
     if (existingFlight) {
       try {
         return await existingFlight;
       } catch (err) {
         if (throwOnError) throw err;
         const errNowMs = options.nowMs !== undefined ? options.nowMs : Date.now();
-        return resolveFallbackControlState(cache, errNowMs).state;
+        return resolveFallbackControlState(targetCache, errNowMs).state;
       }
     }
   }
@@ -336,9 +351,10 @@ export async function getServiceControlState(
 export async function setServicePaused(
   db: D1Database,
   paused: boolean,
-  cache: BoundedTtlCache = isolateCache,
+  cache: BoundedTtlCache = referenceCache,
   nowMs: number = Date.now(),
 ): Promise<ServiceControlState> {
+  const targetCache = resolveControlCache(cache);
   const updatedAt = new Date(nowMs).toISOString();
   const pausedInt = paused ? 1 : 0;
 
@@ -352,12 +368,12 @@ export async function setServicePaused(
     .run();
 
   const nextState: ServiceControlState = { paused, updated_at: updatedAt };
-  const meta = getOrCreateCacheMeta(cache);
+  const meta = getOrCreateCacheMeta(targetCache);
   meta.generation += 1;
   meta.lastKnown = { state: nextState, recordedAtMs: nowMs };
   meta.backoffUntilMs = 0;
-  cache.set(PAUSE_CACHE_KEY, nextState, TTL_MS.PAUSE_STATE, nowMs);
-  if (cache === isolateCache) {
+  targetCache.set(PAUSE_CACHE_KEY, nextState, TTL_MS.PAUSE_STATE, nowMs);
+  if (targetCache === referenceCache) {
     await writeEdgeCache<EdgeServiceControlEntry>(
       EDGE_PAUSE_CACHE_KEY,
       { paused, updated_at: updatedAt, recordedAtMs: nowMs },
@@ -367,14 +383,18 @@ export async function setServicePaused(
   return nextState;
 }
 
-export function clearServiceControlCache(cache: BoundedTtlCache = isolateCache): void {
-  cache.delete(PAUSE_CACHE_KEY);
-  inFlightControlReads.delete(cache);
-  const meta = cacheMetaByCache.get(cache);
+export function clearServiceControlCache(cache: BoundedTtlCache = referenceCache): void {
+  const targetCache = resolveControlCache(cache);
+  targetCache.delete(PAUSE_CACHE_KEY);
+  inFlightControlReads.delete(targetCache);
+  const meta = cacheMetaByCache.get(targetCache);
   if (meta) {
     meta.generation += 1;
     meta.lastKnown = null;
     meta.backoffUntilMs = 0;
+  }
+  if (targetCache === referenceCache) {
+    isolateCache.delete(PAUSE_CACHE_KEY);
   }
 }
 
@@ -383,7 +403,7 @@ export function clearServiceControlCache(cache: BoundedTtlCache = isolateCache):
  * When operator switches API to Paused, returns 503 immediately so zero charges occur.
  */
 export const serviceControlMiddleware: MiddlewareHandler<AppBindings> = async (c, next) => {
-  const endpoint = c.get("matched_endpoint") ?? getEndpointByPath(c.req.path);
+  const endpoint = c.get("matched_endpoint") ?? getEndpointByStrictPath(c.req.path);
   const methodMatches =
     endpoint !== undefined &&
     (c.req.method === endpoint.method || (endpoint.method === "GET" && c.req.method === "HEAD"));
@@ -391,7 +411,7 @@ export const serviceControlMiddleware: MiddlewareHandler<AppBindings> = async (c
     return next();
   }
 
-  if (c.env.APP_ENV === "mainnet" && !c.env.DB) {
+  if (requiresServiceControlDb(c.env) && !c.env.DB) {
     c.set("cache_status", "NONE");
     c.set("upstream_error", "SERVICE_CONTROL_UNAVAILABLE");
     return c.json(
@@ -405,7 +425,7 @@ export const serviceControlMiddleware: MiddlewareHandler<AppBindings> = async (c
   }
 
   const hasPaymentHeader = hasPaymentSignatureHeader(c.req.raw.headers);
-  const state = await getServiceControlState(c.env.DB, isolateCache, {
+  const state = await getServiceControlState(c.env.DB, referenceCache, {
     waitUntil: createWaitUntil(c),
     allowStaleWhileRevalidate: !hasPaymentHeader,
   });

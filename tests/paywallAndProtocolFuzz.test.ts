@@ -231,10 +231,15 @@ describe("x402 paywall, settlement classification, header codecs, and content ne
         const decoded = decodeBase64Json(arbitraryRaw);
         if (decoded !== null) {
           expect(typeof decoded).toBe("object");
+          expect(Array.isArray(decoded)).toBe(false);
         }
       }),
       { numRuns: 300 },
     );
+
+    // Base64-encoded JSON arrays must be rejected cleanly
+    expect(decodeBase64Json(encodeBase64Json([1, 2, 3]))).toBeNull();
+    expect(decodeBase64Json(encodeBase64Json([]))).toBeNull();
 
     fc.assert(
       fc.property(headerSafeTokenArb(1, 64), (token) => {
@@ -287,35 +292,112 @@ describe("x402 paywall, settlement classification, header codecs, and content ne
     expect(isUint256DecimalString("10.5")).toBe(false);
     expect(isUint256DecimalString("")).toBe(false);
 
-    await fc.assert(
-      fc.asyncProperty(fc.integer({ min: -300, max: 600 }), async (offsetSec) => {
-        const nowSec = Math.floor(Date.now() / 1000);
-        const result = await enforceAuthorizationDeadlineSlack({
-          paymentPayload: {
-            x402Version: 2,
-            payload: {
-              authorization: {
-                validBefore: String(nowSec + offsetSec),
-              },
-            },
-          } as unknown as Parameters<typeof enforceAuthorizationDeadlineSlack>[0]["paymentPayload"],
-          requirements: {} as unknown as Parameters<
-            typeof enforceAuthorizationDeadlineSlack
-          >[0]["requirements"],
-          declaredExtensions: {},
-        });
+    const samplePayTo = "0x1111111111111111111111111111111111111111";
+    const sampleAsset = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+    const samplePayer = "0x2222222222222222222222222222222222222222";
+    const sampleSpender = "0x3333333333333333333333333333333333333333";
+    const sampleSig = `0x${"ab".repeat(65)}`;
+    const sampleRequirements = {
+      payTo: samplePayTo,
+      asset: sampleAsset,
+      amount: "5000",
+    } as unknown as Parameters<typeof enforceAuthorizationDeadlineSlack>[0]["requirements"];
 
-        if (offsetSec <= MIN_VALID_BEFORE_SLACK_SEC - 2) {
-          expect(result).toMatchObject({
-            abort: true,
-            reason: "authorization_deadline_too_short",
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: -300, max: 600 }),
+        fc.boolean(),
+        async (offsetSec, usePermit2) => {
+          const nowSec = Math.floor(Date.now() / 1000);
+          const payload = usePermit2
+            ? {
+                permit2Authorization: {
+                  from: samplePayer,
+                  spender: sampleSpender,
+                  nonce: "12345",
+                  deadline: String(nowSec + offsetSec),
+                  permitted: { token: sampleAsset, amount: "5000" },
+                  witness: { to: samplePayTo, validAfter: "0" },
+                },
+                signature: sampleSig,
+              }
+            : {
+                authorization: {
+                  from: samplePayer,
+                  to: samplePayTo,
+                  value: "5000",
+                  validAfter: "0",
+                  validBefore: String(nowSec + offsetSec),
+                  nonce: `0x${"11".repeat(32)}`,
+                },
+                signature: sampleSig,
+              };
+
+          const result = await enforceAuthorizationDeadlineSlack({
+            paymentPayload: {
+              x402Version: 2,
+              payload,
+            } as unknown as Parameters<
+              typeof enforceAuthorizationDeadlineSlack
+            >[0]["paymentPayload"],
+            requirements: sampleRequirements,
+            declaredExtensions: {},
           });
-        } else if (offsetSec >= MIN_VALID_BEFORE_SLACK_SEC + 2) {
-          expect(result).toBeUndefined();
-        }
-      }),
+
+          if (offsetSec <= MIN_VALID_BEFORE_SLACK_SEC - 2) {
+            expect(result).toMatchObject({
+              abort: true,
+              reason: "authorization_deadline_too_short",
+            });
+          } else if (offsetSec >= MIN_VALID_BEFORE_SLACK_SEC + 2) {
+            expect(result).toBeUndefined();
+          }
+        },
+      ),
       { numRuns: 150 },
     );
+
+    // Dual EIP-3009 + Permit2 payloads must fail closed in both deadline guard and header extraction
+    const dualResult = await enforceAuthorizationDeadlineSlack({
+      paymentPayload: {
+        x402Version: 2,
+        payload: {
+          authorization: {
+            from: samplePayer,
+            to: samplePayTo,
+            value: "5000",
+            validAfter: "0",
+            validBefore: String(Math.floor(Date.now() / 1000) + 300),
+            nonce: `0x${"11".repeat(32)}`,
+          },
+          permit2Authorization: {
+            from: samplePayer,
+            spender: sampleSpender,
+            nonce: "1",
+            deadline: String(Math.floor(Date.now() / 1000) + 300),
+            permitted: { token: sampleAsset, amount: "5000" },
+            witness: { to: samplePayTo, validAfter: "0" },
+          },
+          signature: sampleSig,
+        },
+      } as unknown as Parameters<typeof enforceAuthorizationDeadlineSlack>[0]["paymentPayload"],
+      requirements: sampleRequirements,
+      declaredExtensions: {},
+    });
+    expect(dualResult).toMatchObject({ abort: true, reason: "ambiguous_payment_payload" });
+    expect(
+      extractPayerAddressFromHeaders(
+        new Headers({
+          "PAYMENT-SIGNATURE": encodeBase64Json({
+            x402Version: 2,
+            payload: {
+              authorization: { from: samplePayTo },
+              permit2Authorization: { from: samplePayer },
+            },
+          }),
+        }),
+      ),
+    ).toBeNull();
 
     const hexCharArb = fc.constantFrom(..."0123456789abcdefABCDEF".split(""));
     const evmAddressArb = fc
