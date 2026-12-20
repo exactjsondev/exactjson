@@ -19,7 +19,11 @@ const PUBLIC_HTML_ROUTES: ReadonlyArray<{ path: string; expectedH1: RegExp }> = 
   { path: "/attributions", expectedH1: /Attribution|Data Sources|Sources/i },
 ];
 
-async function attachRuntimeMonitors(page: Page, baseURL: string) {
+async function attachRuntimeMonitors(
+  page: Page,
+  baseURL: string,
+  allowedErrorPaths: readonly string[] = ["/nonexistent-e2e-route", "/dashboard"],
+) {
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const failedLocalAssets: string[] = [];
@@ -42,8 +46,10 @@ async function attachRuntimeMonitors(page: Page, baseURL: string) {
     const url = res.url();
     if (!url.startsWith(baseURL)) return;
     const pathname = new URL(url).pathname;
-    const isIntentional404 = pathname === "/nonexistent-e2e-route" || pathname === "/dashboard";
-    if (!isIntentional404 && res.status() >= 400) {
+    const isIntentionalError = allowedErrorPaths.some(
+      (allowed) => pathname === allowed || pathname.startsWith(allowed),
+    );
+    if (!isIntentionalError && res.status() >= 400) {
       failedLocalAssets.push(`${res.status()} ${pathname}`);
     }
   });
@@ -127,6 +133,84 @@ test.describe("Public SSR HTML routes, strict CSP, asset loading, and responsive
     expect(dashboardRes.status()).toBe(404);
     const dashboardApiRes = await request.get("/dashboard/api/overview");
     expect(dashboardApiRes.status()).toBe(404);
+  });
+
+  test("escapes adversarial payloads and enforces strict CSP on 404, 402, and 405 HTML pages", async ({
+    page,
+    baseURL,
+  }) => {
+    const origin = baseURL ?? "http://127.0.0.1:8788";
+    const monitors = await attachRuntimeMonitors(page, origin, [
+      "/xss-probe",
+      "/v1/sec/cve-triage",
+      "/mcp",
+    ]);
+
+    // 1. Adversarial 404 HTML page: escapes script payload, caps reflected path to 200 chars, and keeps strict CSP
+    const longHostile404Path = `/xss-probe/%3Cscript%3Ewindow.__xss%3D1%3C/script%3E/${"a".repeat(260)}`;
+    const res404 = await page.goto(longHostile404Path, { waitUntil: "networkidle" });
+    expect(res404?.status()).toBe(404);
+    const h404 = res404?.headers() ?? {};
+    expect(h404["content-type"]).toContain("text/html");
+    expect(h404["cache-control"]).toBe("no-store");
+    expect(h404["x-frame-options"]).toBe("DENY");
+    expect(h404["x-content-type-options"]).toBe("nosniff");
+    expect(h404["content-security-policy"]).toContain("default-src 'none'");
+    expect(h404["content-security-policy"]).toContain("script-src 'self'");
+    expect(h404["content-security-policy"]).toContain("frame-ancestors 'none'");
+
+    const xssFlag404 = await page.evaluate(
+      () => (globalThis as unknown as { __xss?: unknown }).__xss,
+    );
+    expect(xssFlag404).toBeUndefined();
+    const reflected404Code = (await page.locator(".not-found-hero code").first().textContent()) ?? "";
+    expect(reflected404Code.length).toBeLessThanOrEqual(200);
+
+    // 2. Adversarial 402 browser paywall HTML page: shell-escapes & HTML-escapes query params under strict CSP
+    const res402 = await page.goto(
+      "/v1/sec/cve-triage?cve=$(id)&x=%3Cimg%20src=x%20onerror=window.__xss=2%3E",
+      { waitUntil: "networkidle" },
+    );
+    expect(res402?.status()).toBe(402);
+    const h402 = res402?.headers() ?? {};
+    expect(h402["content-type"]).toContain("text/html");
+    expect(h402["cache-control"]).toBe("no-store");
+    expect(h402.vary ?? "").toContain("Accept");
+    expect(h402["x-frame-options"]).toBe("DENY");
+    expect(h402["content-security-policy"]).toContain("default-src 'none'");
+    expect(h402["content-security-policy"]).toContain("script-src 'self'");
+
+    const xssFlag402 = await page.evaluate(
+      () => (globalThis as unknown as { __xss?: unknown }).__xss,
+    );
+    expect(xssFlag402).toBeUndefined();
+    const curlCodeText = (await page.locator("#pw-curl-code").textContent()) ?? "";
+    expect(curlCodeText).not.toContain("$(id)");
+    expect(curlCodeText).not.toContain("<img");
+
+    // 3. Browser GET /mcp 405 HTML guide enforces strict CSP and Allow: POST, OPTIONS
+    const res405 = await page.goto("/mcp", { waitUntil: "networkidle" });
+    expect(res405?.status()).toBe(405);
+    const h405 = res405?.headers() ?? {};
+    expect(h405["content-type"]).toContain("text/html");
+    expect(h405["cache-control"]).toBe("no-store");
+    expect(h405.vary ?? "").toContain("Accept");
+    expect(h405.allow ?? "").toContain("POST");
+    expect(h405["x-frame-options"]).toBe("DENY");
+    expect(h405["content-security-policy"]).toContain("default-src 'none'");
+    expect(h405["content-security-policy"]).toContain("script-src 'self'");
+    await expect(page.locator("h1").first()).toContainText("/mcp");
+
+    const unexpectedConsoleErrors = monitors.consoleErrors.filter(
+      (msg) =>
+        !msg.includes("status of 404") &&
+        !msg.includes("status of 402") &&
+        !msg.includes("status of 405"),
+    );
+    expect(unexpectedConsoleErrors).toEqual([]);
+    expect(monitors.pageErrors).toEqual([]);
+    expect(monitors.failedLocalAssets).toEqual([]);
+    expect(await monitors.readCspViolations()).toEqual([]);
   });
 
   for (const viewport of [

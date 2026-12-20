@@ -82,6 +82,9 @@ export class BoundedTtlCache {
       this.store.delete(key);
       return { hit: false };
     }
+    // Promote accessed key to most-recently-used position
+    this.store.delete(key);
+    this.store.set(key, entry);
     return { hit: true, value: entry.value as T };
   }
 
@@ -146,6 +149,20 @@ export const referenceCache = new BoundedTtlCache(REFERENCE_CACHE_MAX_ENTRIES);
 
 // Must use an active Cloudflare zone hostname so caches.default persists entries in production PoPs
 const EDGE_CACHE_ORIGIN = "https://exactjson.com/__edge_cache";
+export const EDGE_CACHE_MAX_FUTURE_SKEW_MS = 5_000;
+
+export type EdgeCacheReadResult<T> =
+  | { hit: true; value: T; remainingMs?: number }
+  | { hit: false };
+
+function parseCacheControlMaxAgeMs(headerValue: string | null): number | null {
+  if (!headerValue) return null;
+  const match = /(?:^|,)\s*max-age=(\d+)\b/i.exec(headerValue);
+  if (!match?.[1]) return null;
+  const seconds = Number(match[1]);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  return seconds * 1000;
+}
 
 function getDefaultEdgeCache(): Cache | null {
   try {
@@ -162,19 +179,49 @@ function buildEdgeCacheKey(key: string): Request {
 
 /**
  * Best-effort Cloudflare Edge Cache (caches.default) read.
- * Automatically activates across requests in the same PoP when a custom domain is attached,
- * and safely returns miss on *.workers.dev, local dev, and Node test runtimes.
+ * Validates X-Cached-At against future clock skew and returns remaining TTL so edge hits
+ * never extend in-isolate TTL beyond the original expiration window.
  */
 export async function readEdgeCache<T>(
   key: string,
-): Promise<{ hit: true; value: T } | { hit: false }> {
+  ttlMs?: number,
+  nowMs: number = Date.now(),
+): Promise<EdgeCacheReadResult<T>> {
   const edgeCache = getDefaultEdgeCache();
   if (!edgeCache) return { hit: false };
   try {
     const res = await edgeCache.match(buildEdgeCacheKey(key));
     if (!res) return { hit: false };
+
+    const rawCachedAt = res.headers.get("X-Cached-At")?.trim();
+    if (!rawCachedAt || !/^\d+$/.test(rawCachedAt)) {
+      return { hit: false };
+    }
+    const cachedAtMs = Number(rawCachedAt);
+    if (!Number.isSafeInteger(cachedAtMs) || cachedAtMs <= 0) {
+      return { hit: false };
+    }
+
+    const ageMs = nowMs - cachedAtMs;
+    if (ageMs < -EDGE_CACHE_MAX_FUTURE_SKEW_MS) {
+      return { hit: false };
+    }
+
+    const effectiveTtlMs =
+      ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0
+        ? ttlMs
+        : parseCacheControlMaxAgeMs(res.headers.get("Cache-Control"));
+    if (effectiveTtlMs === null) {
+      return { hit: false };
+    }
+
+    const remainingMs = effectiveTtlMs - Math.max(0, ageMs);
+    if (remainingMs <= 0) {
+      return { hit: false };
+    }
+
     const parsed = (await res.json()) as T;
-    return { hit: true, value: parsed };
+    return { hit: true, value: parsed, remainingMs };
   } catch {
     return { hit: false };
   }
@@ -183,7 +230,12 @@ export async function readEdgeCache<T>(
 /**
  * Best-effort Cloudflare Edge Cache write (never throws).
  */
-export async function writeEdgeCache<T>(key: string, value: T, ttlMs: number): Promise<void> {
+export async function writeEdgeCache<T>(
+  key: string,
+  value: T,
+  ttlMs: number,
+  nowMs: number = Date.now(),
+): Promise<void> {
   const edgeCache = getDefaultEdgeCache();
   const ttlSec = Math.floor(ttlMs / 1000);
   if (!edgeCache || ttlSec <= 0) return;
@@ -192,6 +244,7 @@ export async function writeEdgeCache<T>(key: string, value: T, ttlMs: number): P
       headers: {
         "Content-Type": "application/json",
         "Cache-Control": `public, max-age=${ttlSec}`,
+        "X-Cached-At": String(Math.trunc(nowMs)),
       },
     });
     await edgeCache.put(buildEdgeCacheKey(key), response);
@@ -214,7 +267,7 @@ export interface WithTwoTierCacheOptions<T, E = T> {
   shouldCache?: (value: T) => boolean;
   serializeEdge?: (value: T) => E;
   deserializeEdge?: (raw: E) => T | null;
-  readEdge?: (key: string) => Promise<{ hit: true; value: E } | { hit: false }>;
+  readEdge?: (key: string, ttlMs?: number) => Promise<EdgeCacheReadResult<E>>;
   writeEdge?: (key: string, value: E, ttlMs: number) => Promise<void>;
   fetcher: () => Promise<T>;
 }
@@ -249,8 +302,8 @@ export async function withTwoTierCache<T, E = T>(
     shouldCache,
     serializeEdge,
     deserializeEdge,
-    readEdge = readEdgeCache,
-    writeEdge = writeEdgeCache,
+    readEdge = readEdgeCache<E>,
+    writeEdge = writeEdgeCache<E>,
     fetcher,
   } = options;
 
@@ -280,12 +333,16 @@ export async function withTwoTierCache<T, E = T>(
 
   const flight = (async (): Promise<TwoTierCacheResult<T>> => {
     if (useEdgeCache) {
-      const edge = await readEdge(edgeKey);
+      const edge = await readEdge(edgeKey, ttlMs);
       if (edge.hit) {
         const value = deserializeEdge ? deserializeEdge(edge.value) : (edge.value as unknown as T);
         if (value !== null) {
-          cache.set(key, value, ttlMs);
-          return { value, cacheHit: true };
+          const edgeRemainingMs =
+            edge.remainingMs !== undefined ? Math.min(ttlMs, edge.remainingMs) : ttlMs;
+          if (edgeRemainingMs > 0) {
+            cache.set(key, value, edgeRemainingMs);
+            return { value, cacheHit: true };
+          }
         }
       }
     }

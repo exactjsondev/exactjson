@@ -162,6 +162,21 @@ function sleepMs(ms: number): Promise<void> {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const POST_DOWNGRADE_STATUSES = new Set([301, 302, 303]);
+const CROSS_ORIGIN_SENSITIVE_HEADERS = new Set([
+  "authorization",
+  "cookie",
+  "proxy-authorization",
+]);
+
+function stripSensitiveRedirectHeaders(headers: Record<string, string>): Record<string, string> {
+  const sanitized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!CROSS_ORIGIN_SENSITIVE_HEADERS.has(key.toLowerCase())) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
 
 function cancelResponseBody(response: Response): void {
   try {
@@ -199,10 +214,11 @@ async function fetchWithRedirectPolicy(
     options.maxRedirects ?? (redirectPolicy === "validated" ? 3 : 2);
 
   let currentUrl = url;
+  let currentHeaders = headers;
   for (let hop = 0; ; hop += 1) {
     const response = await fetchImpl(currentUrl, {
       method,
-      headers,
+      headers: currentHeaders,
       body,
       signal,
       redirect: "manual",
@@ -295,6 +311,20 @@ async function fetchWithRedirectPolicy(
         `${provider} redirect target failed URL validation`,
         response.status,
       );
+    }
+    let validatedOrigin: string;
+    try {
+      validatedOrigin = new URL(validated).origin;
+    } catch {
+      throw new UpstreamError(
+        provider,
+        `${provider}_REDIRECT_BLOCKED`,
+        `${provider} redirect target failed URL validation`,
+        response.status,
+      );
+    }
+    if (validatedOrigin !== currentParsed.origin) {
+      currentHeaders = stripSensitiveRedirectHeaders(currentHeaders);
     }
     currentUrl = validated;
   }

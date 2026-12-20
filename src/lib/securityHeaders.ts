@@ -1,15 +1,61 @@
 import type { Context } from "hono";
 import type { AppBindings } from "../types";
 
+// style-src retains 'unsafe-inline' for static inline <style> shell CSS and legacy clipboard styling in public/ui.js
 export const HTML_CSP =
   "default-src 'none'; script-src 'self'; font-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 export const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=()";
 export const HSTS_HEADER = "max-age=31536000; includeSubDomains";
 
+const CANONICAL_MAINNET_BASE_URL = "https://exactjson.com";
+
+function isLocalhostHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "::1" ||
+    lower === "[::1]"
+  );
+}
+
+export function normalizeValidatedPublicBaseUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed || trimmed.length === 0) return null;
+  if (trimmed.includes("?") || trimmed.includes("#")) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return null;
+  }
+
+  const isAllowedProtocol =
+    parsed.protocol === "https:" ||
+    (parsed.protocol === "http:" && isLocalhostHostname(parsed.hostname));
+  if (!isAllowedProtocol) {
+    return null;
+  }
+
+  if (parsed.pathname !== "/" && parsed.pathname !== "") {
+    return null;
+  }
+
+  return parsed.origin;
+}
+
 export function resolveBaseUrl(c: Context<AppBindings>): string {
-  const configured = c.env.PUBLIC_BASE_URL?.trim();
-  if (configured && configured.length > 0) {
-    return configured.replace(/\/+$/, "");
+  const validated = normalizeValidatedPublicBaseUrl(c.env.PUBLIC_BASE_URL);
+  if (validated !== null) {
+    return validated;
+  }
+  if (c.env.APP_ENV?.trim().toLowerCase() === "mainnet") {
+    return CANONICAL_MAINNET_BASE_URL;
   }
   return new URL(c.req.url).origin;
 }

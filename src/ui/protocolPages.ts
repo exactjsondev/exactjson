@@ -327,11 +327,21 @@ export function renderMcpGuideHtml(
   });
 }
 
-export function buildNotFoundMarkdown(baseUrl: string, requestedPath: string): string {
-  const safeMdPath = requestedPath
-    .slice(0, 200)
+const NOT_FOUND_CONTROL_AND_BIDI_RE =
+  /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/g;
+
+function sanitizeNotFoundPath(requestedPath: string): string {
+  const cleaned = requestedPath
+    .slice(0, 1024)
     .replace(/[\r\n]+/g, " ")
-    .replace(/([`[\]\\])/g, "\\$1");
+    .replace(NOT_FOUND_CONTROL_AND_BIDI_RE, "")
+    .trim()
+    .slice(0, 200);
+  return cleaned.length > 0 ? cleaned : "/";
+}
+
+export function buildNotFoundMarkdown(baseUrl: string, requestedPath: string): string {
+  const safeMdPath = sanitizeNotFoundPath(requestedPath).replace(/([`[\]\\])/g, "\\$1");
   return [
     `# 404 Not Found — ${safeMdPath}`,
     "",
@@ -358,6 +368,7 @@ export function renderNotFoundHtml(
   imprint?: OperatorImprint,
 ): string {
   const safeBase = escapeHtml(baseUrl);
+  const safePath = sanitizeNotFoundPath(requestedPath);
   const mainHtml = `
     <section class="spec-cell not-found-hero">
       <div class="eyebrow-row">
@@ -365,7 +376,7 @@ export function renderNotFoundHtml(
       </div>
       <h1 class="page-title">Page not found</h1>
       <p class="lead">
-        No ${escapeHtml(SERVICE_NAME)} page or endpoint exists at <code>${escapeHtml(requestedPath)}</code>. Paid routes live under <code>/v1/*</code>.
+        No ${escapeHtml(SERVICE_NAME)} page or endpoint exists at <code>${escapeHtml(safePath)}</code>. Paid routes live under <code>/v1/*</code>.
       </p>
       <div class="btn-row btn-row-sm">
         <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
@@ -379,7 +390,7 @@ export function renderNotFoundHtml(
   return renderSwissShell({
     baseUrl,
     title: `404 Not Found | ${SERVICE_NAME}`,
-    description: `No ExactJSON route matches ${requestedPath}.`,
+    description: `No ExactJSON route matches ${safePath}.`,
     noindex: true,
     imprint,
     mainHtml,

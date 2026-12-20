@@ -95,6 +95,85 @@ function resolveProtocolVersion(c: Context<AppBindings>, requestedVersion?: unkn
 }
 
 const MAX_MCP_BODY_BYTES = 16_384;
+const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (
+    lower === "localhost" ||
+    lower.endsWith(".localhost") ||
+    lower === "::1" ||
+    lower === "[::1]"
+  ) {
+    return true;
+  }
+  return /^127(?:\.\d{1,3}){3}$/.test(lower);
+}
+
+function isLoopbackOrPrivateHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (isLoopbackHostname(lower) || lower === "0.0.0.0" || lower === "::" || lower === "[::]") {
+    return true;
+  }
+  if (
+    /^10(?:\.\d{1,3}){3}$/.test(lower) ||
+    /^192\.168(?:\.\d{1,3}){2}$/.test(lower) ||
+    /^172\.(?:1[6-9]|2\d|3[0-1])(?:\.\d{1,3}){2}$/.test(lower) ||
+    /^169\.254(?:\.\d{1,3}){2}$/.test(lower)
+  ) {
+    return true;
+  }
+  const bareV6 = lower.startsWith("[") && lower.endsWith("]") ? lower.slice(1, -1) : lower;
+  return /^(?:fc|fd|fe[89ab])[0-9a-f:]*$/i.test(bareV6);
+}
+
+function isAllowedLoopbackOrigin(rawOrigin: string): boolean {
+  const trimmed = rawOrigin.trim();
+  if (trimmed.length === 0 || trimmed.toLowerCase() === "null") {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    if (
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash ||
+      parsed.origin !== trimmed
+    ) {
+      return false;
+    }
+    return isLoopbackHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isForbiddenLoopbackOrigin(c: Context<AppBindings>): boolean {
+  const originHeader = c.req.header("origin");
+  if (originHeader === undefined) {
+    return false;
+  }
+  let requestHostname: string;
+  try {
+    requestHostname = new URL(c.req.url).hostname;
+  } catch {
+    return true;
+  }
+  if (!isLoopbackOrPrivateHostname(requestHostname)) {
+    return false;
+  }
+  return !isAllowedLoopbackOrigin(originHeader);
+}
+
+function hasJsonContentType(contentTypeHeader: string | undefined): boolean {
+  if (!contentTypeHeader) return false;
+  const mediaType = contentTypeHeader.split(";", 1)[0]?.trim().toLowerCase();
+  return mediaType === "application/json";
+}
 
 function applyMcpHeaders(c: Context<AppBindings>, protocolVersion: string): void {
   c.header("Cache-Control", "no-store");
@@ -103,7 +182,7 @@ function applyMcpHeaders(c: Context<AppBindings>, protocolVersion: string): void
 
 function jsonRpcErrorResponse(
   c: Context<AppBindings>,
-  httpStatus: 400 | 404 | 200,
+  httpStatus: 400 | 403 | 404 | 415 | 200,
   id: string | number | null,
   code: number,
   message: string,
@@ -231,6 +310,12 @@ function validateMcpInputSchema(
   args: Record<string, unknown>,
 ): { ok: true } | { ok: false; message: string } {
   for (const [key, val] of Object.entries(args)) {
+    if (PROTOTYPE_KEYS.has(key) || !Object.hasOwn(inputSchema.properties, key)) {
+      return {
+        ok: false,
+        message: `Invalid params: unknown argument '${key}'.`,
+      };
+    }
     if (val === undefined || val === null) continue;
     if (typeof val !== "string" && typeof val !== "number" && typeof val !== "boolean") {
       return {
@@ -241,7 +326,7 @@ function validateMcpInputSchema(
   }
 
   for (const reqKey of inputSchema.required ?? []) {
-    const val = args[reqKey];
+    const val = Object.hasOwn(args, reqKey) ? args[reqKey] : undefined;
     if (val === undefined || val === null || (typeof val === "string" && val.trim().length === 0)) {
       return {
         ok: false,
@@ -251,7 +336,7 @@ function validateMcpInputSchema(
   }
 
   for (const [key, prop] of Object.entries(inputSchema.properties)) {
-    const val = args[key];
+    const val = Object.hasOwn(args, key) ? args[key] : undefined;
     if (val === undefined || val === null || (typeof val === "string" && val.trim().length === 0)) {
       continue;
     }
@@ -320,9 +405,17 @@ function validateMcpInputSchema(
   return { ok: true };
 }
 
-function buildToolTargetUrl(origin: string, path: string, args: Record<string, unknown>): string {
+export function buildToolTargetUrl(
+  origin: string,
+  path: string,
+  inputSchema: EndpointInputSchema,
+  args: Record<string, unknown>,
+): string {
   const url = new URL(`${origin}${path}`);
   for (const [key, val] of Object.entries(args)) {
+    if (PROTOTYPE_KEYS.has(key) || !Object.hasOwn(inputSchema.properties, key)) {
+      continue;
+    }
     if (val === undefined || val === null) {
       continue;
     }
@@ -340,11 +433,29 @@ function buildToolTargetUrl(origin: string, path: string, args: Record<string, u
 const STRICT_BASE64_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
 const MAX_PAYMENT_META_LENGTH = 16_384;
 
+function hasDisallowedPrototypeKey(obj: Record<string, unknown>): string | null {
+  for (const key of Object.keys(obj)) {
+    if (PROTOTYPE_KEYS.has(key)) {
+      return key;
+    }
+  }
+  return null;
+}
+
 function resolvePaymentHeaders(
   c: Context<AppBindings>,
   meta: Record<string, unknown> | undefined,
 ): { ok: true; headers: Headers } | { ok: false; message: string } {
   const headers = new Headers({ Accept: "application/json" });
+  if (meta !== undefined) {
+    const badMetaKey = hasDisallowedPrototypeKey(meta);
+    if (badMetaKey !== null) {
+      return {
+        ok: false,
+        message: `Invalid params: '_meta' contains disallowed key '${badMetaKey}'.`,
+      };
+    }
+  }
   const hasMcpPayment = meta !== undefined && Object.hasOwn(meta, "x402/payment");
   const mcpPayment = hasMcpPayment ? meta["x402/payment"] : undefined;
 
@@ -428,7 +539,7 @@ async function handlePaidToolCall(
   dispatchInternal: InternalRequestDispatcher,
 ): Promise<Record<string, unknown>> {
   const origin = resolveBaseUrl(c);
-  const url = buildToolTargetUrl(origin, entry.path, args);
+  const url = buildToolTargetUrl(origin, entry.path, entry.inputSchema, args);
   const internalReq = markMcpInternalRequest(
     new Request(url, {
       method: "GET",
@@ -509,6 +620,26 @@ export function createMcpHandler(
 
   const mcpPostHandler = async (c: Context<AppBindings>) => {
     const defaultVersion = resolveProtocolVersion(c);
+    if (isForbiddenLoopbackOrigin(c)) {
+      return jsonRpcErrorResponse(
+        c,
+        403,
+        null,
+        -32600,
+        "Forbidden: non-loopback Origin header is not allowed on loopback or private MCP hosts.",
+        defaultVersion,
+      );
+    }
+    if (!hasJsonContentType(c.req.header("content-type"))) {
+      return jsonRpcErrorResponse(
+        c,
+        415,
+        null,
+        -32600,
+        "Unsupported Media Type: expected Content-Type: application/json.",
+        defaultVersion,
+      );
+    }
     const packCtx = resolveRequestPackContext(c, catalogEntries);
     if (!packCtx.ok) {
       return jsonRpcErrorResponse(c, packCtx.status, null, -32602, packCtx.message, defaultVersion);
@@ -621,6 +752,19 @@ export function createMcpHandler(
           defaultVersion,
         );
       }
+      if (rawArgs !== undefined) {
+        const badArgKey = hasDisallowedPrototypeKey(rawArgs);
+        if (badArgKey !== null) {
+          return jsonRpcErrorResponse(
+            c,
+            200,
+            rpcId,
+            -32602,
+            `Invalid params: unknown argument '${badArgKey}'.`,
+            defaultVersion,
+          );
+        }
+      }
 
       const rawMeta = req.params._meta;
       if (rawMeta !== undefined && !isPlainObject(rawMeta)) {
@@ -632,6 +776,19 @@ export function createMcpHandler(
           "Invalid params: '_meta' must be an object when provided.",
           defaultVersion,
         );
+      }
+      if (rawMeta !== undefined) {
+        const badMetaKey = hasDisallowedPrototypeKey(rawMeta);
+        if (badMetaKey !== null) {
+          return jsonRpcErrorResponse(
+            c,
+            200,
+            rpcId,
+            -32602,
+            `Invalid params: '_meta' contains disallowed key '${badMetaKey}'.`,
+            defaultVersion,
+          );
+        }
       }
 
       const target = resolveMcpToolEndpoint(req.params.name, {
@@ -732,6 +889,17 @@ export function createMcpHandler(
   };
 
   const mcpMethodNotAllowedHandler = (c: Context<AppBindings>) => {
+    const defaultVersion = resolveProtocolVersion(c);
+    if (isForbiddenLoopbackOrigin(c)) {
+      return jsonRpcErrorResponse(
+        c,
+        403,
+        null,
+        -32600,
+        "Forbidden: non-loopback Origin header is not allowed on loopback or private MCP hosts.",
+        defaultVersion,
+      );
+    }
     const packCtx = resolveRequestPackContext(c, catalogEntries);
     if (!packCtx.ok) {
       return jsonRpcErrorResponse(
@@ -740,7 +908,7 @@ export function createMcpHandler(
         null,
         -32602,
         packCtx.message,
-        resolveProtocolVersion(c),
+        defaultVersion,
       );
     }
 

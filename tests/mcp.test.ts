@@ -16,7 +16,7 @@ import app from "../src/index";
 import { decodeBase64Json, encodeBase64Json } from "../src/lib/headers";
 import { detectRequestTransport } from "../src/lib/transport";
 import { clearServiceControlCache } from "../src/middleware/serviceControl";
-import { createMcpHandler } from "../src/routes/mcp";
+import { buildToolTargetUrl, createMcpHandler } from "../src/routes/mcp";
 import type { AppBindings, Env } from "../src/types";
 
 function createMockDb(initialPaused = false) {
@@ -132,6 +132,7 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
     expect(initJson.result.instructions).toContain("exactjson_catalog");
     expect(initJson.result.instructions).toContain("https://exactjson.com/privacy");
     expect(initJson.result.instructions).toContain("PII-scrubbed");
+    expect(initJson.result.instructions).toContain("untrusted data");
 
     const initLatestRes = await rpcCall(
       {
@@ -1246,5 +1247,199 @@ describe("Remote Streamable HTTP /mcp endpoint & x402 MCP wire contract", () => 
         `Pack '${packId}' tools/list payload exceeded 40 KB budget`,
       ).toBeLessThan(40_000);
     }
+  });
+
+  it("enforces Content-Type application/json (415), loopback Origin DNS-rebinding protection (403), prototype key blocking, and declared-only argument forwarding", async () => {
+    const { db } = createMockDb(false);
+    const env = makeEnv(db);
+
+    // 1. Missing or non-JSON Content-Type on POST /mcp returns HTTP 415 (blocking CORS-simple requests)
+    for (const badHeaders of [
+      {} as Record<string, string>,
+      { "Content-Type": "text/plain" },
+      { "Content-Type": "application/x-www-form-urlencoded" },
+    ]) {
+      const badTypeRes = await app.request(
+        "http://localhost:8787/mcp",
+        {
+          method: "POST",
+          headers: badHeaders,
+          body: JSON.stringify({ jsonrpc: "2.0", id: 70, method: "ping" }),
+        },
+        env,
+      );
+      expect(badTypeRes.status).toBe(415);
+      expect(badTypeRes.headers.get("cache-control")).toBe("no-store");
+      expect(((await badTypeRes.json()) as { error: { code: number } }).error.code).toBe(-32600);
+    }
+
+    // Content-Type with charset parameter succeeds
+    const charsetRes = await app.request(
+      "http://localhost:8787/mcp",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 71, method: "ping" }),
+      },
+      env,
+    );
+    expect(charsetRes.status).toBe(200);
+
+    // 2. Non-loopback Origin is rejected with 403 on loopback/private hosts, while loopback and public origins remain allowed
+    for (const [targetUrl, badOrigin] of [
+      ["http://localhost:8787/mcp", "https://evil.example"],
+      ["http://127.0.0.1:8787/mcp", "null"],
+      ["http://[::1]:8787/mcp", "http://attacker.test"],
+      ["http://192.168.1.20:8787/mcp", "https://evil.example"],
+    ] as const) {
+      const blockedOriginRes = await app.request(
+        targetUrl,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: badOrigin,
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 72, method: "ping" }),
+        },
+        env,
+      );
+      expect(blockedOriginRes.status, `${targetUrl} with Origin ${badOrigin}`).toBe(403);
+      expect(((await blockedOriginRes.json()) as { error: { code: number } }).error.code).toBe(
+        -32600,
+      );
+    }
+
+    const loopbackOriginOk = await app.request(
+      "http://localhost:8787/mcp",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "http://127.0.0.1:5173",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 73, method: "ping" }),
+      },
+      env,
+    );
+    expect(loopbackOriginOk.status).toBe(200);
+
+    // Public exactjson.com preserves intentional cross-origin MCP access
+    const publicCorsOk = await app.request(
+      "https://exactjson.com/mcp",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://smithery.ai",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 74, method: "ping" }),
+      },
+      env,
+    );
+    expect(publicCorsOk.status).toBe(200);
+
+    // 3. Prototype keys (__proto__, constructor, prototype) in arguments/_meta and undeclared arguments are rejected cleanly
+    let dispatchedUrls: string[] = [];
+    const isolatedApp = new Hono<AppBindings>();
+    const { mcpPostHandler } = createMcpHandler(async (req) => {
+      dispatchedUrls.push(req.url);
+      return new Response(JSON.stringify({ coin: "BTC" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    isolatedApp.post("/mcp", mcpPostHandler);
+
+    const protoArgsRes = await rpcCall(
+      '{"jsonrpc":"2.0","id":80,"method":"tools/call","params":{"name":"exactjson_perps_snapshot","arguments":{"coin":"BTC","__proto__":{"polluted":true}}}}',
+      env,
+      {},
+      isolatedApp,
+    );
+    expect(protoArgsRes.status).toBe(200);
+    expect(((await protoArgsRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
+    expect((({} as Record<string, unknown>).polluted)).toBeUndefined();
+
+    const ctorArgsRes = await rpcCall(
+      '{"jsonrpc":"2.0","id":81,"method":"tools/call","params":{"name":"exactjson_perps_snapshot","arguments":{"coin":"BTC","constructor":"bad"}}}',
+      env,
+      {},
+      isolatedApp,
+    );
+    expect(ctorArgsRes.status).toBe(200);
+    expect(((await ctorArgsRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
+
+    const protoMetaRes = await rpcCall(
+      '{"jsonrpc":"2.0","id":82,"method":"tools/call","params":{"name":"exactjson_perps_snapshot","arguments":{"coin":"BTC"},"_meta":{"__proto__":{"polluted":true}}}}',
+      env,
+      {},
+      isolatedApp,
+    );
+    expect(protoMetaRes.status).toBe(200);
+    expect(((await protoMetaRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
+    expect((({} as Record<string, unknown>).polluted)).toBeUndefined();
+
+    const ctorMetaRes = await rpcCall(
+      '{"jsonrpc":"2.0","id":83,"method":"tools/call","params":{"name":"exactjson_perps_snapshot","arguments":{"coin":"BTC"},"_meta":{"constructor":"bad"}}}',
+      env,
+      {},
+      isolatedApp,
+    );
+    expect(ctorMetaRes.status).toBe(200);
+    expect(((await ctorMetaRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
+
+    const undeclaredArgRes = await rpcCall(
+      {
+        jsonrpc: "2.0",
+        id: 84,
+        method: "tools/call",
+        params: {
+          name: "exactjson_perps_snapshot",
+          arguments: { coin: "BTC", injected_extra: "smuggled" },
+        },
+      },
+      env,
+      {},
+      isolatedApp,
+    );
+    expect(undeclaredArgRes.status).toBe(200);
+    expect(((await undeclaredArgRes.json()) as { error: { code: number } }).error.code).toBe(
+      -32602,
+    );
+    expect(dispatchedUrls).toEqual([]);
+
+    // Legitimate _meta keys such as progressToken still pass cleanly
+    const benignMetaRes = await rpcCall(
+      {
+        jsonrpc: "2.0",
+        id: 85,
+        method: "tools/call",
+        params: {
+          name: "exactjson_perps_snapshot",
+          arguments: { coin: "BTC" },
+          _meta: { progressToken: "tok-1" },
+        },
+      },
+      env,
+      {},
+      isolatedApp,
+    );
+    expect(benignMetaRes.status).toBe(200);
+    expect(dispatchedUrls).toEqual(["http://localhost:8787/v1/perps/snapshot?coin=BTC"]);
+
+    // Direct unit test of buildToolTargetUrl confirms defense-in-depth filtering to declared schema properties
+    dispatchedUrls = [];
+    const snapshotEntry = getEndpointById("perps_snapshot");
+    const rawWithExtras = JSON.parse(
+      '{"coin":"ETH","extra_param":"drop","__proto__":"drop","constructor":"drop"}',
+    ) as Record<string, unknown>;
+    const builtUrl = buildToolTargetUrl(
+      "https://exactjson.com",
+      snapshotEntry.path,
+      snapshotEntry.inputSchema,
+      rawWithExtras,
+    );
+    expect(builtUrl).toBe("https://exactjson.com/v1/perps/snapshot?coin=ETH");
   });
 });
