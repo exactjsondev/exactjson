@@ -54,8 +54,15 @@ export interface GetServiceControlOptions {
   useEdgeCache?: boolean;
   readEdge?: (
     key: string,
+    ttlMs?: number,
+    nowMs?: number,
   ) => Promise<{ hit: true; value: EdgeServiceControlEntry } | { hit: false }>;
-  writeEdge?: (key: string, value: EdgeServiceControlEntry, ttlMs: number) => Promise<void>;
+  writeEdge?: (
+    key: string,
+    value: EdgeServiceControlEntry,
+    ttlMs: number,
+    nowMs?: number,
+  ) => Promise<void>;
 }
 
 interface LastKnownControlEntry {
@@ -197,7 +204,7 @@ export async function getServiceControlState(
   const persistEdgeState = async (entry: EdgeServiceControlEntry): Promise<void> => {
     if (!useEdgeCache) return;
     const writePromise = Promise.resolve()
-      .then(() => writeEdge(EDGE_PAUSE_CACHE_KEY, entry, TTL_MS.PAUSE_STATE))
+      .then(() => writeEdge(EDGE_PAUSE_CACHE_KEY, entry, TTL_MS.PAUSE_STATE, nowMs))
       .catch(() => {});
     if (waitUntil) {
       waitUntil(writePromise);
@@ -220,7 +227,7 @@ export async function getServiceControlState(
     const readPromise = (async (): Promise<ServiceControlState> => {
       if (!bypassCache && !skipEdgeRead && useEdgeCache) {
         try {
-          const edge = await readEdge(EDGE_PAUSE_CACHE_KEY);
+          const edge = await readEdge(EDGE_PAUSE_CACHE_KEY, TTL_MS.PAUSE_STATE, nowMs);
           if (edge.hit) {
             const parsed = parseEdgeServiceControlEntry(edge.value, nowMs);
             if (parsed) {
@@ -378,6 +385,7 @@ export async function setServicePaused(
       EDGE_PAUSE_CACHE_KEY,
       { paused, updated_at: updatedAt, recordedAtMs: nowMs },
       TTL_MS.PAUSE_STATE,
+      nowMs,
     );
   }
   return nextState;

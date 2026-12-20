@@ -1,6 +1,7 @@
 import { type BoundedTtlCache, TTL_MS, withTwoTierCache } from "../../../lib/cache";
 import { fetchJsonWithTimeout, UpstreamError } from "../../../lib/http";
 import { toFiniteNumber } from "../../../lib/numbers";
+import { getNegativeCache, NEGATIVE_CACHE_TTL_MS } from "./negativeCache";
 
 const CROSSREF_BASE = "https://api.crossref.org/works";
 const DATACITE_BASE = "https://api.datacite.org/dois";
@@ -502,11 +503,17 @@ export async function fetchCitationByDoi(
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ data: CitationLookupBundle; cacheHit: boolean }> {
   const key = `science:citation:doi:${doi.toLowerCase()}`;
+  const negativeCache = getNegativeCache(cache);
+  const negHit = negativeCache.get<CitationLookupBundle>(key);
+  if (negHit.hit) {
+    return { data: negHit.value, cacheHit: true };
+  }
   const { value, cacheHit } = await withTwoTierCache<CitationLookupBundle>({
     key,
     ttlMs: TTL_MS.SCIENCE_CITATION_DOI,
     cache,
     waitUntil,
+    shouldCache: (bundle) => bundle.work !== null,
     fetcher: async () => {
       if (prefersDataCite(doi)) {
         const dcWork = await queryDataCiteByDoi(doi, fetchImpl, 1);
@@ -531,6 +538,11 @@ export async function fetchCitationByDoi(
       return { work: null, candidates: [], sources: ["crossref", "datacite"] };
     },
   });
+  if (value.work === null) {
+    negativeCache.set(key, value, NEGATIVE_CACHE_TTL_MS);
+  } else {
+    negativeCache.delete(key);
+  }
   return { data: value, cacheHit };
 }
 

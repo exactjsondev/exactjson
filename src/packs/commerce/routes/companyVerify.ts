@@ -226,7 +226,7 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
           identifierMismatch = true;
         }
         if (
-          hasExactGleifId &&
+          (hasExactGleifId || Boolean(input.cik)) &&
           userNameQuery &&
           !corporateNamesAlign(gleifEntity.legalName, userNameQuery, "query_hint")
         ) {

@@ -442,4 +442,67 @@ describe("serviceControl resilience (bounded timeout, PoP edge cache, SWR)", () 
     const current = await getServiceControlState(db, cache, false);
     expect(current.paused).toBe(true);
   });
+
+  it("forwards explicit nowMs to edge cache reads, writes, and setServicePaused", async () => {
+    const t0 = 1_760_000_000_000;
+    const readArgs: Array<{ key: string; ttlMs?: number; nowMs?: number }> = [];
+    const writeArgs: Array<{ key: string; ttlMs: number; nowMs?: number }> = [];
+    const db = createControllableDb(() =>
+      Promise.resolve({ paused: 0, updated_at: "2026-12-20T00:00:00.000Z" }),
+    );
+
+    await getServiceControlState(db, new BoundedTtlCache(4), {
+      nowMs: t0,
+      useEdgeCache: true,
+      readEdge: async (key, ttlMs, nowMs) => {
+        readArgs.push({ key, ttlMs, nowMs });
+        return { hit: false };
+      },
+      writeEdge: async (key, _value, ttlMs, nowMs) => {
+        writeArgs.push({ key, ttlMs, nowMs });
+      },
+    });
+    expect(readArgs).toEqual([{ key: EDGE_PAUSE_CACHE_KEY, ttlMs: TTL_MS.PAUSE_STATE, nowMs: t0 }]);
+    expect(writeArgs).toEqual([
+      { key: EDGE_PAUSE_CACHE_KEY, ttlMs: TTL_MS.PAUSE_STATE, nowMs: t0 },
+    ]);
+
+    // End-to-end caches.default test: setServicePaused stamps X-Cached-At=nowMs and cold readEdgeCache uses explicit nowMs
+    const edgeBacking = new Map<string, Response>();
+    const fakeEdgeCache = {
+      async match(req: RequestInfo | URL) {
+        const key = typeof req === "string" ? req : req instanceof URL ? req.toString() : req.url;
+        return edgeBacking.get(key)?.clone();
+      },
+      async put(req: RequestInfo | URL, res: Response) {
+        const key = typeof req === "string" ? req : req instanceof URL ? req.toString() : req.url;
+        edgeBacking.set(key, res.clone());
+      },
+    } as unknown as Cache;
+
+    const globalRef = globalThis as unknown as { caches?: { default?: Cache } };
+    const originalCaches = globalRef.caches;
+    globalRef.caches = { default: fakeEdgeCache };
+    try {
+      clearServiceControlCache();
+      await setServicePaused(db, true, referenceCache, t0);
+      const storedRes = Array.from(edgeBacking.values())[0];
+      expect(storedRes?.headers.get("X-Cached-At")).toBe(String(t0));
+
+      let coldD1Reads = 0;
+      const coldDb = createControllableDb(() => {
+        coldD1Reads += 1;
+        return Promise.resolve({ paused: 0, updated_at: "2026-12-20T00:00:00.000Z" });
+      });
+      const fromEdge = await getServiceControlState(coldDb, new BoundedTtlCache(4), {
+        nowMs: t0 + 5_000,
+        useEdgeCache: true,
+      });
+      expect(fromEdge.paused).toBe(true);
+      expect(coldD1Reads).toBe(0);
+    } finally {
+      globalRef.caches = originalCaches;
+      clearServiceControlCache();
+    }
+  });
 });

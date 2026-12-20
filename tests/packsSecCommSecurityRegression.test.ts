@@ -17,6 +17,7 @@ import {
   parseVatVerifyInput,
 } from "../src/packs/commerce/validation";
 import {
+  fetchCitationByDoi,
   parseCrossrefWork,
   parseDataCiteWork,
   stripHtmlTags,
@@ -96,6 +97,25 @@ describe("KYB cross-identifier reconciliation in /v1/entity/company-verify", () 
             bics: [],
           }),
         });
+      }
+      if (url.includes("api.gleif.org/api/v1/lei-records?")) {
+        const parsed = new URL(url);
+        const filterName =
+          parsed.searchParams.get("filter[entity.legalName]") ??
+          parsed.searchParams.get("filter[fulltext]") ??
+          "";
+        if (filterName.toLowerCase().includes("apple")) {
+          return jsonResponse({
+            data: [
+              makeGleifRecord({
+                lei: APPLE_LEI,
+                legalName: "Apple Inc.",
+                country: "US",
+              }),
+            ],
+          });
+        }
+        return jsonResponse({ data: [] });
       }
       if (url.includes("wikidata.org/w/api.php")) {
         const q = new URL(url).searchParams.get("search") ?? "";
@@ -196,6 +216,20 @@ describe("KYB cross-identifier reconciliation in /v1/entity/company-verify", () 
     const leiBicBody = (await leiBicRes.json()) as { kyb_status: string; risk_flags: string[] };
     expect(leiBicBody.risk_flags).toContain("ENTITY_IDENTIFIER_MISMATCH");
     expect(leiBicBody.kyb_status).toBe("ATTENTION_REQUIRED");
+
+    // 4. ?cik=0000320193&query=Unrelated%20Shell%20Corp cross-links GLEIF via SEC profile and still emits ENTITY_IDENTIFIER_MISMATCH
+    const cikQueryRes = await app.request(
+      "http://localhost/v1/entity/company-verify?cik=0000320193&query=Unrelated%20Shell%20Corp",
+    );
+    expect(cikQueryRes.status).toBe(200);
+    const cikQueryBody = (await cikQueryRes.json()) as {
+      kyb_status: string;
+      risk_flags: string[];
+      entity: { lei: string; legal_name: string };
+    };
+    expect(cikQueryBody.entity.lei).toBe(APPLE_LEI);
+    expect(cikQueryBody.risk_flags).toContain("ENTITY_IDENTIFIER_MISMATCH");
+    expect(cikQueryBody.kyb_status).toBe("ATTENTION_REQUIRED");
   });
 
   it("discards mismatched Wikidata records when LEI differs or when query+country lacks name/country alignment", async () => {
@@ -897,6 +931,20 @@ describe("Validator hygiene, telemetry sanitization, PEP 503 normalization, cata
     expect((await briefApp.request("http://localhost/v1/bio/drug-trial-brief?nct=NCT00000002")).status).toBe(404);
     expect((await briefApp.request("http://localhost/v1/bio/drug-trial-brief?nct=NCT00000002")).status).toBe(404);
     expect(briefCalls).toBe(1);
+
+    // 7. Citation DOI 404 negative cache keeps primary cache clean and avoids 24h negative pinning
+    let doiCalls = 0;
+    const doiFetch: typeof fetch = async () => {
+      doiCalls += 1;
+      return new Response("Not Found", { status: 404 });
+    };
+    const doi1 = await fetchCitationByDoi("10.1038/no-such-doi-9999", primaryCache, doiFetch);
+    const doi2 = await fetchCitationByDoi("10.1038/no-such-doi-9999", primaryCache, doiFetch);
+    expect(doi1.data.work).toBeNull();
+    expect(doi2.data.work).toBeNull();
+    expect(doi2.cacheHit).toBe(true);
+    expect(doiCalls).toBe(2); // Crossref + DataCite once
+    expect(primaryCache.get("science:citation:doi:10.1038/no-such-doi-9999").hit).toBe(false);
 
     // Critical invariant: none of the negative cache entries evicted either entry from the 2-slot primaryCache!
     expect(primaryCache.get("positive:key1")).toEqual({ hit: true, value: { ok: true } });
