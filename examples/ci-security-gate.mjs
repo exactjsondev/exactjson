@@ -12,13 +12,9 @@
  * Defaults to $0 dry-run mode (inspects live 402 terms) if BUYER_PRIVATE_KEY is unset.
  */
 
-const BASE_URL = (process.env.EXACTJSON_BASE_URL?.trim() || "https://exactjson.com").replace(
-  /\/+$/,
-  "",
-);
-const MAX_PAYMENT_USD = process.env.MAX_PAYMENT_USD?.trim() || "$0.05";
 const BASE_MAINNET = "eip155:8453";
 const TIMEOUT_MS = 20_000;
+const MAX_ALLOWED_PAYMENT_MICRO = 1_000_000n; // $1.00 hard sanity ceiling
 
 const args = process.argv.slice(2);
 const dryRunFlag = args.includes("--dry-run");
@@ -26,6 +22,55 @@ const positional = args.filter((arg) => !arg.startsWith("--"));
 const pkgName = positional[0] || "lodash";
 const ecosystem = positional[1] || "npm";
 const cveId = positional[2] || "CVE-2024-3094";
+
+function resolveBaseUrl(rawValue) {
+  const raw = (rawValue?.trim() || "https://exactjson.com").replace(/\/+$/, "");
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`Invalid EXACTJSON_BASE_URL '${raw}': expected a valid URL.`);
+  }
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+  if (parsed.protocol !== "https:" && !isLocalHttp) {
+    throw new Error(
+      `Unsafe EXACTJSON_BASE_URL '${raw}': HTTPS is required (http://localhost and http://127.0.0.1 allowed for local dev only).`,
+    );
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("EXACTJSON_BASE_URL must not contain embedded credentials.");
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error("EXACTJSON_BASE_URL must not contain a query string or fragment.");
+  }
+  if (parsed.pathname !== "" && parsed.pathname !== "/") {
+    throw new Error("EXACTJSON_BASE_URL must be an origin without a base path.");
+  }
+  return parsed.origin;
+}
+
+function parseMaxPaymentUsd(rawValue) {
+  const raw = rawValue?.trim() || "$0.05";
+  const match = /^\$?(?:(\d+)(?:\.(\d{1,6}))?|\.(\d{1,6}))$/.exec(raw);
+  if (!match) {
+    throw new Error(
+      `Invalid MAX_PAYMENT_USD '${raw}': expected a positive USD amount such as '$0.05' (max $1.00).`,
+    );
+  }
+  const whole = match[1] ?? "0";
+  const frac = (match[2] ?? match[3] ?? "").padEnd(6, "0");
+  const microUsdc = BigInt(whole) * 1_000_000n + BigInt(frac);
+  if (microUsdc <= 0n || microUsdc > MAX_ALLOWED_PAYMENT_MICRO) {
+    throw new Error(
+      `Invalid MAX_PAYMENT_USD '${raw}': amount must be greater than $0.00 and at most $1.00.`,
+    );
+  }
+  const fracTrimmed = frac.replace(/0+$/, "");
+  const fracDisplay = fracTrimmed.length >= 2 ? fracTrimmed : frac.slice(0, 2);
+  return `$${whole}.${fracDisplay}`;
+}
 
 function decodeHeaderJson(raw) {
   if (!raw) return null;
@@ -40,6 +85,7 @@ async function preview402(label, url) {
   const started = Date.now();
   const res = await fetch(url, {
     headers: { Accept: "application/json" },
+    redirect: "error",
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const ms = Date.now() - started;
@@ -57,7 +103,7 @@ async function preview402(label, url) {
   }
 }
 
-async function createPaidFetch(rawKey) {
+async function createPaidFetch(rawKey, maxPaymentUsd) {
   const normalizedKey = /^0x/i.test(rawKey) ? `0x${rawKey.slice(2)}` : `0x${rawKey}`;
   if (!/^0x[0-9a-fA-F]{64}$/.test(normalizedKey)) {
     throw new Error("Invalid BUYER_PRIVATE_KEY: expected 64 hex chars (with or without 0x).");
@@ -74,16 +120,21 @@ async function createPaidFetch(rawKey) {
   ]);
 
   const client = new x402Client()
-    .setSpendControls({ maxAmountPerPayment: MAX_PAYMENT_USD })
+    .setSpendControls({ maxAmountPerPayment: maxPaymentUsd })
     .registerPolicy((_version, reqs) => reqs.filter((r) => r.network === BASE_MAINNET));
-  registerExactEvmScheme(client, { signer: privateKeyToAccount(normalizedKey) });
+  registerExactEvmScheme(client, {
+    signer: privateKeyToAccount(normalizedKey),
+    networks: [BASE_MAINNET],
+  });
 
-  return wrapFetchWithPayment(fetch, client);
+  const noRedirectFetch = (input, init) => fetch(input, { ...init, redirect: "error" });
+  return wrapFetchWithPayment(noRedirectFetch, client);
 }
 
 async function fetchJson(fetchImpl, url) {
   const res = await fetchImpl(url, {
     headers: { Accept: "application/json" },
+    redirect: "error",
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const text = await res.text();
@@ -102,8 +153,10 @@ async function fetchJson(fetchImpl, url) {
 }
 
 async function main() {
-  const pkgUrl = `${BASE_URL}/v1/oss/package-audit?package=${encodeURIComponent(pkgName)}&ecosystem=${encodeURIComponent(ecosystem)}`;
-  const cveUrl = `${BASE_URL}/v1/sec/cve-triage?cve=${encodeURIComponent(cveId)}`;
+  const baseUrl = resolveBaseUrl(process.env.EXACTJSON_BASE_URL);
+  const maxPaymentUsd = parseMaxPaymentUsd(process.env.MAX_PAYMENT_USD);
+  const pkgUrl = `${baseUrl}/v1/oss/package-audit?package=${encodeURIComponent(pkgName)}&ecosystem=${encodeURIComponent(ecosystem)}`;
+  const cveUrl = `${baseUrl}/v1/sec/cve-triage?cve=${encodeURIComponent(cveId)}`;
 
   const rawKey = process.env.BUYER_PRIVATE_KEY?.trim();
   if (dryRunFlag || !rawKey) {
@@ -113,7 +166,7 @@ async function main() {
     return;
   }
 
-  const paidFetch = await createPaidFetch(rawKey);
+  const paidFetch = await createPaidFetch(rawKey, maxPaymentUsd);
   const [audit, cve] = await Promise.all([
     fetchJson(paidFetch, pkgUrl),
     fetchJson(paidFetch, cveUrl),

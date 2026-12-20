@@ -1,11 +1,81 @@
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
-import { decodePaymentResponseHeader, wrapFetchWithPayment, x402Client } from "@x402/fetch";
+import {
+  decodePaymentResponseHeader,
+  type Network,
+  wrapFetchWithPayment,
+  x402Client,
+} from "@x402/fetch";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
 const MAX_SPEND_USD = "$0.05";
 const MAX_USDC_ATOMIC = 50_000n; // $0.05 in 6-decimal USDC
+const MAX_SESSION_SANITY_MICRO = 5_000_000n; // $5.00 hard ceiling for MAX_SESSION_SPEND_USD
+const REQUEST_TIMEOUT_MS = 20_000;
+const BASE_SEPOLIA: Network = "eip155:84532";
+const BASE_MAINNET: Network = "eip155:8453";
+const PRIVATE_KEY_RE = /^0x[0-9a-fA-F]{64}$/;
 const DEFAULT_BASE_URL = "http://127.0.0.1:8787";
 const TEST_PERP_COIN = "BTC";
+
+function formatMicroUsdc(microUsdc: bigint): string {
+  const whole = microUsdc / 1_000_000n;
+  const frac = (microUsdc % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return frac.length >= 2
+    ? `$${whole}.${frac}`
+    : `$${whole}.${(microUsdc % 1_000_000n).toString().padStart(6, "0").slice(0, 2)}`;
+}
+
+function parseUsdLimit(
+  rawValue: string | undefined,
+  envName: string,
+  defaultFormatted: string,
+  maxMicroUsdc: bigint,
+): { microUsdc: bigint; formatted: string } {
+  const raw = rawValue?.trim() || defaultFormatted;
+  const match = /^\$?(?:(\d+)(?:\.(\d{1,6}))?|\.(\d{1,6}))$/.exec(raw);
+  if (!match) {
+    throw new Error(
+      `Invalid ${envName} value '${raw}': expected a positive USD amount such as '${defaultFormatted}'.`,
+    );
+  }
+  const whole = match[1] ?? "0";
+  const frac = (match[2] ?? match[3] ?? "").padEnd(6, "0");
+  const microUsdc = BigInt(whole) * 1_000_000n + BigInt(frac);
+  if (microUsdc <= 0n || microUsdc > maxMicroUsdc) {
+    throw new Error(
+      `Invalid ${envName} value '${raw}': amount must be greater than $0.00 and at most ${formatMicroUsdc(maxMicroUsdc)}.`,
+    );
+  }
+  return { microUsdc, formatted: formatMicroUsdc(microUsdc) };
+}
+
+function resolveTargetBaseUrl(rawUrl: string, allowMainnet: boolean): string {
+  const trimmed = rawUrl.replace(/\/+$/, "");
+  const parsed = new URL(trimmed);
+  if (parsed.username || parsed.password) {
+    throw new Error("Target URL must not contain embedded credentials.");
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error("Target URL must not contain a query string or fragment.");
+  }
+  if (parsed.pathname !== "" && parsed.pathname !== "/") {
+    throw new Error("Target URL must be an origin without a base path.");
+  }
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+  if (allowMainnet && parsed.protocol !== "https:") {
+    throw new Error(
+      `Refusing to run --allow-mainnet against non-HTTPS target '${trimmed}'. HTTPS is required for mainnet payments.`,
+    );
+  }
+  if (parsed.protocol !== "https:" && !isLocalHttp) {
+    throw new Error(
+      `Unsafe target URL '${trimmed}': HTTPS is required (http://localhost and http://127.0.0.1 allowed for local testnet only).`,
+    );
+  }
+  return parsed.origin;
+}
 
 function getExplorerTxUrl(network: string | undefined, txHash: string | undefined): string | null {
   if (!txHash) return null;
@@ -25,6 +95,8 @@ async function runPaidProbe(
   const res = await fetchWithPay(url, {
     method: "GET",
     headers: { Accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const elapsed = Date.now() - started;
 
@@ -70,15 +142,21 @@ async function main() {
   const urlArg = args.find(
     (arg: string) => arg.startsWith("http://") || arg.startsWith("https://"),
   );
-  const baseUrl = (urlArg ?? process.env.TARGET_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
-  const parsedTargetUrl = new URL(baseUrl);
-  if (allowMainnet && parsedTargetUrl.protocol !== "https:") {
-    console.error(
-      `Refusing to run --allow-mainnet against non-HTTPS target '${baseUrl}'. HTTPS is required for mainnet payments.`,
-    );
-    process.exitCode = 1;
-    return;
-  }
+  const baseUrl = resolveTargetBaseUrl(
+    urlArg ?? process.env.TARGET_BASE_URL ?? DEFAULT_BASE_URL,
+    allowMainnet,
+  );
+  const defaultSessionSpendUsd = onlyTarget === "all" ? "$1.50" : "$1.00";
+  const maxSessionSpend = parseUsdLimit(
+    process.env.MAX_SESSION_SPEND_USD,
+    "MAX_SESSION_SPEND_USD",
+    defaultSessionSpendUsd,
+    MAX_SESSION_SANITY_MICRO,
+  );
+  const allowedNetworksList: Network[] = allowMainnet
+    ? [BASE_SEPOLIA, BASE_MAINNET]
+    : [BASE_SEPOLIA];
+  const allowedNetworks = new Set<string>(allowedNetworksList);
 
   const rawKey = process.env.TEST_BUYER_PRIVATE_KEY?.trim();
 
@@ -97,18 +175,29 @@ async function main() {
     console.log("  1. Go to https://faucet.circle.com");
     console.log("  2. Select Network: 'Base Sepolia' and Token: 'USDC'");
     console.log(`  3. Paste address ${account.address} and request free test USDC`);
-    console.log("  4. Run in PowerShell:");
-    console.log(`     $env:TEST_BUYER_PRIVATE_KEY="${freshKey}"`);
-    console.log(`     npm run test:payment -- ${baseUrl}`);
+    console.log("  4. Load the key without persisting it in shell history:");
+    console.log("     PowerShell:");
+    console.log('       $sec = Read-Host -Prompt "TEST_BUYER_PRIVATE_KEY" -AsSecureString');
+    console.log(
+      '       $env:TEST_BUYER_PRIVATE_KEY = [System.Net.NetworkCredential]::new("", $sec).Password',
+    );
+    console.log(`       npm run test:payment -- ${baseUrl}`);
+    console.log("     Bash / Zsh:");
+    console.log(
+      '       read -r -s -p "TEST_BUYER_PRIVATE_KEY: " TEST_BUYER_PRIVATE_KEY && echo && export TEST_BUYER_PRIVATE_KEY',
+    );
+    console.log(`       npm run test:payment -- ${baseUrl}`);
+    console.log("     Or load via a gitignored chmod-600 .env file / secret manager.");
     console.log("==============================================================");
     console.log("Note: Throwaway testnet key ONLY. Never fund this key with real mainnet funds.");
     return;
   }
 
-  const normalizedKey = (
-    /^0x/i.test(rawKey) ? `0x${rawKey.slice(2)}` : `0x${rawKey}`
-  ) as `0x${string}`;
-  const account = privateKeyToAccount(normalizedKey);
+  const normalizedKey = /^0x/i.test(rawKey) ? `0x${rawKey.slice(2)}` : `0x${rawKey}`;
+  if (!PRIVATE_KEY_RE.test(normalizedKey)) {
+    throw new Error("Invalid TEST_BUYER_PRIVATE_KEY: expected 64 hex chars (with or without 0x).");
+  }
+  const account = privateKeyToAccount(normalizedKey as `0x${string}`);
 
   console.log(`Buyer Address: ${account.address}`);
   console.log(`Target Server: ${baseUrl}`);
@@ -116,37 +205,77 @@ async function main() {
     `Hard Spend Cap: ${MAX_SPEND_USD} per payment (${MAX_USDC_ATOMIC.toString()} atomic USDC)`,
   );
   console.log(
-    `Mode: ${allowMainnet ? "MAINNET ALLOWED (--allow-mainnet)" : "Base Sepolia testnet only"}`,
+    `Session Spend Cap: ${maxSessionSpend.formatted} (${maxSessionSpend.microUsdc.toString()} atomic USDC)`,
+  );
+  console.log(
+    `Allowed Networks: ${allowedNetworksList.join(", ")} (${allowMainnet ? "MAINNET ALLOWED via --allow-mainnet" : "Base Sepolia testnet only"})`,
   );
 
   const client = new x402Client();
-  registerExactEvmScheme(client, { signer: account });
+  registerExactEvmScheme(client, { signer: account, networks: allowedNetworksList });
+  client.registerPolicy((_version, reqs) => reqs.filter((r) => allowedNetworks.has(r.network)));
 
   // Layer 1: Built-in SDK spendControls cap ($0.05 max per payment)
   client.setSpendControls({
     maxAmountPerPayment: MAX_SPEND_USD,
   });
 
-  // Layer 2: Explicit onBeforePaymentCreation hook enforcing atomic cap + network safety
+  // Layer 2: Explicit onBeforePaymentCreation hook enforcing network allowlist, per-payment cap, and monotonic session cap
+  let sessionCommittedMicroUsdc = 0n;
+  let inFlightReservedMicroUsdc = 0n;
+
   client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
-    if (!allowMainnet && selectedRequirements.network !== "eip155:84532") {
+    if (!allowedNetworks.has(selectedRequirements.network)) {
       return {
         abort: true,
-        reason: `Blocked non-testnet network ${selectedRequirements.network}. Pass --allow-mainnet only when intentionally testing mainnet.`,
+        reason: `Blocked disallowed network ${selectedRequirements.network}. Allowed: ${allowedNetworksList.join(", ")}.`,
       };
     }
 
-    const atomicAmount = BigInt(selectedRequirements.amount);
-    if (atomicAmount > MAX_USDC_ATOMIC) {
+    let atomicAmount: bigint;
+    try {
+      atomicAmount = BigInt(selectedRequirements.amount);
+    } catch {
       return {
         abort: true,
-        reason: `Requested payment ${atomicAmount.toString()} atomic units exceeds hard $0.05 cap (${MAX_USDC_ATOMIC.toString()}).`,
+        reason: "Blocked payment with invalid atomic amount.",
       };
     }
+    if (atomicAmount <= 0n || atomicAmount > MAX_USDC_ATOMIC) {
+      return {
+        abort: true,
+        reason: `Requested payment ${atomicAmount.toString()} atomic units is outside allowed bounds (1..${MAX_USDC_ATOMIC.toString()}).`,
+      };
+    }
+    const projectedSessionMicro = sessionCommittedMicroUsdc + atomicAmount;
+    if (projectedSessionMicro > maxSessionSpend.microUsdc) {
+      return {
+        abort: true,
+        reason: `Cumulative session spend (${formatMicroUsdc(projectedSessionMicro)}) would exceed MAX_SESSION_SPEND_USD (${maxSessionSpend.formatted}).`,
+      };
+    }
+    sessionCommittedMicroUsdc = projectedSessionMicro;
+    inFlightReservedMicroUsdc = atomicAmount;
     return undefined;
   });
 
-  const fetchWithPay = wrapFetchWithPayment(fetch, client);
+  client.onAfterPaymentCreation(async () => {
+    inFlightReservedMicroUsdc = 0n;
+  });
+
+  client.onPaymentCreationFailure(async () => {
+    if (inFlightReservedMicroUsdc > 0n) {
+      sessionCommittedMicroUsdc =
+        sessionCommittedMicroUsdc >= inFlightReservedMicroUsdc
+          ? sessionCommittedMicroUsdc - inFlightReservedMicroUsdc
+          : 0n;
+      inFlightReservedMicroUsdc = 0n;
+    }
+  });
+
+  const noRedirectFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+    fetch(input, { ...init, redirect: "error" })) as typeof fetch;
+  const fetchWithPay = wrapFetchWithPayment(noRedirectFetch, client);
 
   const targets: Array<{ key: string; label: string; url: string }> = [
     {
@@ -331,6 +460,9 @@ async function main() {
 
   console.log("\n==============================================================");
   console.log("Summary:", results.map((r) => `${r.key}=${r.ok ? "SETTLED" : "FAILED"}`).join(", "));
+  console.log(
+    `Session Signed Spend: ${formatMicroUsdc(sessionCommittedMicroUsdc)} / ${maxSessionSpend.formatted}`,
+  );
   console.log("==============================================================");
 
   if (results.some((r) => !r.ok)) {

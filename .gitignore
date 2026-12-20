@@ -1,11 +1,17 @@
 # Dependencies
 node_modules/
 
-# Local secrets & env files (NEVER commit)
+# Local secrets, env files & private key material (NEVER commit)
 .dev.vars
+.dev.vars.*
 .env
 .env.*
 !.dev.vars.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
 
 # Cloudflare Wrangler local state & build output
 .wrangler/

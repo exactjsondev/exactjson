@@ -1,19 +1,30 @@
 # Copy BOTH examples/ci-security-gate.mjs and this file (as
 # .github/workflows/supply-chain-gate.yml) into your repository.
-# Uses pull_request (never pull_request_target) so untrusted fork PRs cannot access
-# repository secrets and automatically fall back to $0 dry-run mode.
+#
+# Security design:
+# - Pull requests run in $0 dry-run mode with zero secrets attached so neither
+#   fork PRs nor unreviewed same-repo PR edits to examples/ci-security-gate.mjs
+#   can access BUYER_PRIVATE_KEY. Never use pull_request_target here.
+# - Live paid checks run only on pushes to protected `main` (or inside a
+#   review-gated GitHub `environment:`) with exact pinned dependency versions.
+# - For production CI pipelines, commit a lockfile in a dedicated tooling
+#   directory and run `npm ci --ignore-scripts` instead of `npm install`.
 
 name: ExactJSON Supply-Chain Gate
 
 on:
+  push:
+    branches: [main]
   pull_request:
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  supply-chain-check:
+  supply-chain-dry-run:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,12 +34,34 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install x402 client dependencies (live paid mode only)
+      - name: Preview ExactJSON 402 payment terms ($0 PR dry-run)
+        env:
+          PACKAGE_NAME: lodash
+          ECOSYSTEM: npm
+          CVE_ID: CVE-2024-3094
+        run: node examples/ci-security-gate.mjs "$PACKAGE_NAME" "$ECOSYSTEM" "$CVE_ID" --dry-run
+
+  supply-chain-paid:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: exactjson-paid
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Install exact pinned x402 client dependencies (live paid mode only)
         env:
           HAS_BUYER_KEY: ${{ secrets.BUYER_PRIVATE_KEY != '' }}
         run: |
           if [ "$HAS_BUYER_KEY" = "true" ]; then
-            npm install --no-save --ignore-scripts @x402/fetch @x402/evm viem
+            npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/evm@2.32.0 viem@2.58.10
           else
             echo 'BUYER_PRIVATE_KEY unset; skipping live x402 install (running $0 dry-run).'
           fi

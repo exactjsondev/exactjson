@@ -29,6 +29,28 @@ const INTERNAL_LEAK_PATTERNS: readonly RegExp[] = [
   new RegExp(["(?:[A-Z]:[\\\\/])stu", "dio[\\\\/]"].join(""), "i"),
   new RegExp(["-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE ", "KEY-----"].join("")),
   new RegExp(["\\b(?:ghp_|github_pat_", "|gho_)\\w{20,}"].join("")),
+  new RegExp(
+    [
+      "\\b(?:TEST_)?BUYER_PRIVATE_KEY\\b",
+      "\\s*[:=]\\s*[\"'`]?\\s*(?:0x)?[0-9a-fA-F]{64}\\b",
+    ].join(""),
+    "i",
+  ),
+  new RegExp(
+    [
+      "organizations/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-",
+      "[0-9a-f]{4}-[0-9a-f]{12}/apiKeys/[0-9a-f-]{36}",
+    ].join(""),
+    "i",
+  ),
+  new RegExp(["\\bCDP_API_KEY_SECRET\\b", "\\s*[:=]\\s*[\"'`]?[A-Za-z0-9+/=_-]{64,}"].join("")),
+  new RegExp(
+    [
+      "\\bCLOUDFLARE_API_TOKEN\\b",
+      "\\s*[:=]\\s*[\"'`]?(?!your[-_]|replace[-_]|example)[A-Za-z0-9_-]{35,}",
+    ].join(""),
+    "i",
+  ),
 ];
 
 const INTERNAL_DOC_REF_PATTERN = new RegExp(
@@ -51,6 +73,14 @@ const FORBIDDEN_TRACKED_PATHS: readonly string[] = [
   "CLAUDE.md",
   ".dev.vars",
   ".env",
+];
+
+const ALLOWED_ENV_TEMPLATE_PATHS = new Set([".dev.vars.example"]);
+
+const FORBIDDEN_TRACKED_PATH_PATTERNS: readonly RegExp[] = [
+  /(?:^|\/)\.dev\.vars(?:\.[^/]+)?$/i,
+  /(?:^|\/)\.env(?:\.[^/]+)?$/i,
+  /\.(?:pem|key|p12|pfx|kdbx)$/i,
 ];
 
 const FORBIDDEN_TRACKED_PREFIXES: readonly string[] = [".agents/", ".claude/"];
@@ -149,9 +179,11 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     for (const relPath of trackedFiles) {
       if (
         FORBIDDEN_TRACKED_PATHS.includes(relPath) ||
-        FORBIDDEN_TRACKED_PREFIXES.some((prefix) => relPath.startsWith(prefix))
+        FORBIDDEN_TRACKED_PREFIXES.some((prefix) => relPath.startsWith(prefix)) ||
+        (!ALLOWED_ENV_TEMPLATE_PATHS.has(relPath) &&
+          FORBIDDEN_TRACKED_PATH_PATTERNS.some((pattern) => pattern.test(relPath)))
       ) {
-        trackedViolations.push(`Forbidden internal file tracked in git: ${relPath}`);
+        trackedViolations.push(`Forbidden secret or internal file tracked in git: ${relPath}`);
         continue;
       }
 
@@ -185,9 +217,45 @@ describe("ExactJSON clean-slate brand hygiene and MCP contract parity", () => {
     expect(publishWorkflow).not.toContain('"mcp-registry-v*"');
     expect(publishWorkflow).not.toContain('"mcp-v*"');
     expect(publishWorkflow).toContain("concurrency:");
+    expect(publishWorkflow).toContain("permissions: {}");
     expect(publishWorkflow).toContain("Verify release tag and manifest version alignment");
+    expect(publishWorkflow).toContain("refs/heads/main");
+    expect(publishWorkflow).toContain("npm --prefix mcp ci --ignore-scripts");
+    expect(publishWorkflow).toContain("npm --prefix mcp audit --omit=dev --audit-level=high");
+    expect(publishWorkflow).toContain("actions/upload-artifact@");
+    expect(publishWorkflow).toContain("actions/download-artifact@");
+    expect(publishWorkflow).toContain("environment: release");
+    expect(publishWorkflow).toContain("mktemp -d");
+    expect(publishWorkflow).not.toContain("/tmp/mcp-pub");
+    expect(publishWorkflow).not.toContain("ubuntu-latest");
     expect(publishWorkflow).toContain("is already published on npm");
     expect(publishWorkflow).toContain("is already published on the Official MCP Registry");
+
+    const verifyIdx = publishWorkflow.indexOf("\n  verify:");
+    const publishIdx = publishWorkflow.indexOf("\n  publish:");
+    const idTokenIdx = publishWorkflow.indexOf("id-token: write");
+    expect(verifyIdx).toBeGreaterThan(-1);
+    expect(publishIdx).toBeGreaterThan(verifyIdx);
+    expect(idTokenIdx).toBeGreaterThan(publishIdx);
+
+    const ciWorkflow = readFileSync(resolve(ROOT, ".github/workflows/ci.yml"), "utf8");
+    expect(ciWorkflow).not.toContain("ubuntu-latest");
+    expect(ciWorkflow).not.toContain("continue-on-error: true");
+    expect(ciWorkflow).toContain("npm audit --omit=dev --audit-level=high");
+    expect(ciWorkflow).toContain("npm --prefix mcp audit --omit=dev --audit-level=high");
+    expect(ciWorkflow).toContain("gitleaks");
+
+    const dependabotConfig = readFileSync(resolve(ROOT, ".github/dependabot.yml"), "utf8");
+    expect(dependabotConfig).toContain("cooldown:");
+    expect(dependabotConfig).toContain("default-days: 5");
+
+    const gitignore = readFileSync(resolve(ROOT, ".gitignore"), "utf8");
+    expect(gitignore).toContain(".dev.vars.*");
+    expect(gitignore).toContain("!.dev.vars.example");
+    expect(gitignore.indexOf(".dev.vars.*")).toBeLessThan(gitignore.indexOf("!.dev.vars.example"));
+    for (const ext of ["*.pem", "*.key", "*.p12", "*.pfx", "*.kdbx"]) {
+      expect(gitignore).toContain(ext);
+    }
 
     const uniqueIds = new Set(CATALOG.map((entry) => entry.id));
     const uniquePaths = new Set(CATALOG.map((entry) => entry.path));

@@ -10,13 +10,13 @@ concurrency:
   group: publish-mcp
   cancel-in-progress: false
 
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
 
 jobs:
-  publish:
-    runs-on: ubuntu-latest
+  verify:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,9 +30,15 @@ jobs:
             mcp/package-lock.json
       - name: Verify release tag and manifest version alignment
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/main" ]; then
+            echo "Manual release dispatch is restricted to refs/heads/main (got '$REF')." >&2
+            exit 1
+          fi
           ROOT_VER="$(node -p "require('./package.json').version")"
           PKG_VER="$(node -p "require('./mcp/package.json').version")"
           SERVER_VER="$(node -p "require('./mcp/server.json').version")"
@@ -62,25 +68,95 @@ jobs:
             echo "Tag '$REF_NAME' does not match manifest version 'v${PKG_VER}'. Aborting to prevent duplicate or mismatched release." >&2
             exit 1
           fi
-      - run: npm ci
-      - working-directory: mcp
-        run: npm ci
-      - run: npm run verify
-      - working-directory: mcp
-        run: npm pack --dry-run
-      - name: Publish exactjson-mcp to npm (idempotent OIDC provenance)
-        working-directory: mcp
-        run: |
-          PKG_VER="$(node -p "require('./package.json').version")"
-          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_NAME}" != "v${PKG_VER}" ]; then
-            echo "Ref tag '${GITHUB_REF_NAME}' does not match expected release tag 'v${PKG_VER}'." >&2
+          if [ "$EVENT_NAME" = "push" ] && { [ "$REF_TYPE" != "tag" ] || [ "$REF_NAME" != "v${PKG_VER}" ]; }; then
+            echo "Push releases must target tag 'v${PKG_VER}' (got ${REF_TYPE}:'${REF_NAME}')." >&2
             exit 1
           fi
+      - run: npm ci
+      - run: npm --prefix mcp ci --ignore-scripts
+      - name: Production dependency audit (root)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Production dependency audit (mcp)
+        run: npm --prefix mcp audit --omit=dev --audit-level=high
+      - run: npm run verify
+      - name: Pack exactjson-mcp tarball and compute SHA-256
+        run: |
+          PKG_VER="$(node -p "require('./mcp/package.json').version")"
+          EXPECTED_TGZ="exactjson-mcp-${PKG_VER}.tgz"
+          mkdir -p "${GITHUB_WORKSPACE}/release-artifact"
+          (cd mcp && npm pack --pack-destination "${GITHUB_WORKSPACE}/release-artifact")
+          if [ ! -f "${GITHUB_WORKSPACE}/release-artifact/${EXPECTED_TGZ}" ]; then
+            echo "Expected tarball release-artifact/${EXPECTED_TGZ} was not created." >&2
+            exit 1
+          fi
+          (cd "${GITHUB_WORKSPACE}/release-artifact" && sha256sum "${EXPECTED_TGZ}" > "${EXPECTED_TGZ}.sha256")
+          cat "${GITHUB_WORKSPACE}/release-artifact/${EXPECTED_TGZ}.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exactjson-mcp-release
+          path: |
+            release-artifact/*.tgz
+            release-artifact/*.tgz.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: exactjson-mcp-release
+          path: release-artifact
+      - name: Verify tarball checksum and publish exactjson-mcp to npm (idempotent OIDC provenance)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/main" ]; then
+            echo "Manual release dispatch is restricted to refs/heads/main (got '$REF')." >&2
+            exit 1
+          fi
+          PKG_VER="$(node -p "require('./mcp/package.json').version")"
+          if ! [[ "$PKG_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid semver version in mcp/package.json: $PKG_VER" >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "push" ] && { [ "$REF_TYPE" != "tag" ] || [ "$REF_NAME" != "v${PKG_VER}" ]; }; then
+            echo "Ref tag '${REF_NAME}' does not match expected release tag 'v${PKG_VER}'." >&2
+            exit 1
+          fi
+          EXPECTED_TGZ="exactjson-mcp-${PKG_VER}.tgz"
+          (
+            cd release-artifact
+            if [ ! -f "${EXPECTED_TGZ}" ] || [ ! -f "${EXPECTED_TGZ}.sha256" ]; then
+              echo "Missing expected release artifact files for ${EXPECTED_TGZ}." >&2
+              exit 1
+            fi
+            SUM_TARGET="$(awk '{print $2}' "${EXPECTED_TGZ}.sha256")"
+            if [ "$SUM_TARGET" != "${EXPECTED_TGZ}" ]; then
+              echo "Checksum file target mismatch: expected '${EXPECTED_TGZ}', got '${SUM_TARGET}'." >&2
+              exit 1
+            fi
+            sha256sum -c "${EXPECTED_TGZ}.sha256"
+          )
           PUBLISHED_VER="$(npm view "exactjson-mcp@${PKG_VER}" version 2>/dev/null || true)"
           if [ "$PUBLISHED_VER" = "$PKG_VER" ]; then
             echo "exactjson-mcp@${PKG_VER} is already published on npm; skipping npm publish."
           else
-            npm publish --provenance --access public
+            npm publish "./release-artifact/${EXPECTED_TGZ}" --provenance --access public
           fi
       - name: Publish main and pack-scoped server.json manifests to Official MCP Registry via GitHub OIDC (idempotent)
         working-directory: mcp
@@ -92,13 +168,14 @@ jobs:
             "registry-packs/world"
             "registry-packs/research"
           )
-          mkdir -p /tmp/mcp-pub
-          curl -fsSL -o /tmp/mcp-pub/mcp-publisher.tar.gz \
+          MCP_PUB_DIR="$(mktemp -d)"
+          trap 'rm -rf "$MCP_PUB_DIR"' EXIT
+          curl -fsSL -o "${MCP_PUB_DIR}/mcp-publisher.tar.gz" \
             "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.20/mcp-publisher_linux_amd64.tar.gz"
-          echo "f190a1a2e86d424b63380737bf5b259a7ec2a41df223e507692ea9ed579eda68  /tmp/mcp-pub/mcp-publisher.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/mcp-pub/mcp-publisher.tar.gz -C /tmp/mcp-pub mcp-publisher
+          echo "f190a1a2e86d424b63380737bf5b259a7ec2a41df223e507692ea9ed579eda68  ${MCP_PUB_DIR}/mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf "${MCP_PUB_DIR}/mcp-publisher.tar.gz" -C "${MCP_PUB_DIR}" mcp-publisher
           for DIR in "${MANIFEST_DIRS[@]}"; do
-            (cd "$DIR" && /tmp/mcp-pub/mcp-publisher validate)
+            (cd "$DIR" && "${MCP_PUB_DIR}/mcp-publisher" validate)
           done
           PENDING_DIRS=()
           for DIR in "${MANIFEST_DIRS[@]}"; do
@@ -120,7 +197,7 @@ jobs:
             echo "All Official MCP Registry manifests are already published."
             exit 0
           fi
-          /tmp/mcp-pub/mcp-publisher login github-oidc
+          "${MCP_PUB_DIR}/mcp-publisher" login github-oidc
           for DIR in "${PENDING_DIRS[@]}"; do
-            (cd "$DIR" && /tmp/mcp-pub/mcp-publisher publish)
+            (cd "$DIR" && "${MCP_PUB_DIR}/mcp-publisher" publish)
           done

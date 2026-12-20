@@ -12,7 +12,7 @@ free /samples/<id>.json preview URL for each endpoint.
 
 Live paid mode:
   pip install "x402[httpx,evm]" eth-account
-  export BUYER_PRIVATE_KEY="0x..."
+  read -r -s -p "BUYER_PRIVATE_KEY: " BUYER_PRIVATE_KEY && echo && export BUYER_PRIVATE_KEY
   export MAX_PAYMENT_USD='$0.05'
   python examples/python-security-agent.py lodash npm CVE-2024-3094 stripe.com
 """
@@ -33,16 +33,59 @@ from typing import Any
 
 BASE_MAINNET = "eip155:8453"
 TIMEOUT_SECONDS = 20.0
+MAX_ALLOWED_PAYMENT_MICRO = 1_000_000  # $1.00 hard sanity ceiling
 PRIVATE_KEY_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
+USD_AMOUNT_RE = re.compile(r"^\$?(?:(\d+)(?:\.(\d{1,6}))?|\.(\d{1,6}))$")
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def http_error_302(self, req, fp, code, msg, headers):
+        if fp is not None:
+            fp.close()
+        raise RuntimeError(
+            f"Blocked unexpected HTTP {code} redirect while previewing {req.full_url}."
+        )
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 
 
 def resolve_base_url() -> str:
     raw = os.environ.get("EXACTJSON_BASE_URL", "https://exactjson.com").strip().rstrip("/")
     parsed = urllib.parse.urlparse(raw)
     is_local_http = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}
-    if parsed.scheme != "https" and not is_local_http:
-        raise ValueError("EXACTJSON_BASE_URL must use https:// (or http://localhost for local dev).")
-    return raw
+    if not parsed.hostname or (parsed.scheme != "https" and not is_local_http):
+        raise ValueError(
+            "EXACTJSON_BASE_URL must use https:// (or http://localhost / http://127.0.0.1 for local dev)."
+        )
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("EXACTJSON_BASE_URL must not contain embedded credentials.")
+    if parsed.query or parsed.fragment:
+        raise ValueError("EXACTJSON_BASE_URL must not contain a query string or fragment.")
+    if parsed.path not in ("", "/"):
+        raise ValueError("EXACTJSON_BASE_URL must be an origin without a base path.")
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def parse_max_payment_usd(raw_value: str | None) -> str:
+    raw = (raw_value or "").strip() or "$0.05"
+    match = USD_AMOUNT_RE.match(raw)
+    if not match:
+        raise ValueError(
+            f"Invalid MAX_PAYMENT_USD '{raw}': expected a positive USD amount such as '$0.05' (max $1.00)."
+        )
+    whole = int(match.group(1) or "0")
+    frac_raw = (match.group(2) or match.group(3) or "").ljust(6, "0")
+    micro_usdc = whole * 1_000_000 + int(frac_raw)
+    if micro_usdc <= 0 or micro_usdc > MAX_ALLOWED_PAYMENT_MICRO:
+        raise ValueError(
+            f"Invalid MAX_PAYMENT_USD '{raw}': amount must be greater than $0.00 and at most $1.00."
+        )
+    frac_trimmed = frac_raw.rstrip("0")
+    frac_display = frac_trimmed if len(frac_trimmed) >= 2 else frac_raw[:2]
+    return f"${whole}.{frac_display}"
 
 
 def normalize_private_key(raw: str) -> str:
@@ -75,7 +118,7 @@ def preview_402(label: str, url: str) -> None:
     body_json: dict[str, Any] | None = None
 
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
+        with _NO_REDIRECT_OPENER.open(req, timeout=TIMEOUT_SECONDS) as resp:
             status = resp.status
             payment_header = resp.headers.get("PAYMENT-REQUIRED")
             raw_body = resp.read().decode("utf-8", errors="replace")
@@ -143,7 +186,7 @@ async def run_paid_audit(
     cve_url = f"{base_url}/v1/sec/cve-triage?{urllib.parse.urlencode({'cve': cve_id})}"
     dom_url = f"{base_url}/v1/net/domain-trust?{urllib.parse.urlencode({'domain': domain})}"
 
-    async with x402HttpxClient(client, timeout=TIMEOUT_SECONDS) as http:
+    async with x402HttpxClient(client, timeout=TIMEOUT_SECONDS, follow_redirects=False) as http:
         pkg_res, cve_res, dom_res = await asyncio.gather(
             http.get(pkg_url, headers={"Accept": "application/json"}),
             http.get(cve_url, headers={"Accept": "application/json"}),
@@ -206,7 +249,7 @@ def main() -> int:
     domain = positional[3] if len(positional) > 3 else "stripe.com"
 
     base_url = resolve_base_url()
-    max_payment_usd = os.environ.get("MAX_PAYMENT_USD", "$0.05").strip() or "$0.05"
+    max_payment_usd = parse_max_payment_usd(os.environ.get("MAX_PAYMENT_USD"))
     raw_key = os.environ.get("BUYER_PRIVATE_KEY", "").strip()
 
     if dry_run or not raw_key:
