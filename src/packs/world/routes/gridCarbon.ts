@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import { type BoundedTtlCache, isolateCache } from "../../../lib/cache";
+import { type BoundedTtlCache, referenceCache } from "../../../lib/cache";
 import { UpstreamError } from "../../../lib/http";
 import { createWaitUntil } from "../../../middleware/telemetry";
 import type { AppBindings } from "../../../types";
@@ -13,7 +13,7 @@ export interface GridCarbonDeps {
 }
 
 export function createGridCarbonHandler(deps: GridCarbonDeps = {}) {
-  const cache = deps.cache ?? isolateCache;
+  const cache = deps.cache ?? referenceCache;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const nowProvider = deps.nowMs ?? (() => Date.now());
 

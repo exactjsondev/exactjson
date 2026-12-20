@@ -17,13 +17,20 @@ import { parseGeoHazardInput } from "../validation";
 export interface HazardBriefDeps {
   cache?: BoundedTtlCache;
   referenceCache?: BoundedTtlCache;
+  negativeCache?: BoundedTtlCache;
   fetchImpl?: typeof fetch;
   nowMs?: () => number;
+}
+
+function formatTenths(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return (rounded === 0 ? 0 : rounded).toFixed(1);
 }
 
 export function createHazardBriefHandler(deps: HazardBriefDeps = {}) {
   const cache = deps.cache ?? isolateCache;
   const refCache = deps.referenceCache ?? deps.cache ?? referenceCache;
+  const negCache = deps.negativeCache;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const nowProvider = deps.nowMs ?? (() => Date.now());
 
@@ -64,7 +71,13 @@ export function createHazardBriefHandler(deps: HazardBriefDeps = {}) {
 
       if (parsed.value.mode === "address") {
         c.set("query_target", "addr:us_redacted");
-        const geoRes = await fetchCensusGeocode(parsed.value.address, cache, fetchImpl, waitUntil);
+        const geoRes = await fetchCensusGeocode(
+          parsed.value.address,
+          cache,
+          fetchImpl,
+          waitUntil,
+          negCache,
+        );
         hits.push(geoRes.cacheHit);
         if (geoRes.status === "not_found") {
           c.set("cache_status", geoRes.cacheHit ? "HIT" : "MISS");
@@ -97,7 +110,10 @@ export function createHazardBriefHandler(deps: HazardBriefDeps = {}) {
           zip: parsed.value.zip,
         };
       } else {
-        c.set("query_target", `coords:${parsed.value.lat.toFixed(1)},${parsed.value.lon.toFixed(1)}`);
+        c.set(
+          "query_target",
+          `coords:${formatTenths(parsed.value.lat)},${formatTenths(parsed.value.lon)}`,
+        );
         resolved = {
           inputMode: "coords",
           label: parsed.value.label,
@@ -112,7 +128,7 @@ export function createHazardBriefHandler(deps: HazardBriefDeps = {}) {
         fetchGdacsActiveEvents(refCache, fetchImpl, waitUntil),
         fetchUsgsQuakes(resolved.lat, resolved.lon, resolved.radiusKm, nowMs, cache, fetchImpl, waitUntil),
         fetchNasaEonetOpenEvents(refCache, fetchImpl, waitUntil),
-        fetchMetNorwayForecast(resolved.lat, resolved.lon, cache, fetchImpl, waitUntil),
+        fetchMetNorwayForecast(resolved.lat, resolved.lon, cache, fetchImpl, waitUntil, nowMs),
         resolved.zip ? fetchEpaTriByZip(resolved.zip, cache, fetchImpl, waitUntil) : Promise.resolve(null),
       ]);
 

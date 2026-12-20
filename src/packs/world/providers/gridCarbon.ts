@@ -1,13 +1,15 @@
 import {
   type BoundedTtlCache,
   TTL_MS,
-  isolateCache,
+  referenceCache,
   withTwoTierCache,
 } from "../../../lib/cache";
 import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
 import { roundTo, toFiniteNumber } from "../../../lib/numbers";
 
 const ENERGY_CHARTS_SIGNAL_URL = "https://api.energy-charts.info/signal";
+const MIN_VALID_UNIX_SEC = 946_684_800; // 2000-01-01T00:00:00Z
+const MAX_VALID_UNIX_SEC = 4_102_444_800; // 2100-01-01T00:00:00Z
 
 // Fraunhofer ISE Energy-Charts CC BY 4.0 /signal grid codes mapped from ISO-2
 export const ENERGY_CHARTS_CODE_BY_REGION: Readonly<Record<string, string>> = {
@@ -106,7 +108,14 @@ export function parseEnergyChartsSignalPayload(
   for (let i = 0; i < len; i += 1) {
     const sec = toFiniteNumber(tsArr[i]);
     const share = toFiniteNumber(shareArr[i]);
-    if (sec === null || share === null) continue;
+    if (
+      sec === null ||
+      share === null ||
+      sec < MIN_VALID_UNIX_SEC ||
+      sec > MAX_VALID_UNIX_SEC
+    ) {
+      continue;
+    }
     const rawSig = toFiniteNumber(sigArr[i]);
     const trafficSignal: -1 | 0 | 1 | 2 | null =
       rawSig === -1 || rawSig === 0 || rawSig === 1 || rawSig === 2 ? rawSig : null;
@@ -122,10 +131,19 @@ export function parseEnergyChartsSignalPayload(
   }
 
   rawPoints.sort((a, b) => a.sec - b.sec);
-  const slotMinutes = inferEnergyChartsSlotMinutes(rawPoints.map((p) => p.sec));
+  const dedupedPoints: typeof rawPoints = [];
+  for (const pt of rawPoints) {
+    const prev = dedupedPoints[dedupedPoints.length - 1];
+    if (prev && prev.sec === pt.sec) {
+      dedupedPoints[dedupedPoints.length - 1] = pt;
+    } else {
+      dedupedPoints.push(pt);
+    }
+  }
+  const slotMinutes = inferEnergyChartsSlotMinutes(dedupedPoints.map((p) => p.sec));
   const slotMs = slotMinutes * 60_000;
 
-  const slots: GridForecastSlot[] = rawPoints.map((pt) => {
+  const slots: GridForecastSlot[] = dedupedPoints.map((pt) => {
     const startMs = pt.sec * 1000;
     const endMs = startMs + slotMs;
     const slotSigLabel =
@@ -181,7 +199,7 @@ export function parseEnergyChartsSignalPayload(
 export async function fetchGridCarbonData(
   regionCode: string,
   nowMs: number,
-  cache: BoundedTtlCache = isolateCache,
+  cache: BoundedTtlCache = referenceCache,
   fetchImpl: typeof fetch = fetch,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ data: GridCarbonUpstreamData; cacheHit: boolean }> {

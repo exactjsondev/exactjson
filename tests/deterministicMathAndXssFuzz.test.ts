@@ -1,11 +1,15 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { BoundedTtlCache } from "../src/lib/cache";
+import { UpstreamError } from "../src/lib/http";
 import {
   classifyFundingRegime,
   estimateExecutionSlippageBps,
 } from "../src/packs/markets/services/perpMetrics";
 import { computeSolarTwilight, haversineKm, solarElevationDeg } from "../src/packs/world/geoMath";
+import { parseFaaNasXml } from "../src/packs/world/providers/aviation";
+import { parseGdacsRssXml } from "../src/packs/world/providers/gdacs";
+import { stripHtmlSnippet } from "../src/packs/world/providers/travelFeeds";
 import { escapeHtml, highlightCode, highlightJson } from "../src/ui/escape";
 import { renderBrandJsonLd } from "../src/ui/shell";
 
@@ -223,6 +227,131 @@ describe("XSS escaping, lossless syntax highlighters, BoundedTtlCache, and deter
         },
       ),
       { numRuns: 200 },
+    );
+  });
+
+  it("fuzzes custom XML and HTML parsers (parseGdacsRssXml, parseFaaNasXml, stripHtmlSnippet) for linear bounds and safe failure", () => {
+    // 1. parseGdacsRssXml: arbitrary strings & adversarial RSS/CDATA payloads
+    const gdacsXmlArb = fc.oneof(
+      fc.string({ maxLength: 500 }),
+      fc
+        .tuple(
+          fc.constantFrom("<item>", '<item id="1">', '<item rdf:about="x" type="y">'),
+          fc.string({ maxLength: 120 }),
+          fc.constantFrom("EQ", "FL", "TC", ""),
+          fc.constantFrom("Green", "Orange", "Red", "Other"),
+          fc.string({ maxLength: 120 }),
+        )
+        .map(
+          ([openItem, title, evType, level, extra]) =>
+            `<rss><channel>${openItem}<title><![CDATA[${title}]]></title><gdacs:eventtype>${evType}</gdacs:eventtype><gdacs:alertlevel>${level}</gdacs:alertlevel>${extra}</item></channel></rss>`,
+        ),
+    );
+
+    fc.assert(
+      fc.property(gdacsXmlArb, (xml) => {
+        try {
+          const events = parseGdacsRssXml(xml);
+          expect(Array.isArray(events)).toBe(true);
+          expect(events.length).toBeLessThanOrEqual(250);
+          for (const ev of events) {
+            expect(["Green", "Orange", "Red"]).toContain(ev.alertLevel);
+            expect(ev.title.length).toBeLessThanOrEqual(200);
+            if (ev.lat !== null) {
+              expect(ev.lat).toBeGreaterThanOrEqual(-90);
+              expect(ev.lat).toBeLessThanOrEqual(90);
+            }
+            if (ev.lon !== null) {
+              expect(ev.lon).toBeGreaterThanOrEqual(-180);
+              expect(ev.lon).toBeLessThanOrEqual(180);
+            }
+          }
+        } catch (err) {
+          expect(err).toBeInstanceOf(UpstreamError);
+          expect(["GDACS_BAD_XML", "GDACS_BAD_SCHEMA"]).toContain((err as UpstreamError).code);
+        }
+      }),
+      { numRuns: 250 },
+    );
+
+    // Pathological unclosed CDATA markers and >1000 items remain bounded and linear-time
+    const unclosedCdataStart = performance.now();
+    const unclosedXml = `<rss><channel><item><title>${"<![CDATA[".repeat(5000)}Storm</title><gdacs:eventtype>TC</gdacs:eventtype></item></channel></rss>`;
+    const unclosedParsed = parseGdacsRssXml(unclosedXml);
+    expect(unclosedParsed.length).toBe(1);
+    expect(performance.now() - unclosedCdataStart).toBeLessThan(200);
+
+    // 2. parseFaaNasXml: arbitrary strings, delay tags, and prototype pollution keys
+    const faaXmlArb = fc.oneof(
+      fc.string({ maxLength: 400 }),
+      fc
+        .tuple(
+          fc.constantFrom(
+            "Airport Closures",
+            "Ground Stop Programs",
+            "Ground Delay Programs",
+            "Arrival/Departure Delay Info",
+            "Other",
+          ),
+          fc.constantFrom(
+            "JFK",
+            "LAX",
+            "__proto__",
+            "constructor",
+            "prototype",
+            "toString",
+            "BAD!",
+            "12345",
+          ),
+          fc.string({ maxLength: 240 }),
+        )
+        .map(
+          ([delayName, arpt, reason]) =>
+            `<AIRPORT_STATUS_INFORMATION><Delay_type><Name>${delayName}</Name><Airport><ARPT>${arpt}</ARPT><Reason>${reason}</Reason></Airport><Program><ARPT>${arpt}</ARPT><Reason>${reason}</Reason></Program><Ground_Delay><ARPT>${arpt}</ARPT><Reason>${reason}</Reason></Ground_Delay><Delay><ARPT>${arpt}</ARPT><Reason>${reason}</Reason></Delay></Delay_type></AIRPORT_STATUS_INFORMATION>`,
+        ),
+    );
+
+    fc.assert(
+      fc.property(faaXmlArb, (xml) => {
+        try {
+          const map = parseFaaNasXml(xml);
+          expect(Object.getPrototypeOf(map)).toBeNull();
+          for (const [key, list] of Object.entries(map)) {
+            expect(key).toMatch(/^[A-Z0-9]{3,4}$/);
+            expect(Array.isArray(list)).toBe(true);
+            for (const item of list) {
+              if (item.reason !== null) {
+                expect(item.reason.length).toBeLessThanOrEqual(180);
+              }
+            }
+          }
+        } catch (err) {
+          expect(err).toBeInstanceOf(UpstreamError);
+          expect((err as UpstreamError).code).toBe("FAA_NAS_BAD_XML");
+        }
+      }),
+      { numRuns: 250 },
+    );
+
+    // 3. stripHtmlSnippet: arbitrary HTML/entity payloads and pathological unclosed tags
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.string({ maxLength: 600 }),
+          fc.constant("<".repeat(12_000)),
+          fc.constant("<p>Safe &amp;lt;script&amp;gt; &pound;50 &nbsp; &ndash; text</p>".repeat(50)),
+        ),
+        fc.integer({ min: 10, max: 300 }),
+        (html, maxLen) => {
+          const out = stripHtmlSnippet(html, maxLen);
+          if (out !== null) {
+            expect(out.length).toBeGreaterThan(0);
+            expect(out.length).toBeLessThanOrEqual(maxLen);
+            expect(out).not.toMatch(/\s{2,}/);
+          }
+        },
+      ),
+      { numRuns: 300 },
     );
   });
 });

@@ -14,6 +14,11 @@ export interface SiteWindowDeps {
   nowMs?: () => number;
 }
 
+function formatTenths(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return (rounded === 0 ? 0 : rounded).toFixed(1);
+}
+
 export function createSiteWindowHandler(deps: SiteWindowDeps = {}) {
   const cache = deps.cache ?? isolateCache;
   const fetchImpl = deps.fetchImpl ?? fetch;
@@ -55,14 +60,14 @@ export function createSiteWindowHandler(deps: SiteWindowDeps = {}) {
     const site = parsed.value;
     c.set(
       "query_target",
-      site.iata ? `iata:${site.iata}` : `coords:${site.lat.toFixed(1)},${site.lon.toFixed(1)}`,
+      site.iata ? `iata:${site.iata}` : `coords:${formatTenths(site.lat)},${formatTenths(site.lon)}`,
     );
     const waitUntil = createWaitUntil(c);
 
     try {
       const [powerRes, metRes] = await Promise.all([
         fetchNasaPowerClimatology(site.lat, site.lon, cache, fetchImpl, waitUntil),
-        fetchMetNorwayForecast(site.lat, site.lon, cache, fetchImpl, waitUntil),
+        fetchMetNorwayForecast(site.lat, site.lon, cache, fetchImpl, waitUntil, nowMs),
       ]);
 
       const cacheStatus: CacheStatus =

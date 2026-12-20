@@ -24,11 +24,16 @@ function parseOptionalNumber(
   if (raw.length > 32) {
     return { ok: false, error: "Numeric query parameter too long." };
   }
-  const num = Number(raw);
+  const trimmed = raw.trim();
+  const decimalPattern = min < 0 ? /^-?\d+(?:\.\d+)?$/ : /^\d+(?:\.\d+)?$/;
+  if (!decimalPattern.test(trimmed)) {
+    return { ok: false, error: `Expected a finite decimal number between ${min} and ${max}.` };
+  }
+  const num = Number(trimmed);
   if (!Number.isFinite(num) || Number.isNaN(num) || num < min || num > max) {
     return { ok: false, error: `Expected a finite number between ${min} and ${max}.` };
   }
-  return { ok: true, value: num };
+  return { ok: true, value: num === 0 ? 0 : num };
 }
 
 export function createPerpsScreenerHandler(deps: PerpsScreenerDeps = {}) {

@@ -1,12 +1,53 @@
 import {
-  type BoundedTtlCache,
+  BoundedTtlCache,
   TTL_MS,
   isolateCache,
   referenceCache,
   withTwoTierCache,
 } from "../../../lib/cache";
 import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
-import { toFiniteNumber } from "../../../lib/numbers";
+import { roundTo, toFiniteNumber } from "../../../lib/numbers";
+import { haversineKm } from "../geoMath";
+
+const NEGATIVE_CENSUS_CACHE_MAX_ENTRIES = 256;
+const NEGATIVE_CENSUS_TTL_MS = 10 * 60_000;
+const USGS_RADIUS_BUCKETS_KM = [25, 50, 100, 150, 200, 300, 400, 500] as const;
+
+const defaultCensusNegativeCache = new BoundedTtlCache(NEGATIVE_CENSUS_CACHE_MAX_ENTRIES);
+const scopedCensusNegativeCaches = new WeakMap<BoundedTtlCache, BoundedTtlCache>();
+
+function resolveCensusNegativeCache(
+  primaryCache: BoundedTtlCache,
+  explicitNegativeCache?: BoundedTtlCache,
+): BoundedTtlCache {
+  if (explicitNegativeCache) return explicitNegativeCache;
+  if (primaryCache === isolateCache) return defaultCensusNegativeCache;
+  let scoped = scopedCensusNegativeCaches.get(primaryCache);
+  if (!scoped) {
+    scoped = new BoundedTtlCache(NEGATIVE_CENSUS_CACHE_MAX_ENTRIES);
+    scopedCensusNegativeCaches.set(primaryCache, scoped);
+  }
+  return scoped;
+}
+
+export function clearGeoHazardsNegativeCache(): void {
+  defaultCensusNegativeCache.clear();
+}
+
+function normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
+function formatCoord(value: number, decimals: number): string {
+  return normalizeZero(roundTo(value, decimals)).toFixed(decimals);
+}
+
+function bucketUsgsRadiusKm(radiusKm: number): number {
+  for (const bucket of USGS_RADIUS_BUCKETS_KM) {
+    if (radiusKm <= bucket) return bucket;
+  }
+  return 500;
+}
 
 export interface CensusGeocodeMatch {
   lat: number;
@@ -56,16 +97,23 @@ export async function fetchCensusGeocode(
   address: string,
   cache: BoundedTtlCache = isolateCache,
   fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
+  waitUntil?: (promise: Promise<unknown>) => void,
+  negativeCache?: BoundedTtlCache,
 ): Promise<
   | { status: "not_found"; cacheHit: boolean }
   | { status: "ok"; data: CensusGeocodeMatch; cacheHit: boolean }
 > {
   const normKey = address.trim().toLowerCase().replace(/\s+/g, " ");
+  const key = `world:census:geo:${normKey}`;
+  const negCache = resolveCensusNegativeCache(cache, negativeCache);
+  if (!cache.get(key).hit && negCache.get<true>(key).hit) {
+    return { status: "not_found", cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<
     { status: "not_found" } | { status: "ok"; data: CensusGeocodeMatch }
   >({
-    key: `world:census:geo:${normKey}`,
+    key,
     ttlMs: TTL_MS.GEO_CENSUS_GEOCODE,
     cache,
     waitUntil,
@@ -114,8 +162,8 @@ export async function fetchCensusGeocode(
       return {
         status: "ok",
         data: {
-          lat: Math.round(lat * 100_000) / 100_000,
-          lon: Math.round(lon * 100_000) / 100_000,
+          lat: normalizeZero(Math.round(lat * 100_000) / 100_000),
+          lon: normalizeZero(Math.round(lon * 100_000) / 100_000),
           matchedAddress:
             typeof first.matchedAddress === "string" ? first.matchedAddress : address.trim(),
           zip,
@@ -126,9 +174,20 @@ export async function fetchCensusGeocode(
   });
 
   if (value.status === "not_found") {
+    negCache.set(key, true, NEGATIVE_CENSUS_TTL_MS);
     return { status: "not_found", cacheHit };
   }
+  negCache.delete(key);
   return { status: "ok", data: value.data, cacheHit };
+}
+
+interface SlimUsgsQuake {
+  mag: number;
+  place: string | null;
+  timeUtc: string | null;
+  depthKm: number | null;
+  lat: number | null;
+  lon: number | null;
 }
 
 export async function fetchUsgsQuakes(
@@ -140,19 +199,20 @@ export async function fetchUsgsQuakes(
   fetchImpl: typeof fetch = fetch,
   waitUntil?: (promise: Promise<unknown>) => void
 ): Promise<{ data: UsgsQuakeSummary; cacheHit: boolean }> {
-  const latKey = lat.toFixed(2);
-  const lonKey = lon.toFixed(2);
+  const latKey = formatCoord(lat, 2);
+  const lonKey = formatCoord(lon, 2);
+  const bucketRadiusKm = bucketUsgsRadiusKm(radiusKm);
   const startDate = new Date(nowMs - 30 * 86_400_000).toISOString().slice(0, 10);
 
-  const { value, cacheHit } = await withTwoTierCache<UsgsQuakeSummary>({
-    key: `world:usgs:${latKey}:${lonKey}:${radiusKm}:${startDate}`,
+  const { value: quakes, cacheHit } = await withTwoTierCache<SlimUsgsQuake[]>({
+    key: `world:usgs:v2:${latKey}:${lonKey}:${bucketRadiusKm}:${startDate}`,
     ttlMs: TTL_MS.GEO_USGS_QUAKE,
     cache,
     waitUntil,
     fetcher: async () => {
       const url =
         `https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson` +
-        `&latitude=${latKey}&longitude=${lonKey}&maxradiuskm=${radiusKm}` +
+        `&latitude=${latKey}&longitude=${lonKey}&maxradiuskm=${bucketRadiusKm}` +
         `&starttime=${startDate}&minmagnitude=2.5&orderby=magnitude&limit=250`;
 
       const res = await fetchJsonWithTimeout<{
@@ -171,52 +231,81 @@ export async function fetchUsgsQuakes(
         throw new UpstreamError("USGS", "USGS_BAD_SCHEMA", "Invalid USGS GeoJSON payload");
       }
 
-      let countM25Plus = 0;
-      let countM45Plus = 0;
-      let maxMagnitude: number | null = null;
-      let strongest: UsgsQuakeSummary["strongest"] = null;
-
+      const parsedQuakes: SlimUsgsQuake[] = [];
       for (const feat of res.data.features) {
         const mag = toFiniteNumber(feat?.properties?.mag);
         if (mag === null) continue;
-        if (mag >= 2.5) countM25Plus += 1;
-        if (mag >= 4.5) countM45Plus += 1;
 
         const coords = Array.isArray(feat?.geometry?.coordinates) ? feat.geometry.coordinates : [];
         const qLon = toFiniteNumber(coords[0]);
         const qLat = toFiniteNumber(coords[1]);
         const depthKm = toFiniteNumber(coords[2]);
         const timeMs = toFiniteNumber(feat?.properties?.time);
+        const safeTimeUtc =
+          timeMs !== null && Math.abs(timeMs) <= 8.64e15
+            ? new Date(timeMs).toISOString()
+            : null;
 
-        if (maxMagnitude === null || mag > maxMagnitude) {
-          maxMagnitude = Math.round(mag * 100) / 100;
-          if (qLat !== null && qLon !== null) {
-            const safeTimeUtc =
-              timeMs !== null && Math.abs(timeMs) <= 8.64e15
-                ? new Date(timeMs).toISOString()
-                : null;
-            strongest = {
-              magnitude: Math.round(mag * 100) / 100,
-              place: typeof feat?.properties?.place === "string" ? feat.properties.place : null,
-              timeUtc: safeTimeUtc,
-              depthKm: depthKm !== null ? Math.round(depthKm * 10) / 10 : null,
-              lat: qLat,
-              lon: qLon,
-            };
-          }
-        }
+        parsedQuakes.push({
+          mag,
+          place: typeof feat?.properties?.place === "string" ? feat.properties.place : null,
+          timeUtc: safeTimeUtc,
+          depthKm: depthKm !== null ? Math.round(depthKm * 10) / 10 : null,
+          lat: qLat,
+          lon: qLon,
+        });
       }
 
-      return {
-        countM25Plus,
-        countM45Plus,
-        maxMagnitude,
-        strongest,
-      };
+      return parsedQuakes;
     },
   });
 
-  return { data: value, cacheHit };
+  const centerLat = Number(latKey);
+  const centerLon = Number(lonKey);
+  const shouldFilterRadius = radiusKm < bucketRadiusKm;
+
+  let countM25Plus = 0;
+  let countM45Plus = 0;
+  let maxMagnitude: number | null = null;
+  let strongest: UsgsQuakeSummary["strongest"] = null;
+
+  for (const q of quakes) {
+    if (
+      shouldFilterRadius &&
+      q.lat !== null &&
+      q.lon !== null &&
+      haversineKm(centerLat, centerLon, q.lat, q.lon) > radiusKm
+    ) {
+      continue;
+    }
+
+    if (q.mag >= 2.5) countM25Plus += 1;
+    if (q.mag >= 4.5) countM45Plus += 1;
+
+    if (maxMagnitude === null || q.mag > maxMagnitude) {
+      maxMagnitude = Math.round(q.mag * 100) / 100;
+      if (q.lat !== null && q.lon !== null) {
+        strongest = {
+          magnitude: Math.round(q.mag * 100) / 100,
+          place: q.place,
+          timeUtc: q.timeUtc,
+          depthKm: q.depthKm,
+          lat: q.lat,
+          lon: q.lon,
+        };
+      }
+    }
+  }
+
+  return {
+    data: {
+      countM25Plus,
+      countM45Plus,
+      maxMagnitude,
+      strongest,
+    },
+    cacheHit,
+  };
 }
 
 function extractEonetCoords(geom: Record<string, unknown>): { lat: number; lon: number } | null {
@@ -300,9 +389,16 @@ export async function fetchNasaEonetOpenEvents(
           title: typeof ev.title === "string" ? ev.title.slice(0, 160) : "Natural Event",
           category,
           dateUtc: typeof latestGeom.date === "string" ? latestGeom.date : null,
-          lat: Math.round(pt.lat * 10_000) / 10_000,
-          lon: Math.round(pt.lon * 10_000) / 10_000,
+          lat: normalizeZero(Math.round(pt.lat * 10_000) / 10_000),
+          lon: normalizeZero(Math.round(pt.lon * 10_000) / 10_000),
         });
+      }
+      if (res.data.events.length > 0 && slimmed.length === 0) {
+        throw new UpstreamError(
+          "NASA_EONET",
+          "EONET_BAD_SCHEMA",
+          "NASA EONET returned events but zero valid records parsed",
+        );
       }
       return slimmed;
     },

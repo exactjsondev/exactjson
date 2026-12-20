@@ -15,7 +15,7 @@ import type {
 const MAX_SLIPPAGE_THRESHOLD_BPS = 100;
 const WIDE_SPREAD_THRESHOLD_BPS = 25;
 
-function roundPriceUsd(value: number, standardDecimals: number = 8): number {
+export function roundPriceUsd(value: number, standardDecimals: number = 8): number {
   if (!Number.isFinite(value) || value === 0) return 0;
   if (Math.abs(value) >= 1e-4) {
     return roundTo(value, standardDecimals);
@@ -330,7 +330,7 @@ export function computePerpsQuoteCheck(
       },
     },
     summary: {
-      executable: anyExecutable,
+      executable: allExecutable,
       liquidity_grade: liquidityGrade,
       max_size_under_100bps_usd: maxSizeUnder100BpsUsd,
       capped_by_visible_book: cappedByVisibleBook,

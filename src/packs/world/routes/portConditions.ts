@@ -15,12 +15,19 @@ import {
 
 export interface PortConditionsDeps {
   cache?: BoundedTtlCache;
+  negativeCache?: BoundedTtlCache;
   fetchImpl?: typeof fetch;
   nowMs?: () => number;
 }
 
+function formatTenths(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return (rounded === 0 ? 0 : rounded).toFixed(1);
+}
+
 export function createPortConditionsHandler(deps: PortConditionsDeps = {}) {
   const cache = deps.cache ?? isolateCache;
+  const negCache = deps.negativeCache;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const nowProvider = deps.nowMs ?? (() => Date.now());
 
@@ -52,7 +59,9 @@ export function createPortConditionsHandler(deps: PortConditionsDeps = {}) {
 
     c.set(
       "query_target",
-      input.port ? input.port.locode : `coords:${input.lat.toFixed(1)},${input.lon.toFixed(1)}`,
+      input.port
+        ? input.port.locode
+        : `coords:${formatTenths(input.lat)},${formatTenths(input.lon)}`,
     );
     const waitUntil = createWaitUntil(c);
     const nowMs = nowProvider();
@@ -62,7 +71,10 @@ export function createPortConditionsHandler(deps: PortConditionsDeps = {}) {
       const buoyId = input.port?.noaaNdbcBuoyId ?? null;
 
       const [marineRes, tideSettled, buoySettled] = await Promise.all([
-        fetchMetMarineConditions(input.lat, input.lon, nowMs, cache, fetchImpl, waitUntil),
+        fetchMetMarineConditions(input.lat, input.lon, nowMs, cache, fetchImpl, waitUntil, {
+          negativeCache: negCache,
+          useNegativeCache: input.mode === "coords",
+        }),
         coopsId
           ? fetchNoaaCoopsWaterLevel(coopsId, cache, fetchImpl, waitUntil).catch(() => null)
           : Promise.resolve(null),

@@ -219,10 +219,67 @@ describe("US macro liquidity & Treasury pulse", () => {
     const body = (await ok.json()) as {
       metadata: { sources: string[]; missing_sources: string[] };
       on_rrp: unknown;
+      liquidity_impulse: {
+        tga_liquidity_effect_usd: number | null;
+        rrp_liquidity_effect_usd: number | null;
+        combined_net_impulse_usd: number | null;
+        regime: string | null;
+      };
     };
     expect(body.metadata.sources.length).toBe(4);
     expect(body.metadata.missing_sources).toEqual(["nyfed_rrp"]);
     expect(body.on_rrp).toBeNull();
+    expect(body.liquidity_impulse.tga_liquidity_effect_usd).toBe(50_000_000_000);
+    expect(body.liquidity_impulse.rrp_liquidity_effect_usd).toBeNull();
+    expect(body.liquidity_impulse.combined_net_impulse_usd).toBeNull();
+    expect(body.liquidity_impulse.regime).toBeNull();
+
+    // Missing both TGA and ON RRP (3/5 feeds up) leaves combined impulse and regime null instead of NEUTRAL
+    const noImpulse = computeMacroLiquidity({
+      debt: parseTreasuryDebt(SAMPLE_DEBT),
+      sofr: parseNyFedRates(SAMPLE_SOFR),
+      effr: parseNyFedRates(SAMPLE_EFFR),
+      lookbackObs: 5,
+      sources: ["treasury_debt", "nyfed_sofr", "nyfed_effr"],
+      missingSources: ["treasury_tga", "nyfed_rrp"],
+    });
+    expect(noImpulse.liquidity_impulse.tga_liquidity_effect_usd).toBeNull();
+    expect(noImpulse.liquidity_impulse.rrp_liquidity_effect_usd).toBeNull();
+    expect(noImpulse.liquidity_impulse.combined_net_impulse_usd).toBeNull();
+    expect(noImpulse.liquidity_impulse.regime).toBeNull();
+
+    // Missing TGA alone with RRP present also leaves combined impulse and regime null
+    const rrpOnly = computeMacroLiquidity({
+      debt: parseTreasuryDebt(SAMPLE_DEBT),
+      rrp: parseNyFedRrp(SAMPLE_RRP),
+      sofr: parseNyFedRates(SAMPLE_SOFR),
+      effr: parseNyFedRates(SAMPLE_EFFR),
+      lookbackObs: 5,
+      sources: ["treasury_debt", "nyfed_rrp", "nyfed_sofr", "nyfed_effr"],
+      missingSources: ["treasury_tga"],
+    });
+    expect(rrpOnly.liquidity_impulse.rrp_liquidity_effect_usd).toBe(30_000_000_000);
+    expect(rrpOnly.liquidity_impulse.tga_liquidity_effect_usd).toBeNull();
+    expect(rrpOnly.liquidity_impulse.combined_net_impulse_usd).toBeNull();
+    expect(rrpOnly.liquidity_impulse.regime).toBeNull();
+
+    // Both TGA and RRP present with small net delta reports NEUTRAL
+    const neutralImpulse = computeMacroLiquidity({
+      tga: [
+        { recordDate: "2026-11-20", closingBalanceUsd: 750_000_000_000 },
+        { recordDate: "2026-11-19", closingBalanceUsd: 752_000_000_000 },
+      ],
+      rrp: [
+        { operationDate: "2026-11-20", acceptedUsd: 120_000_000_000, awardRatePct: 4.25, counterpartiesAccepted: 40 },
+        { operationDate: "2026-11-19", acceptedUsd: 121_000_000_000, awardRatePct: 4.25, counterpartiesAccepted: 40 },
+      ],
+      sofr: parseNyFedRates(SAMPLE_SOFR),
+      lookbackObs: 5,
+      sources: ["treasury_tga", "nyfed_rrp", "nyfed_sofr"],
+      missingSources: ["treasury_debt", "nyfed_effr"],
+    });
+    expect(neutralImpulse.liquidity_impulse.combined_net_impulse_usd).toBe(3_000_000_000);
+    expect(neutralImpulse.liquidity_impulse.regime).toBe("NEUTRAL");
 
     // Only 2 feeds succeed -> 502 unsettled
     const failingApp = new Hono<AppBindings>();

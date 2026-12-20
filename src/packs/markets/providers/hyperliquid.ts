@@ -134,6 +134,13 @@ export function indexMetaAndAssetCtxs(raw: unknown): Map<string, HyperliquidAsse
   const map = new Map<string, HyperliquidAssetEntry>();
   const universe = metaObj.universe as RawUniverseItem[];
   const contexts = ctxList as RawAssetCtx[];
+  if (universe.length > 0 && contexts.length === 0) {
+    throw new UpstreamError(
+      "HYPERLIQUID",
+      "HYPERLIQUID_EMPTY_META",
+      "Hyperliquid metaAndAssetCtxs returned empty asset contexts",
+    );
+  }
   const len = Math.min(universe.length, contexts.length);
 
   for (let i = 0; i < len; i++) {
@@ -173,6 +180,14 @@ export function indexMetaAndAssetCtxs(raw: unknown): Map<string, HyperliquidAsse
     map.set(item.name.toLowerCase(), entry);
   }
 
+  if (map.size === 0) {
+    throw new UpstreamError(
+      "HYPERLIQUID",
+      "HYPERLIQUID_EMPTY_META",
+      "Hyperliquid metaAndAssetCtxs contained zero valid active markets",
+    );
+  }
+
   return map;
 }
 
@@ -207,11 +222,26 @@ export function parseL2Book(canonicalCoin: string, raw: unknown): HyperliquidL2B
       "Missing orderbook levels in Hyperliquid l2Book response",
     );
   }
+  const rawBids = obj.levels[0];
+  const rawAsks = obj.levels[1];
+  const bids = parseBookSide(rawBids);
+  const asks = parseBookSide(rawAsks);
+  if (
+    (bids.length === 0 && asks.length === 0) ||
+    (rawBids.length > 0 && bids.length === 0) ||
+    (rawAsks.length > 0 && asks.length === 0)
+  ) {
+    throw new UpstreamError(
+      "HYPERLIQUID",
+      "HYPERLIQUID_EMPTY_BOOK",
+      `Hyperliquid l2Book for '${canonicalCoin}' contained zero valid orderbook levels`,
+    );
+  }
   return {
     coin: typeof obj.coin === "string" ? obj.coin : canonicalCoin,
     time: toFiniteNumber(obj.time),
-    bids: parseBookSide(obj.levels[0]),
-    asks: parseBookSide(obj.levels[1]),
+    bids,
+    asks,
   };
 }
 
@@ -230,7 +260,7 @@ export async function fetchHyperliquidMetaMap(
     cache,
     waitUntil,
     serializeEdge: (map) => Array.from(map.entries()),
-    deserializeEdge: (raw) => (Array.isArray(raw) ? new Map(raw) : null),
+    deserializeEdge: (raw) => (Array.isArray(raw) && raw.length > 0 ? new Map(raw) : null),
     fetcher: async () => {
       const data = await fetchHyperliquidInfo({ type: "metaAndAssetCtxs" }, fetchImpl, sleepImpl);
       return indexMetaAndAssetCtxs(data);
@@ -253,6 +283,14 @@ export async function fetchHyperliquidL2Book(
     ttlMs: TTL_MS.HYPERLIQUID_SNAPSHOT,
     cache,
     waitUntil,
+    deserializeEdge: (raw) =>
+      raw &&
+      typeof raw === "object" &&
+      Array.isArray(raw.bids) &&
+      Array.isArray(raw.asks) &&
+      (raw.bids.length > 0 || raw.asks.length > 0)
+        ? raw
+        : null,
     fetcher: async () => {
       const data = await fetchHyperliquidInfo(
         { type: "l2Book", coin: canonicalCoin },

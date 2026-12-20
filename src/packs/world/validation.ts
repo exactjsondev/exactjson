@@ -258,6 +258,14 @@ export function parseGeoHazardInput(params: {
     };
   }
 
+  if (zip !== null) {
+    return {
+      ok: false,
+      error:
+        "Query parameter 'zip' cannot be combined with 'address' (US ZIP is derived automatically from the geocoded address).",
+    };
+  }
+
   const address = params.address!.trim();
   if (address.length < 5 || address.length > 200 || /[\r\n<>]/.test(address)) {
     return {

@@ -16,13 +16,25 @@ import { parseAirportInput } from "../validation";
 export interface AirportDelaysDeps {
   cache?: BoundedTtlCache;
   referenceCache?: BoundedTtlCache;
+  negativeCache?: BoundedTtlCache;
   fetchImpl?: typeof fetch;
   nowMs?: () => number;
+}
+
+function isTransientFaaError(err: unknown): boolean {
+  return (
+    err instanceof UpstreamError &&
+    (err.code === "FAA_NAS_TIMEOUT" ||
+      err.code === "FAA_NAS_5XX" ||
+      err.code === "FAA_NAS_NETWORK_ERROR" ||
+      err.code === "UPSTREAM_BUDGET_TIMEOUT")
+  );
 }
 
 export function createAirportDelaysHandler(deps: AirportDelaysDeps = {}) {
   const cache = deps.cache ?? isolateCache;
   const refCache = deps.referenceCache ?? deps.cache ?? referenceCache;
+  const negCache = deps.negativeCache;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const nowProvider = deps.nowMs ?? (() => Date.now());
 
@@ -53,16 +65,27 @@ export function createAirportDelaysHandler(deps: AirportDelaysDeps = {}) {
     try {
       const shouldQueryFaa = target.isUsFaa && Boolean(target.faaCode);
       const [metarRes, tafRes, sigmetRes, faaRes] = await Promise.all([
-        fetchAirportMetar(target.icao, cache, fetchImpl, waitUntil),
-        fetchAirportTaf(target.icao, cache, fetchImpl, waitUntil),
+        fetchAirportMetar(target.icao, cache, fetchImpl, waitUntil, negCache),
+        fetchAirportTaf(target.icao, cache, fetchImpl, waitUntil, negCache),
         fetchActiveSigmets(refCache, fetchImpl, waitUntil),
         shouldQueryFaa
-          ? fetchFaaNasMap(refCache, fetchImpl, waitUntil).catch(() => null)
+          ? fetchFaaNasMap(refCache, fetchImpl, waitUntil).catch((err: unknown) => {
+              if (isTransientFaaError(err)) {
+                return null;
+              }
+              throw err;
+            })
           : Promise.resolve(undefined),
       ]);
 
       if (metarRes.metar === null && tafRes.taf === null) {
-        c.set("cache_status", "MISS");
+        const notFoundCacheStatus: CacheStatus =
+          metarRes.cacheHit && tafRes.cacheHit
+            ? "HIT"
+            : metarRes.cacheHit || tafRes.cacheHit
+              ? "PARTIAL"
+              : "MISS";
+        c.set("cache_status", notFoundCacheStatus);
         c.set("upstream_error", "AIRPORT_NOT_FOUND");
         return c.json(
           {
@@ -74,7 +97,11 @@ export function createAirportDelaysHandler(deps: AirportDelaysDeps = {}) {
       }
 
       const hits = [metarRes.cacheHit, tafRes.cacheHit, sigmetRes.cacheHit];
-      let faaStatus: FaaSourceStatus = target.isUsFaa ? "fallback_metar_only" : "not_applicable_non_us";
+      let faaStatus: FaaSourceStatus = !target.isUsFaa
+        ? "not_applicable_non_us"
+        : target.faaCode
+          ? "fallback_metar_only"
+          : "not_applicable_unmapped_us_icao";
       let faaDisruptions: FaaAirportDisruption[] = [];
 
       if (shouldQueryFaa && target.faaCode) {

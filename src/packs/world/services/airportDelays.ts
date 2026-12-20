@@ -12,7 +12,11 @@ import {
 } from "../providers/aviation";
 
 export type DelayRiskTier = "NORMAL" | "MODERATE" | "HIGH" | "SEVERE";
-export type FaaSourceStatus = "live" | "fallback_metar_only" | "not_applicable_non_us";
+export type FaaSourceStatus =
+  | "live"
+  | "fallback_metar_only"
+  | "not_applicable_non_us"
+  | "not_applicable_unmapped_us_icao";
 export type ForecastTrend6h = "IMPROVING" | "STABLE" | "DETERIORATING" | "UNKNOWN";
 
 const SEVERE_WX_TOKEN_RE =
@@ -366,6 +370,10 @@ export function computeAirportDelays(
     flags.push("TAF_LOW_LEVEL_WIND_SHEAR");
   }
 
+  if (faaStatus === "fallback_metar_only") {
+    score = Math.max(score, 20);
+  }
+
   const delayRiskScore = Math.max(0, Math.min(100, Math.round(score)));
   let delayRiskTier: DelayRiskTier;
   if ((hasClosure && !isGaOnlyClosure) || hasGroundStop || delayRiskScore >= 80) {
@@ -418,10 +426,18 @@ export function computeAirportDelays(
     forecast_taf: forecastTaf,
     faa_nas: {
       source_status: faaStatus,
-      ground_stop: faaStatus === "fallback_metar_only" ? null : hasGroundStop,
+      ground_stop:
+        faaStatus === "fallback_metar_only" || faaStatus === "not_applicable_unmapped_us_icao"
+          ? null
+          : hasGroundStop,
       airport_closed:
-        faaStatus === "fallback_metar_only" ? null : hasClosure && !isGaOnlyClosure,
-      ground_delay_program: faaStatus === "fallback_metar_only" ? null : hasGdp,
+        faaStatus === "fallback_metar_only" || faaStatus === "not_applicable_unmapped_us_icao"
+          ? null
+          : hasClosure && !isGaOnlyClosure,
+      ground_delay_program:
+        faaStatus === "fallback_metar_only" || faaStatus === "not_applicable_unmapped_us_icao"
+          ? null
+          : hasGdp,
       disruptions: faaDisruptions.map((d) => ({
         category: d.category,
         reason: d.reason,

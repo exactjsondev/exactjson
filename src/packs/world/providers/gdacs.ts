@@ -20,6 +20,56 @@ export interface SlimGdacsEvent {
   pubDate: string | null;
 }
 
+const MAX_GDACS_ITEM_ITERATIONS = 1000;
+
+function stripCdataSections(raw: string): string {
+  if (!raw.includes("<![CDATA[")) return raw;
+  let out = "";
+  let cursor = 0;
+  while (cursor < raw.length) {
+    const start = raw.indexOf("<![CDATA[", cursor);
+    if (start === -1) {
+      out += raw.slice(cursor);
+      break;
+    }
+    out += raw.slice(cursor, start);
+    const contentStart = start + 9;
+    const end = raw.indexOf("]]>", contentStart);
+    if (end === -1) {
+      out += raw.slice(start);
+      break;
+    }
+    out += raw.slice(contentStart, end);
+    cursor = end + 3;
+  }
+  return out;
+}
+
+function findNextItemOpen(
+  xml: string,
+  from: number,
+): { bodyStart: number; selfClosing: boolean } | null {
+  let searchPos = from;
+  while (searchPos < xml.length) {
+    const start = xml.indexOf("<item", searchPos);
+    if (start === -1) return null;
+    const nextChar = xml[start + 5];
+    if (nextChar === ">") {
+      return { bodyStart: start + 6, selfClosing: false };
+    }
+    if (nextChar === " " || nextChar === "\t" || nextChar === "\r" || nextChar === "\n") {
+      const gt = xml.indexOf(">", start + 6);
+      if (gt === -1) return null;
+      return { bodyStart: gt + 1, selfClosing: xml[gt - 1] === "/" };
+    }
+    if (nextChar === "/" && xml[start + 6] === ">") {
+      return { bodyStart: start + 7, selfClosing: true };
+    }
+    searchPos = start + 5;
+  }
+  return null;
+}
+
 function readTagText(itemXml: string, tagName: string): string | null {
   const exactOpen = `<${tagName}>`;
   const attrOpen = `<${tagName} `;
@@ -40,9 +90,7 @@ function readTagText(itemXml: string, tagName: string): string | null {
 
   const end = itemXml.indexOf(close, bodyStart);
   if (end === -1) return null;
-  const decoded = itemXml
-    .slice(bodyStart, end)
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+  const decoded = stripCdataSections(itemXml.slice(bodyStart, end))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
@@ -60,17 +108,25 @@ export function parseGdacsRssXml(xml: string): SlimGdacsEvent[] {
 
   const events: SlimGdacsEvent[] = [];
   let cursor = 0;
-  while (cursor < xml.length) {
-    const start = xml.indexOf("<item>", cursor);
-    if (start === -1) break;
-    const end = xml.indexOf("</item>", start + 6);
+  let itemCount = 0;
+  let nonCurrentCount = 0;
+  while (cursor < xml.length && itemCount < MAX_GDACS_ITEM_ITERATIONS) {
+    const open = findNextItemOpen(xml, cursor);
+    if (!open) break;
+    itemCount += 1;
+    if (open.selfClosing) {
+      cursor = open.bodyStart;
+      continue;
+    }
+    const end = xml.indexOf("</item>", open.bodyStart);
     if (end === -1) break;
 
-    const item = xml.slice(start + 6, end);
+    const item = xml.slice(open.bodyStart, end);
     cursor = end + 7;
 
     const isCurrent = readTagText(item, "gdacs:iscurrent");
     if (isCurrent && isCurrent.toLowerCase() === "false") {
+      nonCurrentCount += 1;
       continue;
     }
 
@@ -114,6 +170,14 @@ export function parseGdacsRssXml(xml: string): SlimGdacsEvent[] {
     });
 
     if (events.length >= 250) break;
+  }
+
+  if (itemCount > nonCurrentCount && events.length === 0) {
+    throw new UpstreamError(
+      "GDACS",
+      "GDACS_BAD_SCHEMA",
+      "GDACS RSS feed contained items but zero valid events parsed",
+    );
   }
 
   return events;

@@ -1,6 +1,6 @@
 import { type BoundedTtlCache, TTL_MS, isolateCache, withTwoTierCache } from "../../../lib/cache";
 import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
-import { toFiniteNumber } from "../../../lib/numbers";
+import { roundTo, toFiniteNumber } from "../../../lib/numbers";
 
 export interface MetNorwayStep {
   timeUtc: string;
@@ -13,19 +13,35 @@ export interface MetNorwayStep {
   precipMm: number;
 }
 
+function formatCoord(value: number, decimals: number): string {
+  const rounded = roundTo(value, decimals);
+  return (rounded === 0 ? 0 : rounded).toFixed(decimals);
+}
+
+function hasStepOverlapping24h(steps: readonly MetNorwayStep[], nowMs: number): boolean {
+  const horizon24hMs = nowMs + 24 * 3_600_000;
+  for (const st of steps) {
+    if (st.timeMs + st.stepHours * 3_600_000 > nowMs && st.timeMs < horizon24hMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function fetchMetNorwayForecast(
   lat: number,
   lon: number,
   cache: BoundedTtlCache = isolateCache,
   fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
+  waitUntil?: (promise: Promise<unknown>) => void,
+  nowMs: number = Date.now(),
 ): Promise<{ steps: MetNorwayStep[]; cacheHit: boolean }> {
-  // MET Norway Locationforecast 2.0 ToS recommends <= 4 decimal places for cache friendliness
-  const latKey = lat.toFixed(4);
-  const lonKey = lon.toFixed(4);
+  // MET Norway Locationforecast 2.0 ToS recommends <= 4 decimals; 2 decimals (~1.1 km) aligns with model grid resolution
+  const latKey = formatCoord(lat, 2);
+  const lonKey = formatCoord(lon, 2);
 
   const { value, cacheHit } = await withTwoTierCache<MetNorwayStep[]>({
-    key: `world:metno:${latKey}:${lonKey}`,
+    key: `world:metno:v2:${latKey}:${lonKey}`,
     ttlMs: TTL_MS.WORLD_MET_NORWAY,
     cache,
     waitUntil,
@@ -67,7 +83,10 @@ export async function fetchMetNorwayForecast(
         if (!instantDetails) continue;
 
         const windSpeed = toFiniteNumber(instantDetails.wind_speed);
-        if (windSpeed === null || windSpeed < 0) continue;
+        if (windSpeed === null || windSpeed < 0 || windSpeed > 150) continue;
+
+        const rawGust = toFiniteNumber(instantDetails.wind_speed_of_gust);
+        const windGustMs = rawGust !== null && rawGust >= 0 && rawGust <= 150 ? rawGust : null;
 
         const next1 =
           dataObj?.next_1_hours && typeof dataObj.next_1_hours === "object"
@@ -95,8 +114,8 @@ export async function fetchMetNorwayForecast(
           timeMs,
           stepHours,
           tempC: toFiniteNumber(instantDetails.air_temperature),
-          windSpeedMs: windSpeed,
-          windGustMs: toFiniteNumber(instantDetails.wind_speed_of_gust),
+          windSpeedMs: windSpeed === 0 ? 0 : windSpeed,
+          windGustMs: windGustMs === 0 ? 0 : windGustMs,
           cloudPct: toFiniteNumber(instantDetails.cloud_area_fraction),
           precipMm,
         });
@@ -106,9 +125,25 @@ export async function fetchMetNorwayForecast(
       if (steps.length === 0) {
         throw new UpstreamError("MET_NORWAY", "MET_NORWAY_EMPTY", "No valid forecast steps in MET Norway payload");
       }
+      steps.sort((a, b) => a.timeMs - b.timeMs);
+      if (!hasStepOverlapping24h(steps, nowMs)) {
+        throw new UpstreamError(
+          "MET_NORWAY",
+          "MET_NORWAY_STALE",
+          "MET Norway forecast contains no steps overlapping the next 24 hours",
+        );
+      }
       return steps;
     },
   });
+
+  if (!hasStepOverlapping24h(value, nowMs)) {
+    throw new UpstreamError(
+      "MET_NORWAY",
+      "MET_NORWAY_STALE",
+      "MET Norway forecast contains no steps overlapping the next 24 hours",
+    );
+  }
 
   return { steps: value, cacheHit };
 }

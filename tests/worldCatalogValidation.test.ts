@@ -153,6 +153,14 @@ describe("world pack — catalog contract, static IATA/ISO tables, and input val
     expect(parseGeoHazardInput({ iata: "HND", zip: "77507" })).toMatchObject({
       ok: false,
     });
+    expect(
+      parseGeoHazardInput({
+        address: "1600 Pennsylvania Ave NW, Washington, DC 20500",
+        zip: "20500",
+      }),
+    ).toMatchObject({
+      ok: false,
+    });
   });
 
   it("validates destination countries (alpha-2, alpha-3, common names, and domestic GB null FCDO slug)", () => {

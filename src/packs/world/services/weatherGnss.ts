@@ -76,7 +76,12 @@ export function computeWeatherGnss(
   if (swpc.sCurrent >= 3 || swpc.gCurrent >= 4) {
     satcomImpact = "SEVERE";
     risk += 20;
-    flags.push("SOLAR_RADIATION_STORM_S3_PLUS");
+    if (swpc.sCurrent >= 3) {
+      flags.push("SOLAR_RADIATION_STORM_S3_PLUS");
+    }
+    if (swpc.gCurrent >= 4) {
+      flags.push("GEOMAGNETIC_STORM_G4_PLUS");
+    }
   } else if (swpc.sCurrent >= 1 || swpc.rCurrent >= 2 || swpc.gCurrent >= 2) {
     satcomImpact = "ELEVATED";
     risk += 10;

@@ -8,6 +8,7 @@ import type {
   HyperliquidL2Book,
   PerpsSnapshotResponse,
 } from "../../../types";
+import { roundPriceUsd } from "./executionQuoteCheck";
 
 const TOP_LEVELS_COUNT = 5;
 const VISIBLE_L2_LEVELS_COUNT = 20;
@@ -175,7 +176,7 @@ export function computePerpsSnapshot(
 
   const computedMid =
     bestBid !== null && bestAsk !== null && bestBid > 0 && bestAsk > 0
-      ? roundTo((bestBid + bestAsk) / 2, 6)
+      ? roundPriceUsd((bestBid + bestAsk) / 2, 6)
       : null;
 
   const midPrice = ctx.midPx ?? computedMid;

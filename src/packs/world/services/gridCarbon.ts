@@ -124,7 +124,37 @@ export function computeGridCarbon(
   const liveIndexLabel = activeSlot.indexLabel ?? upstream.officialIndexLabel;
 
   const windowSource = futureSlots;
-  const effectiveSlots = Math.min(slotsNeeded, windowSource.length);
+  const n = windowSource.length;
+
+  // Build O(N) prefix sums and slot-contiguity prefix counts so window selection stays linear and never stitches across timestamp gaps
+  const prefixSum = new Float64Array(n + 1);
+  const prefixCount = new Int32Array(n + 1);
+  const gapPrefix = new Int32Array(n);
+  let maxContiguousRun = 1;
+  let currentRun = 1;
+
+  for (let i = 0; i < n; i += 1) {
+    const slot = windowSource[i]!;
+    const ren = slot.renewableSharePct;
+    prefixSum[i + 1] = prefixSum[i]! + (ren !== null ? ren : 0);
+    prefixCount[i + 1] = prefixCount[i]! + (ren !== null ? 1 : 0);
+    if (i > 0) {
+      const prevSlot = windowSource[i - 1]!;
+      if (slot.startMs === prevSlot.endMs) {
+        gapPrefix[i] = gapPrefix[i - 1]!;
+        currentRun += 1;
+        if (currentRun > maxContiguousRun) maxContiguousRun = currentRun;
+      } else {
+        gapPrefix[i] = gapPrefix[i - 1]! + 1;
+        currentRun = 1;
+      }
+    }
+  }
+
+  let effectiveSlots = Math.min(slotsNeeded, n);
+  if (effectiveSlots > maxContiguousRun) {
+    effectiveSlots = maxContiguousRun;
+  }
   const evaluatedDurationHours = roundTo((effectiveSlots * upstream.slotMinutes) / 60, 2);
   if (effectiveSlots < slotsNeeded) {
     flags.push("TRUNCATED_FORECAST_HORIZON");
@@ -133,27 +163,23 @@ export function computeGridCarbon(
   let bestStartIdx = 0;
   let bestMetric = Number.NEGATIVE_INFINITY;
 
-  const maxStart = Math.max(0, windowSource.length - effectiveSlots);
+  const maxStart = Math.max(0, n - effectiveSlots);
   for (let i = 0; i <= maxStart; i += 1) {
-    const slice = windowSource.slice(i, i + effectiveSlots);
-    if (slice.length === 0) continue;
-
-    const vals = slice
-      .map((s) => s.renewableSharePct)
-      .filter((v): v is number => v !== null);
-    if (vals.length === 0) continue;
-    const avgRen = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const endIdx = i + effectiveSlots - 1;
+    if (gapPrefix[endIdx]! - gapPrefix[i]! > 0) continue;
+    const validCount = prefixCount[i + effectiveSlots]! - prefixCount[i]!;
+    if (validCount === 0) continue;
+    const avgRen = (prefixSum[i + effectiveSlots]! - prefixSum[i]!) / validCount;
     if (avgRen > bestMetric) {
       bestMetric = avgRen;
       bestStartIdx = i;
     }
   }
 
-  const optimalSlice = windowSource.slice(bestStartIdx, bestStartIdx + effectiveSlots);
-  const immediateSlice = windowSource.slice(0, effectiveSlots);
-  const optStartMs = optimalSlice[0]?.startMs ?? nowMs;
+  const optStartMs = windowSource[bestStartIdx]?.startMs ?? nowMs;
   const optEndMs =
-    optimalSlice[optimalSlice.length - 1]?.endMs ?? nowMs + evaluatedDurationHours * 3_600_000;
+    windowSource[bestStartIdx + effectiveSlots - 1]?.endMs ??
+    nowMs + evaluatedDurationHours * 3_600_000;
   const delayMinutes = Math.max(0, Math.round((optStartMs - nowMs) / 60_000));
 
   let signalTier: GridCarbonSignalTier = "MODERATE";
@@ -161,13 +187,9 @@ export function computeGridCarbon(
   let gainPctPoints: number | null = null;
 
   const currRen = liveRenewablePct ?? 0;
-  const immediateRenVals = immediateSlice
-    .map((s) => s.renewableSharePct)
-    .filter((v): v is number => v !== null);
+  const immediateCount = prefixCount[effectiveSlots]! - prefixCount[0]!;
   const runNowAvgRen =
-    immediateRenVals.length > 0
-      ? immediateRenVals.reduce((a, b) => a + b, 0) / immediateRenVals.length
-      : currRen;
+    immediateCount > 0 ? (prefixSum[effectiveSlots]! - prefixSum[0]!) / immediateCount : currRen;
 
   const idx = (liveIndexLabel ?? "").toLowerCase();
   if (idx === "low") {

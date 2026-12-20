@@ -60,12 +60,9 @@ function parseSizesUsd(
     return { ok: false, error: "Query parameter 'sizes_usd' is too long." };
   }
 
-  const parts = raw
-    .split(",")
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
+  const parts = raw.split(",").map((p) => p.trim());
 
-  if (parts.length === 0 || parts.length > maxTiers) {
+  if (parts.length === 0 || parts.length > maxTiers || parts.some((p) => p.length === 0)) {
     return {
       ok: false,
       error: `Query parameter 'sizes_usd' accepts between 1 and ${maxTiers} comma-separated USD tiers.`,
@@ -74,6 +71,12 @@ function parseSizesUsd(
 
   const deduped = new Set<number>();
   for (const part of parts) {
+    if (!/^\d+(?:\.\d+)?$/.test(part)) {
+      return {
+        ok: false,
+        error: `Each tier in 'sizes_usd' must be a decimal number between ${MIN_SIZE_USD} and ${maxSizeUsd}.`,
+      };
+    }
     const num = Number(part);
     if (!Number.isFinite(num) || Number.isNaN(num) || num < MIN_SIZE_USD || num > maxSizeUsd) {
       return {

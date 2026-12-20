@@ -1,5 +1,5 @@
 import {
-  type BoundedTtlCache,
+  BoundedTtlCache,
   TTL_MS,
   isolateCache,
   referenceCache,
@@ -7,6 +7,29 @@ import {
 } from "../../../lib/cache";
 import { UpstreamError, fetchJsonWithTimeout, fetchTextWithTimeout } from "../../../lib/http";
 import { toFiniteNumber } from "../../../lib/numbers";
+
+const NEGATIVE_AVIATION_CACHE_MAX_ENTRIES = 256;
+const NEGATIVE_AVIATION_TTL_MS = 5 * 60_000;
+const defaultAviationNegativeCache = new BoundedTtlCache(NEGATIVE_AVIATION_CACHE_MAX_ENTRIES);
+const scopedAviationNegativeCaches = new WeakMap<BoundedTtlCache, BoundedTtlCache>();
+
+function resolveAviationNegativeCache(
+  primaryCache: BoundedTtlCache,
+  explicitNegativeCache?: BoundedTtlCache,
+): BoundedTtlCache {
+  if (explicitNegativeCache) return explicitNegativeCache;
+  if (primaryCache === isolateCache) return defaultAviationNegativeCache;
+  let scoped = scopedAviationNegativeCaches.get(primaryCache);
+  if (!scoped) {
+    scoped = new BoundedTtlCache(NEGATIVE_AVIATION_CACHE_MAX_ENTRIES);
+    scopedAviationNegativeCaches.set(primaryCache, scoped);
+  }
+  return scoped;
+}
+
+export function clearAviationNegativeCache(): void {
+  defaultAviationNegativeCache.clear();
+}
 
 export type FlightCategory = "VFR" | "MVFR" | "IFR" | "LIFR" | "UNKNOWN";
 export type TafChangeIndicator = "FM" | "BECMG" | "TEMPO" | "PROB" | null;
@@ -180,10 +203,17 @@ export async function fetchAirportMetar(
   icao: string,
   cache: BoundedTtlCache = isolateCache,
   fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
+  waitUntil?: (promise: Promise<unknown>) => void,
+  negativeCache?: BoundedTtlCache,
 ): Promise<{ metar: SlimMetarObservation | null; cacheHit: boolean }> {
+  const key = `world:awc:metar:${icao}`;
+  const negCache = resolveAviationNegativeCache(cache, negativeCache);
+  if (!cache.get(key).hit && negCache.get<true>(key).hit) {
+    return { metar: null, cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<SlimMetarObservation | null>({
-    key: `world:awc:metar:${icao}`,
+    key,
     ttlMs: TTL_MS.AVIATION_METAR,
     cache,
     waitUntil,
@@ -244,6 +274,12 @@ export async function fetchAirportMetar(
     },
   });
 
+  if (value === null) {
+    negCache.set(key, true, NEGATIVE_AVIATION_TTL_MS);
+  } else {
+    negCache.delete(key);
+  }
+
   return { metar: value, cacheHit };
 }
 
@@ -251,10 +287,17 @@ export async function fetchAirportTaf(
   icao: string,
   cache: BoundedTtlCache = isolateCache,
   fetchImpl: typeof fetch = fetch,
-  waitUntil?: (promise: Promise<unknown>) => void
+  waitUntil?: (promise: Promise<unknown>) => void,
+  negativeCache?: BoundedTtlCache,
 ): Promise<{ taf: SlimTafObservation | null; rawTaf: string | null; cacheHit: boolean }> {
+  const key = `world:awc:taf:v2:${icao}`;
+  const negCache = resolveAviationNegativeCache(cache, negativeCache);
+  if (!cache.get(key).hit && negCache.get<true>(key).hit) {
+    return { taf: null, rawTaf: null, cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<SlimTafObservation | null>({
-    key: `world:awc:taf:v2:${icao}`,
+    key,
     ttlMs: TTL_MS.AVIATION_TAF,
     cache,
     waitUntil,
@@ -328,6 +371,12 @@ export async function fetchAirportTaf(
     },
   });
 
+  if (value === null) {
+    negCache.set(key, true, NEGATIVE_AVIATION_TTL_MS);
+  } else {
+    negCache.delete(key);
+  }
+
   return { taf: value, rawTaf: value?.rawTaf ?? null, cacheHit };
 }
 
@@ -386,6 +435,13 @@ export async function fetchActiveSigmets(
           centroidLon: Math.round((lonSum / validPts) * 1000) / 1000,
         });
         if (slimmed.length >= 250) break;
+      }
+      if (res.data.length > 0 && slimmed.length === 0) {
+        throw new UpstreamError(
+          "AWC",
+          "AWC_SIGMET_BAD_SCHEMA",
+          "NOAA AWC SIGMET feed returned items but zero valid records parsed",
+        );
       }
       return slimmed;
     },

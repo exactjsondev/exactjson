@@ -14,6 +14,10 @@ export interface SlimFcdoAdvisory {
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 export function stripHtmlSnippet(html: unknown, maxLen: number = 220): string | null {
   if (typeof html !== "string" || html.trim().length === 0) return null;
   // Linear tag stripper (avoids catastrophic regex backtracking on 95 KB GOV.UK HTML bodies)
@@ -83,11 +87,15 @@ export async function fetchFcdoTravelAdvice(
         return { status: "not_found" };
       }
 
-      if (
-        !res.data?.details &&
-        res.data?.schema_name === "redirect" &&
-        Array.isArray(res.data.redirects)
-      ) {
+      if (!isPlainObject(res.data)) {
+        throw new UpstreamError(
+          "GOVUK_FCDO",
+          "FCDO_BAD_SCHEMA",
+          "Invalid GOV.UK FCDO Content API payload",
+        );
+      }
+
+      if (res.data.schema_name === "redirect" && Array.isArray(res.data.redirects)) {
         const dest = (res.data.redirects[0] as { destination?: unknown } | undefined)?.destination;
         const m =
           typeof dest === "string" ? /^\/foreign-travel-advice\/([a-z0-9-]+)\/?$/.exec(dest) : null;
@@ -106,14 +114,30 @@ export async function fetchFcdoTravelAdvice(
           if (res.status === "not_found") {
             return { status: "not_found" };
           }
+          if (!isPlainObject(res.data)) {
+            throw new UpstreamError(
+              "GOVUK_FCDO",
+              "FCDO_BAD_SCHEMA",
+              "Invalid GOV.UK FCDO Content API payload after redirect",
+            );
+          }
         }
       }
 
-      const details =
-        res.data?.details && typeof res.data.details === "object"
-          ? (res.data.details as Record<string, unknown>)
-          : null;
-      if (!details) {
+      if (res.data.schema_name !== undefined && res.data.schema_name !== "travel_advice") {
+        throw new UpstreamError(
+          "GOVUK_FCDO",
+          "FCDO_BAD_SCHEMA",
+          `Unexpected GOV.UK FCDO schema_name '${String(res.data.schema_name)}'`,
+        );
+      }
+
+      const details = isPlainObject(res.data.details) ? res.data.details : null;
+      if (
+        !details ||
+        !Array.isArray(details.alert_status) ||
+        !Array.isArray(details.parts)
+      ) {
         throw new UpstreamError(
           "GOVUK_FCDO",
           "FCDO_BAD_SCHEMA",
@@ -121,18 +145,30 @@ export async function fetchFcdoTravelAdvice(
         );
       }
 
-      const alertStatus = Array.isArray(details.alert_status)
-        ? details.alert_status.filter((s): s is string => typeof s === "string")
-        : [];
+      const alertStatus = details.alert_status.filter(
+        (s): s is string => typeof s === "string" && s.trim().length > 0,
+      );
+      if (details.alert_status.length > 0 && alertStatus.length === 0) {
+        throw new UpstreamError(
+          "GOVUK_FCDO",
+          "FCDO_BAD_SCHEMA",
+          "Invalid GOV.UK FCDO alert_status entries",
+        );
+      }
 
-      const parts = Array.isArray(details.parts)
-        ? (details.parts as Array<{ slug?: unknown; body?: unknown }>)
-        : [];
+      const parts = details.parts as Array<{ slug?: unknown; body?: unknown }>;
       const partMap = new Map<string, string | null>();
       for (const p of parts) {
-        if (typeof p?.slug === "string") {
+        if (typeof p?.slug === "string" && p.slug.trim().length > 0) {
           partMap.set(p.slug, stripHtmlSnippet(p.body, 220));
         }
+      }
+      if (partMap.size === 0 && alertStatus.length === 0) {
+        throw new UpstreamError(
+          "GOVUK_FCDO",
+          "FCDO_BAD_SCHEMA",
+          "GOV.UK FCDO payload missing both advisory parts and alert status",
+        );
       }
 
       const updatedAt =

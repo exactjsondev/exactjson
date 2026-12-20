@@ -24,7 +24,11 @@ function parseLookbackObs(raw: string | undefined): { ok: true; value: number } 
   if (raw.length > 16) {
     return { ok: false, error: "Parameter 'lookback_obs' is too long." };
   }
-  const num = Number(raw);
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: "Parameter 'lookback_obs' must be an integer between 2 and 20." };
+  }
+  const num = Number(trimmed);
   if (!Number.isInteger(num) || num < 2 || num > 20) {
     return { ok: false, error: "Parameter 'lookback_obs' must be an integer between 2 and 20." };
   }

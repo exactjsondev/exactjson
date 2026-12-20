@@ -93,7 +93,9 @@ export async function fetchSwpcSpaceWeather(
         alertsRes.status !== "ok" ||
         !scalesRes.data ||
         typeof scalesRes.data !== "object" ||
-        !Array.isArray(kpRes.data)
+        Array.isArray(scalesRes.data) ||
+        !Array.isArray(kpRes.data) ||
+        !Array.isArray(alertsRes.data)
       ) {
         throw new UpstreamError("NOAA_SWPC", "SWPC_BAD_SCHEMA", "Invalid NOAA SWPC payload");
       }
@@ -159,31 +161,44 @@ export async function fetchSwpcSpaceWeather(
 
       const recentCutoffMs = nowMs - 48 * 3_600_000;
       const recentAlerts: SwpcSpaceWeatherBundle["recentAlerts"] = [];
-      if (Array.isArray(alertsRes.data)) {
-        for (const al of alertsRes.data) {
-          if (!al || typeof al !== "object") continue;
-          const rec = al as Record<string, unknown>;
-          const issuedAt = typeof rec.issue_datetime === "string" ? rec.issue_datetime.trim() : "";
-          const parsedIssueMs = Date.parse(`${issuedAt.replace(" ", "T")}Z`);
-          if (Number.isFinite(parsedIssueMs) && parsedIssueMs < recentCutoffMs) {
-            continue;
-          }
-          const msg = typeof rec.message === "string" ? rec.message : "";
-          const headlineLine =
-            msg
-              .split(/\r?\n/)
-              .map((l) => l.trim())
-              .find((l) => /^(?:ALERT|WATCH|WARNING|SUMMARY):/i.test(l)) ??
-            msg.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ??
-            "Space weather advisory";
+      let validAlertRecords = 0;
+      for (const al of alertsRes.data) {
+        if (!al || typeof al !== "object" || Array.isArray(al)) continue;
+        const rec = al as Record<string, unknown>;
+        const hasIssueDatetime =
+          typeof rec.issue_datetime === "string" && rec.issue_datetime.trim().length > 0;
+        const hasMessage = typeof rec.message === "string" && rec.message.trim().length > 0;
+        if (!hasIssueDatetime && !hasMessage) continue;
+        validAlertRecords += 1;
 
-          recentAlerts.push({
-            productId: typeof rec.product_id === "string" ? rec.product_id : "SWPC",
-            issuedAt,
-            headline: headlineLine.slice(0, 160),
-          });
-          if (recentAlerts.length >= 5) break;
+        const issuedAt = typeof rec.issue_datetime === "string" ? rec.issue_datetime.trim() : "";
+        const parsedIssueMs = Date.parse(`${issuedAt.replace(" ", "T")}Z`);
+        if (Number.isFinite(parsedIssueMs) && parsedIssueMs < recentCutoffMs) {
+          continue;
         }
+        if (recentAlerts.length >= 5) continue;
+
+        const msg = typeof rec.message === "string" ? rec.message : "";
+        const headlineLine =
+          msg
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => /^(?:ALERT|WATCH|WARNING|SUMMARY):/i.test(l)) ??
+          msg.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ??
+          "Space weather advisory";
+
+        recentAlerts.push({
+          productId: typeof rec.product_id === "string" ? rec.product_id : "SWPC",
+          issuedAt,
+          headline: headlineLine.slice(0, 160),
+        });
+      }
+      if (alertsRes.data.length > 0 && validAlertRecords === 0) {
+        throw new UpstreamError(
+          "NOAA_SWPC",
+          "SWPC_BAD_SCHEMA",
+          "NOAA SWPC alerts feed returned items but zero valid alert records parsed",
+        );
       }
 
       return {

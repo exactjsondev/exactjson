@@ -1,6 +1,6 @@
 import { type BoundedTtlCache, TTL_MS, isolateCache, withTwoTierCache } from "../../../lib/cache";
 import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
-import { toFiniteNumber } from "../../../lib/numbers";
+import { roundTo, toFiniteNumber } from "../../../lib/numbers";
 
 export const MONTH_KEYS = [
   "JAN",
@@ -31,6 +31,11 @@ function sanitizePowerValue(raw: unknown): number | null {
   return Math.round(num * 100) / 100;
 }
 
+function formatCoord(value: number, decimals: number): string {
+  const rounded = roundTo(value, decimals);
+  return (rounded === 0 ? 0 : rounded).toFixed(decimals);
+}
+
 export async function fetchNasaPowerClimatology(
   lat: number,
   lon: number,
@@ -39,8 +44,8 @@ export async function fetchNasaPowerClimatology(
   waitUntil?: (promise: Promise<unknown>) => void
 ): Promise<{ data: NasaPowerClimatology; cacheHit: boolean }> {
   // NASA POWER MERRA-2/CERES grid is 0.5° x 0.625°, so 0.1° rounding maximizes cache hits safely
-  const latKey = lat.toFixed(1);
-  const lonKey = lon.toFixed(1);
+  const latKey = formatCoord(lat, 1);
+  const lonKey = formatCoord(lon, 1);
 
   const { value, cacheHit } = await withTwoTierCache<NasaPowerClimatology>({
     key: `world:nasapower:${latKey}:${lonKey}`,

@@ -122,6 +122,24 @@ describe("execution quote-check engine & route (Hyperliquid L2 perps)", () => {
     expect(thin.summary.flags).toContain("THIN_LIQUIDITY");
     expect(thin.summary.flags).toContain("HIGH_SLIPPAGE_10K");
     expect(thin.summary.flags).not.toContain("VISIBLE_BOOK_DEPTH_CAP");
+    expect(thin.summary.executable).toBe(true);
+
+    // When a larger requested tier exceeds visible depth on either side, summary.executable is false
+    const partialTierCheck = computePerpsQuoteCheck(
+      makeHlEntry({
+        canonicalName: "MEME",
+        ctx: { ...makeHlEntry().ctx, markPx: 1, oraclePx: 1, midPx: 1 },
+      }),
+      asymmetricBook,
+      {
+        side: "both",
+        sizesUsd: [1_000, 50_000],
+      },
+    );
+    expect(partialTierCheck.buy?.executable_all_tiers).toBe(true);
+    expect(partialTierCheck.sell?.executable_all_tiers).toBe(false);
+    expect(partialTierCheck.summary.executable).toBe(false);
+    expect(partialTierCheck.summary.flags).toContain("PARTIAL_TIERS_UNEXECUTABLE");
   });
 
   it("route handler validates inputs (400) without touching upstreams", async () => {
@@ -148,6 +166,20 @@ describe("execution quote-check engine & route (Hyperliquid L2 perps)", () => {
       (
         await app.request(
           "http://localhost/v1/execution/quote-check?coin=BTC&sizes_usd=100,200,300,400,500",
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await app.request(
+          "http://localhost/v1/execution/quote-check?coin=BTC&sizes_usd=1000,,2000",
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await app.request(
+          "http://localhost/v1/execution/quote-check?coin=BTC&sizes_usd=0x1000",
         )
       ).status,
     ).toBe(400);

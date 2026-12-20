@@ -12,8 +12,15 @@ import type {
 
 function round(val: number, decimals: number): number {
   const factor = 10 ** decimals;
-  return Math.round(val * factor) / factor;
+  const rounded = Math.round(val * factor) / factor;
+  return rounded === 0 ? 0 : rounded;
 }
+
+export type MacroLiquidityResult = Omit<MacroLiquidityResponse, "liquidity_impulse"> & {
+  liquidity_impulse: Omit<MacroLiquidityResponse["liquidity_impulse"], "regime"> & {
+    regime: LiquidityImpulseRegime | null;
+  };
+};
 
 export interface MacroLiquidityInput {
   debt?: TreasuryDebtObservation[];
@@ -44,7 +51,7 @@ function computeDeltas(
   };
 }
 
-export function computeMacroLiquidity(input: MacroLiquidityInput): MacroLiquidityResponse {
+export function computeMacroLiquidity(input: MacroLiquidityInput): MacroLiquidityResult {
   const fetchedAt = input.fetchedAt ?? new Date().toISOString();
   const { lookbackObs } = input;
 
@@ -142,17 +149,17 @@ export function computeMacroLiquidity(input: MacroLiquidityInput): MacroLiquidit
   }
 
   // 5. Net Short-Term Liquidity Impulse (-ΔTGA - ΔRRP)
+  // Require both TGA and ON RRP period deltas so a missing feed never defaults to $0 or reports NEUTRAL.
   let combinedNetImpulse: number | null = null;
-  if (tgaLiquidityEffect !== null || rrpLiquidityEffect !== null) {
-    combinedNetImpulse = round((tgaLiquidityEffect ?? 0) + (rrpLiquidityEffect ?? 0), 2);
-  }
-
-  let impulseRegime: LiquidityImpulseRegime = "NEUTRAL";
-  if (combinedNetImpulse !== null) {
+  let impulseRegime: LiquidityImpulseRegime | null = null;
+  if (tgaLiquidityEffect !== null && rrpLiquidityEffect !== null) {
+    combinedNetImpulse = round(tgaLiquidityEffect + rrpLiquidityEffect, 2);
     if (combinedNetImpulse >= 10_000_000_000) {
       impulseRegime = "EXPANDING";
     } else if (combinedNetImpulse <= -10_000_000_000) {
       impulseRegime = "CONTRACTING";
+    } else {
+      impulseRegime = "NEUTRAL";
     }
   }
 

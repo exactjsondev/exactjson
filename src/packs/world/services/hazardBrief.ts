@@ -1,5 +1,6 @@
 import { getAttributionsForSources } from "../../../config/attributions";
 import { WORLD_DISCLAIMER } from "../../../config/catalog/world";
+import { UpstreamError } from "../../../lib/http";
 import { haversineKm } from "../geoMath";
 import type { SlimGdacsEvent } from "../providers/gdacs";
 import type { EpaTriSummary, SlimEonetEvent, UsgsQuakeSummary } from "../providers/geoHazards";
@@ -74,20 +75,30 @@ export function computeHazardBrief(
     flags.push("ACTIVE_NASA_EONET_HAZARD");
   }
 
-  const currentStep =
-    metSteps.find((s) => s.timeMs + s.stepHours * 3_600_000 > nowMs) ?? metSteps[0];
-
   const horizon24hMs = nowMs + 24 * 3_600_000;
+  let currentStep: MetNorwayStep | undefined;
+  let overlappingSteps = 0;
   let maxWind24hMs = 0;
   let precip24hMm = 0;
   for (const st of metSteps) {
     if (st.timeMs + st.stepHours * 3_600_000 <= nowMs) continue;
-    if (st.timeMs >= horizon24hMs) break;
+    if (st.timeMs >= horizon24hMs) continue;
+    if (!currentStep || st.timeMs < currentStep.timeMs) {
+      currentStep = st;
+    }
+    overlappingSteps += 1;
     if (st.windSpeedMs > maxWind24hMs) maxWind24hMs = st.windSpeedMs;
     const effectiveStart = Math.max(st.timeMs, nowMs);
     const effectiveEnd = Math.min(st.timeMs + st.stepHours * 3_600_000, horizon24hMs);
     const fraction = Math.max(0, (effectiveEnd - effectiveStart) / (st.stepHours * 3_600_000));
     precip24hMm += st.precipMm * fraction;
+  }
+  if (overlappingSteps === 0 || !currentStep) {
+    throw new UpstreamError(
+      "MET_NORWAY",
+      "MET_NORWAY_STALE",
+      "MET Norway forecast contains no steps overlapping the next 24 hours",
+    );
   }
   maxWind24hMs = Math.round(maxWind24hMs * 10) / 10;
   precip24hMm = Math.round(precip24hMm * 10) / 10;
