@@ -1,6 +1,13 @@
 import { type BoundedTtlCache, TTL_MS, isolateCache, withTwoTierCache } from "../../../lib/cache";
 import { fetchJsonWithTimeout, UpstreamError } from "../../../lib/http";
 import { validateLeiChecksum } from "../validation";
+import { getNegativeCache, NEGATIVE_CACHE_TTL_MS } from "./negativeCache";
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+const STRICT_CIK10_RE = /^\d{10}$/;
 
 export interface WikidataCorporateMeta {
   wikidataId: string;
@@ -8,6 +15,7 @@ export interface WikidataCorporateMeta {
   description: string | null;
   lei: string | null;
   cik: string | null;
+  country?: string | null;
   officialWebsite: string | null;
   officialDomain: string | null;
   tickers: string[];
@@ -29,8 +37,14 @@ export async function fetchWikidataCorporateMeta(
   waitUntil?: (promise: Promise<unknown>) => void
 ): Promise<{ data: WikidataCorporateMeta | null; cacheHit: boolean }> {
   const normKey = searchTerm.trim().toLowerCase();
+  const cacheKey = `commerce:wikidata:${normKey}`;
+  const negativeCache = getNegativeCache(cache);
+  if (negativeCache.get<true>(cacheKey).hit) {
+    return { data: null, cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<WikidataCorporateMeta | null>({
-    key: `commerce:wikidata:${normKey}`,
+    key: cacheKey,
     ttlMs: TTL_MS.COMMERCE_WIKIDATA,
     cache,
     waitUntil,
@@ -38,6 +52,7 @@ export async function fetchWikidataCorporateMeta(
     fetcher: async () => {
       const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(searchTerm)}&language=en&format=json&limit=4`;
       const searchRes = await fetchJsonWithTimeout<{
+        error?: unknown;
         search?: Array<{ id?: unknown; label?: unknown; description?: unknown }>;
       }>(searchUrl, {
         provider: "WIKIDATA",
@@ -47,8 +62,19 @@ export async function fetchWikidataCorporateMeta(
         fetchImpl,
       });
 
-      if (searchRes.status === "not_found" || !Array.isArray(searchRes.data?.search)) {
+      if (searchRes.status === "not_found") {
         return null;
+      }
+      if (
+        !isPlainObject(searchRes.data) ||
+        "error" in searchRes.data ||
+        !Array.isArray(searchRes.data.search)
+      ) {
+        throw new UpstreamError(
+          "WIKIDATA",
+          "WIKIDATA_BAD_SCHEMA",
+          "Invalid Wikidata entity search payload",
+        );
       }
 
       const candidate = searchRes.data.search.find((item) => {
@@ -80,9 +106,10 @@ export async function fetchWikidataCorporateMeta(
           : null;
 
       // Compact ~0.4 KB direct-subject SPARQL lookup (avoids 650+ KB full-entity claims dump on mega-caps like Q312)
-      const sparql = `SELECT ?lei ?cik ?website ?ticker WHERE { VALUES ?item { wd:${qid} } OPTIONAL { ?item wdt:P1278 ?lei } OPTIONAL { ?item wdt:P5531 ?cik } OPTIONAL { ?item wdt:P856 ?website } OPTIONAL { ?item p:P414/pq:P249 ?ticker } } LIMIT 6`;
+      const sparql = `SELECT ?lei ?cik ?website ?ticker ?country WHERE { VALUES ?item { wd:${qid} } OPTIONAL { ?item wdt:P1278 ?lei } OPTIONAL { ?item wdt:P5531 ?cik } OPTIONAL { ?item wdt:P856 ?website } OPTIONAL { ?item p:P414/pq:P249 ?ticker } OPTIONAL { ?item wdt:P17/wdt:P297 ?country } } LIMIT 6`;
       const sparqlUrl = `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`;
       const sparqlRes = await fetchJsonWithTimeout<{
+        error?: unknown;
         results?: { bindings?: Array<Record<string, { value?: unknown }>> };
       }>(sparqlUrl, {
         provider: "WIKIDATA",
@@ -95,13 +122,26 @@ export async function fetchWikidataCorporateMeta(
 
       let lei: string | null = null;
       let cik: string | null = null;
+      let country: string | null = null;
       let officialWebsite: string | null = null;
       const tickersSet = new Set<string>();
 
-      const bindings =
-        sparqlRes.status === "ok" && Array.isArray(sparqlRes.data?.results?.bindings)
-          ? sparqlRes.data.results.bindings
-          : [];
+      let bindings: Array<Record<string, { value?: unknown }>> = [];
+      if (sparqlRes.status === "ok") {
+        if (
+          !isPlainObject(sparqlRes.data) ||
+          "error" in sparqlRes.data ||
+          !isPlainObject(sparqlRes.data.results) ||
+          !Array.isArray(sparqlRes.data.results.bindings)
+        ) {
+          throw new UpstreamError(
+            "WIKIDATA",
+            "WIKIDATA_BAD_SCHEMA",
+            "Invalid Wikidata SPARQL response payload",
+          );
+        }
+        bindings = sparqlRes.data.results.bindings;
+      }
 
       for (const b of bindings) {
         if (!lei && typeof b.lei?.value === "string") {
@@ -112,6 +152,12 @@ export async function fetchWikidataCorporateMeta(
           const digits = b.cik.value.trim().replace(/^CIK/i, "");
           if (/^\d{1,10}$/.test(digits) && Number(digits) > 0) {
             cik = digits.padStart(10, "0");
+          }
+        }
+        if (!country && typeof b.country?.value === "string") {
+          const iso2 = b.country.value.trim().toUpperCase();
+          if (/^[A-Z]{2}$/.test(iso2)) {
+            country = iso2;
           }
         }
         if (!officialWebsite && typeof b.website?.value === "string") {
@@ -142,12 +188,19 @@ export async function fetchWikidataCorporateMeta(
         description,
         lei,
         cik,
+        country,
         officialWebsite,
         officialDomain: officialWebsite ? extractHostname(officialWebsite) : null,
         tickers: [...tickersSet].slice(0, 5),
       };
     },
   });
+
+  if (value === null) {
+    negativeCache.set(cacheKey, true, NEGATIVE_CACHE_TTL_MS);
+  } else {
+    negativeCache.delete(cacheKey);
+  }
 
   return { data: value, cacheHit };
 }
@@ -191,9 +244,31 @@ export async function fetchSecEdgarSubmissions(
   waitUntil?: (promise: Promise<unknown>) => void,
   retries: number = 1,
 ): Promise<{ data: SlimSecEdgarProfile | null; cacheHit: boolean }> {
-  const padded = cik10.replace(/^CIK/i, "").padStart(10, "0");
+  const stripped = cik10.trim().replace(/^CIK/i, "");
+  if (!/^\d{1,10}$/.test(stripped) || Number(stripped) === 0) {
+    throw new UpstreamError(
+      "SEC_EDGAR",
+      "SEC_EDGAR_INVALID_CIK",
+      "Invalid SEC EDGAR CIK identifier",
+    );
+  }
+  const padded = stripped.padStart(10, "0");
+  if (!STRICT_CIK10_RE.test(padded)) {
+    throw new UpstreamError(
+      "SEC_EDGAR",
+      "SEC_EDGAR_INVALID_CIK",
+      "Invalid SEC EDGAR CIK identifier",
+    );
+  }
+
+  const cacheKey = `commerce:sec:${padded}`;
+  const negativeCache = getNegativeCache(cache);
+  if (negativeCache.get<true>(cacheKey).hit) {
+    return { data: null, cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<SlimSecEdgarProfile | null>({
-    key: `commerce:sec:${padded}`,
+    key: cacheKey,
     ttlMs: TTL_MS.COMMERCE_SEC_SUBMISSIONS,
     cache,
     waitUntil,
@@ -287,6 +362,12 @@ export async function fetchSecEdgarSubmissions(
       };
     },
   });
+
+  if (value === null) {
+    negativeCache.set(cacheKey, true, NEGATIVE_CACHE_TTL_MS);
+  } else {
+    negativeCache.delete(cacheKey);
+  }
 
   return { data: value, cacheHit };
 }

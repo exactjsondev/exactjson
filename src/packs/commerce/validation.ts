@@ -5,6 +5,7 @@ import {
 } from "../../lib/countries";
 import type { ValidationResult } from "../../lib/validation";
 
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
 const IBAN_FORMAT_RE = /^([A-Z]{2})([0-9]{2})([A-Z0-9]{10,30})$/;
 const BIC_FORMAT_RE = /^([A-Z]{4})([A-Z]{2})([A-Z0-9]{2})([A-Z0-9]{3})?$/;
 const LEI_FORMAT_RE = /^([0-9A-Z]{4})([0-9A-Z]{14})([0-9]{2})$/;
@@ -463,6 +464,25 @@ export function parseVatVerifyInput(query: {
   lei?: string;
   country?: string;
 }): ValidationResult<ParsedVatVerifyInput> {
+  if (query.vat !== undefined && (query.vat.length > 64 || CONTROL_CHAR_RE.test(query.vat))) {
+    return { ok: false, error: "Invalid 'vat' parameter." };
+  }
+  if (query.iban !== undefined && (query.iban.length > 64 || CONTROL_CHAR_RE.test(query.iban))) {
+    return { ok: false, error: "Invalid 'iban' parameter." };
+  }
+  if (query.bic !== undefined && (query.bic.length > 32 || CONTROL_CHAR_RE.test(query.bic))) {
+    return { ok: false, error: "Invalid 'bic' parameter." };
+  }
+  if (query.lei !== undefined && (query.lei.length > 40 || CONTROL_CHAR_RE.test(query.lei))) {
+    return { ok: false, error: "Invalid 'lei' parameter." };
+  }
+  if (
+    query.country !== undefined &&
+    (query.country.length > 96 || CONTROL_CHAR_RE.test(query.country))
+  ) {
+    return { ok: false, error: "Invalid 'country' parameter." };
+  }
+
   const hasVat = Boolean(query.vat?.trim());
   const hasIban = Boolean(query.iban?.trim());
   const hasBic = Boolean(query.bic?.trim());
@@ -478,9 +498,6 @@ export function parseVatVerifyInput(query: {
   let expectedCountry: string | null = null;
   let explicitVatPrefixHint: string | null = null;
   if (query.country !== undefined) {
-    if (query.country.length > 96) {
-      return { ok: false, error: "Invalid 'country' parameter." };
-    }
     if (query.country.trim().length > 0) {
       const rawCountry = query.country.trim().toUpperCase();
       if (rawCountry === "XI") {
@@ -587,6 +604,25 @@ export function parseCompanyVerifyInput(raw: {
   isin?: string;
   country?: string;
 }): ValidationResult<ParsedCompanyVerifyInput> {
+  if (raw.query !== undefined && (raw.query.length > 160 || CONTROL_CHAR_RE.test(raw.query))) {
+    return { ok: false, error: "Invalid 'query' parameter." };
+  }
+  if (raw.lei !== undefined && (raw.lei.length > 40 || CONTROL_CHAR_RE.test(raw.lei))) {
+    return { ok: false, error: "Invalid 'lei' parameter." };
+  }
+  if (raw.cik !== undefined && (raw.cik.length > 32 || CONTROL_CHAR_RE.test(raw.cik))) {
+    return { ok: false, error: "Invalid 'cik' parameter." };
+  }
+  if (raw.bic !== undefined && (raw.bic.length > 32 || CONTROL_CHAR_RE.test(raw.bic))) {
+    return { ok: false, error: "Invalid 'bic' parameter." };
+  }
+  if (raw.isin !== undefined && (raw.isin.length > 32 || CONTROL_CHAR_RE.test(raw.isin))) {
+    return { ok: false, error: "Invalid 'isin' parameter." };
+  }
+  if (raw.country !== undefined && (raw.country.length > 96 || CONTROL_CHAR_RE.test(raw.country))) {
+    return { ok: false, error: "Invalid 'country' filter." };
+  }
+
   const q = raw.query?.trim() || null;
   const leiRaw = raw.lei?.trim() || null;
   const cikRaw = raw.cik?.trim() || null;
@@ -686,6 +722,19 @@ export function parseSafetyRecallInput(raw: {
   brand?: string;
   category?: string;
 }): ValidationResult<ParsedSafetyRecallInput> {
+  if (raw.query !== undefined && (raw.query.length > 160 || CONTROL_CHAR_RE.test(raw.query))) {
+    return { ok: false, error: "Invalid 'query' parameter." };
+  }
+  if (raw.brand !== undefined && (raw.brand.length > 120 || CONTROL_CHAR_RE.test(raw.brand))) {
+    return { ok: false, error: "Invalid 'brand' parameter." };
+  }
+  if (
+    raw.category !== undefined &&
+    (raw.category.length > 32 || CONTROL_CHAR_RE.test(raw.category))
+  ) {
+    return { ok: false, error: "Invalid 'category' parameter." };
+  }
+
   const q = raw.query?.trim() ?? "";
   if (q.length < 3 || q.length > 100) {
     return {

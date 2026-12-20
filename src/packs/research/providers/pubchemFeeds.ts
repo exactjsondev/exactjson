@@ -2,6 +2,18 @@ import { type BoundedTtlCache, TTL_MS, withTwoTierCache } from "../../../lib/cac
 import { fetchJsonWithTimeout, UpstreamError } from "../../../lib/http";
 import { roundToOrNull, toFiniteNumber } from "../../../lib/numbers";
 import { type ChemHazardInput, isValidCasRegistryNumber } from "../validation";
+import { getNegativeCache, NEGATIVE_CACHE_TTL_MS } from "./negativeCache";
+
+export function stripTrailingBracketNote(text: string): string {
+  let s = text.trim();
+  if (s.endsWith("]")) {
+    const openIdx = s.lastIndexOf("[");
+    if (openIdx !== -1 && s.indexOf("]", openIdx + 1) === s.length - 1) {
+      s = s.slice(0, openIdx).trimEnd();
+    }
+  }
+  return s.replace(/\s+/g, " ").trim();
+}
 
 const PUBCHEM_PUG = "https://pubchem.ncbi.nlm.nih.gov/rest/pug";
 const PUBCHEM_PUG_VIEW = "https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound";
@@ -157,10 +169,7 @@ export function parsePubChemGhsView(raw: unknown): ParsedGhsClassification {
           const hCodeMatch = /^(H\d{3}[A-Za-z0-9+\s]*)$/.exec(rawCodePart);
           if (hCodeMatch?.[1] && rightPart.length > 0) {
             const code = hCodeMatch[1].replace(/\s+/g, "").toUpperCase();
-            const cleaned = rightPart
-              .replace(/\s*\[[^\]]*\]\s*$/, "")
-              .replace(/\s+/g, " ")
-              .trim();
+            const cleaned = stripTrailingBracketNote(rightPart);
             if (!hazardMap.has(code) && cleaned.length > 0) {
               hazardMap.set(code, cleaned);
             }
@@ -275,6 +284,27 @@ export async function fetchPubChemHazardBundle(
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ data: PubChemHazardBundle; cacheHit: boolean }> {
   const queryCacheKey = `chem:pubchem:v2:${input.kind}:${input.normalizedValue}`;
+  const negativeCache = getNegativeCache(cache);
+  if (negativeCache.get<true>(queryCacheKey).hit) {
+    return {
+      data: {
+        found: false,
+        props: null,
+        synonyms: { casRn: null, ecNumber: null, synonyms: [] },
+        ghs: {
+          sectionFound: false,
+          explicitlyNotClassified: false,
+          signalWord: "None",
+          pictograms: [],
+          hazardStatements: [],
+          precautionaryCodes: [],
+          echaSummary: null,
+        },
+        sources: ["nih_pubchem_pug"],
+      },
+      cacheHit: true,
+    };
+  }
 
   const { value, cacheHit } = await withTwoTierCache<PubChemHazardBundle>({
     key: queryCacheKey,
@@ -409,6 +439,12 @@ export async function fetchPubChemHazardBundle(
       };
     },
   });
+
+  if (!value.found) {
+    negativeCache.set(queryCacheKey, true, NEGATIVE_CACHE_TTL_MS);
+  } else {
+    negativeCache.delete(queryCacheKey);
+  }
 
   return { data: value, cacheHit };
 }

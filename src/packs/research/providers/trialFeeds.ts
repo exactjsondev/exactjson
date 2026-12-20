@@ -2,6 +2,14 @@ import { type BoundedTtlCache, TTL_MS, referenceCache, withTwoTierCache } from "
 import { fetchJsonWithTimeout, UpstreamError } from "../../../lib/http";
 import { toFiniteNumber } from "../../../lib/numbers";
 import type { DrugTrialInput, TrialPhaseScope } from "../validation";
+import { getNegativeCache, NEGATIVE_CACHE_TTL_MS } from "./negativeCache";
+
+const SAFE_RXCUI_RE = /^\d{1,12}$/;
+const SAFE_NCT_ID_RE = /^NCT\d{8}$/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
 const CTGOV_BASE = "https://clinicaltrials.gov/api/v2/studies";
 const CTGOV_VERSION_URL = "https://clinicaltrials.gov/api/v2/version";
@@ -109,7 +117,7 @@ export function parseClinicalStudy(raw: unknown): SlimClinicalStudy | null {
 
   const nctId = typeof idMod?.nctId === "string" ? idMod.nctId.trim().toUpperCase() : "";
   const briefTitle = typeof idMod?.briefTitle === "string" ? idMod.briefTitle.trim() : "";
-  if (!nctId || !briefTitle) return null;
+  if (!SAFE_NCT_ID_RE.test(nctId) || !briefTitle) return null;
 
   const overallStatus =
     typeof statusMod?.overallStatus === "string" ? statusMod.overallStatus.trim() : "UNKNOWN";
@@ -224,6 +232,11 @@ export async function fetchClinicalTrials(
         cutoffIso,
       ])}`;
 
+  const negativeCache = getNegativeCache(cache);
+  if (input.nct && negativeCache.get<true>(key).hit) {
+    return { data: { notFound: true, totalCount: 0, studies: [] }, cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<ClinicalTrialsResult>({
     key,
     ttlMs: TTL_MS.BIO_CLINICAL_TRIALS,
@@ -336,6 +349,12 @@ export async function fetchClinicalTrials(
     },
   });
 
+  if (value.notFound) {
+    negativeCache.set(key, true, NEGATIVE_CACHE_TTL_MS);
+  } else {
+    negativeCache.delete(key);
+  }
+
   return { data: value, cacheHit };
 }
 
@@ -348,6 +367,20 @@ export async function fetchRxNormDrugSummary(
 ): Promise<{ data: RxNormDrugSummary; cacheHit: boolean }> {
   const normalizedName = drugName.trim().toLowerCase();
   const key = `bio:rxnav:${normalizedName}`;
+  const negativeCache = getNegativeCache(cache);
+  if (negativeCache.get<true>(key).hit) {
+    return {
+      data: {
+        normalized: false,
+        rxcui: null,
+        preferredName: null,
+        tty: null,
+        brandNames: [],
+        pharmacologicClasses: [],
+      },
+      cacheHit: true,
+    };
+  }
 
   const { value, cacheHit } = await withTwoTierCache<RxNormDrugSummary>({
     key,
@@ -356,7 +389,7 @@ export async function fetchRxNormDrugSummary(
     waitUntil,
     shouldCache: (v) => v.rxcui !== null,
     fetcher: async () => {
-      const idRes = await fetchJsonWithTimeout<{ idGroup?: { rxnormId?: string[] } }>(
+      const idRes = await fetchJsonWithTimeout<{ idGroup?: { rxnormId?: unknown } }>(
         `${RXNAV_BASE}/rxcui.json?name=${encodeURIComponent(drugName)}&search=2`,
         {
           provider: "RXNAV",
@@ -370,9 +403,24 @@ export async function fetchRxNormDrugSummary(
         throw new UpstreamError("RXNAV", "RXNAV_UNAVAILABLE", "RxNav lookup unavailable");
       }
 
-      const rawRxIds = idRes.data?.idGroup?.rxnormId;
+      if (!isPlainObject(idRes.data) || !isPlainObject(idRes.data.idGroup)) {
+        throw new UpstreamError("RXNAV", "RXNAV_BAD_SCHEMA", "Invalid RxNav rxcui payload");
+      }
+
+      const rawRxIds = idRes.data.idGroup.rxnormId;
+      if (rawRxIds !== undefined && !Array.isArray(rawRxIds)) {
+        throw new UpstreamError("RXNAV", "RXNAV_BAD_SCHEMA", "Invalid RxNav rxnormId list");
+      }
       const firstRxId = Array.isArray(rawRxIds) ? rawRxIds[0] : undefined;
-      const rxcui = typeof firstRxId === "string" && firstRxId.trim() ? firstRxId.trim() : null;
+      const trimmedRxId = typeof firstRxId === "string" ? firstRxId.trim() : "";
+      if (trimmedRxId.length > 0 && !SAFE_RXCUI_RE.test(trimmedRxId)) {
+        throw new UpstreamError(
+          "RXNAV",
+          "RXNAV_BAD_SCHEMA",
+          "Invalid RxNorm RxCUI identifier returned by upstream",
+        );
+      }
+      const rxcui = trimmedRxId || null;
       if (!rxcui) {
         return {
           normalized: false,
@@ -439,7 +487,9 @@ export async function fetchRxNormDrugSummary(
           if (g.tty === "IN" && p0Name) {
             preferredName = p0Name;
             tty = "IN";
-            if (p0Rxcui) ingredientRxcui = p0Rxcui;
+            if (p0Rxcui && SAFE_RXCUI_RE.test(p0Rxcui)) {
+              ingredientRxcui = p0Rxcui;
+            }
           } else if (g.tty === "PIN" && !preferredName && p0Name) {
             preferredName = p0Name;
             tty = "PIN";
@@ -461,7 +511,7 @@ export async function fetchRxNormDrugSummary(
           : undefined;
       let classInfos = Array.isArray(rawInitialClassInfos) ? rawInitialClassInfos : [];
 
-      if (classInfos.length === 0 && ingredientRxcui !== rxcui) {
+      if (classInfos.length === 0 && ingredientRxcui !== rxcui && SAFE_RXCUI_RE.test(ingredientRxcui)) {
         const ingClassRes = await fetchJsonWithTimeout<{
           rxclassDrugInfoList?: {
             rxclassDrugInfo?: typeof classInfos;
@@ -515,6 +565,12 @@ export async function fetchRxNormDrugSummary(
       };
     },
   });
+
+  if (value.rxcui === null) {
+    negativeCache.set(key, true, NEGATIVE_CACHE_TTL_MS);
+  } else {
+    negativeCache.delete(key);
+  }
 
   return { data: value, cacheHit };
 }

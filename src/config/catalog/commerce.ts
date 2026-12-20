@@ -445,8 +445,8 @@ export const COMMERCE_CATALOG: readonly EndpointCatalogEntry[] = [
       ],
       metadata: {
         fetched_at: "2026-12-02T12:00:00.000Z",
-        sources: ["us_cpsc"],
-        attributions: getAttributionsForSources(["us_cpsc"]),
+        sources: ["us_cpsc_recalls"],
+        attributions: getAttributionsForSources(["us_cpsc_recalls"]),
         disclaimer: COMMERCE_DISCLAIMER,
       },
     },

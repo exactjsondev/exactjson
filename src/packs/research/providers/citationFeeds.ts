@@ -71,11 +71,41 @@ function prefersDataCite(doi: string): boolean {
   return DATACITE_PRIMARY_PREFIXES.some((prefix) => lower.startsWith(prefix));
 }
 
-function stripHtmlTags(text: string): string {
+const MAX_CITATION_TEXT_RAW_LENGTH = 2000;
+const UPSTREAM_DOI_RE = /^10\.\d{4,9}\/[^\s?#\u0000-\u001F\u007F]+$/;
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+
+export function stripHtmlTags(text: string): string {
   return text
-    .replace(/<[^>]+>/g, " ")
+    .slice(0, MAX_CITATION_TEXT_RAW_LENGTH)
+    .replace(/<[^<>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function isValidUpstreamDoi(doi: string): boolean {
+  return (
+    doi.length >= 7 &&
+    doi.length <= 200 &&
+    UPSTREAM_DOI_RE.test(doi) &&
+    !/\.\.(?:\/|\\|$)/.test(doi)
+  );
+}
+
+function buildDoiUrl(doi: string): string {
+  const encodedPath = doi
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return `https://doi.org/${encodedPath}`;
+}
+
+function sanitizeHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512 || CONTROL_CHAR_RE.test(trimmed)) return null;
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  return trimmed;
 }
 
 function formatDateParts(parts: unknown): { year: number | null; isoDate: string | null } {
@@ -211,7 +241,7 @@ export function parseCrossrefWork(
   allowUntitled = false,
 ): NormalizedCitationWork | null {
   const doi = typeof rawWork.DOI === "string" ? rawWork.DOI.trim().toLowerCase() : "";
-  if (!doi) return null;
+  if (!isValidUpstreamDoi(doi)) return null;
 
   const workType =
     typeof rawWork.type === "string" && rawWork.type.trim().length > 0
@@ -222,10 +252,8 @@ export function parseCrossrefWork(
   const subtitles = Array.isArray(rawWork.subtitle) ? rawWork.subtitle : [];
   let rawTitle = typeof titles[0] === "string" ? stripHtmlTags(titles[0]) : "";
   if (!rawTitle && allowUntitled) {
-    rawTitle =
-      typeof subtitles[0] === "string" && stripHtmlTags(subtitles[0])
-        ? stripHtmlTags(subtitles[0])
-        : `[Untitled ${workType}]`;
+    const cleanSubtitle = typeof subtitles[0] === "string" ? stripHtmlTags(subtitles[0]) : "";
+    rawTitle = cleanSubtitle || `[Untitled ${workType}]`;
   }
   if (!rawTitle) return null;
 
@@ -262,10 +290,7 @@ export function parseCrossrefWork(
   const citationCount = toFiniteNumber(rawWork["is-referenced-by-count"]);
   const licenses = Array.isArray(rawWork.license) ? rawWork.license : [];
   const firstLicense = licenses[0] as Record<string, unknown> | undefined;
-  const licenseUrl =
-    typeof firstLicense?.URL === "string" && firstLicense.URL.trim().length > 0
-      ? firstLicense.URL.trim()
-      : null;
+  const licenseUrl = sanitizeHttpUrl(firstLicense?.URL);
 
   const titleIndicatesRetractionNotice = RETRACTION_NOTICE_TITLE_REGEX.test(rawTitle);
   const titleIndicatesRetracted =
@@ -273,7 +298,7 @@ export function parseCrossrefWork(
 
   return {
     doi,
-    url: `https://doi.org/${doi}`,
+    url: buildDoiUrl(doi),
     registry: "crossref",
     title: rawTitle,
     workType,
@@ -294,7 +319,7 @@ export function parseCrossrefWork(
 
 export function parseDataCiteWork(attrs: Record<string, unknown>): NormalizedCitationWork | null {
   const doi = typeof attrs.doi === "string" ? attrs.doi.trim().toLowerCase() : "";
-  if (!doi) return null;
+  if (!isValidUpstreamDoi(doi)) return null;
 
   const titles = Array.isArray(attrs.titles) ? attrs.titles : [];
   const firstTitleObj = titles[0] as Record<string, unknown> | undefined;
@@ -355,10 +380,7 @@ export function parseDataCiteWork(attrs: Record<string, unknown>): NormalizedCit
   const citationCount = toFiniteNumber(attrs.citationCount);
   const rightsList = Array.isArray(attrs.rightsList) ? attrs.rightsList : [];
   const firstRight = rightsList[0] as Record<string, unknown> | undefined;
-  const licenseUrl =
-    typeof firstRight?.rightsUri === "string" && firstRight.rightsUri.trim().length > 0
-      ? firstRight.rightsUri.trim()
-      : null;
+  const licenseUrl = sanitizeHttpUrl(firstRight?.rightsUri);
 
   const updates: CitationUpdateNotice[] = [];
   if (Array.isArray(attrs.relatedIdentifiers)) {
@@ -396,7 +418,7 @@ export function parseDataCiteWork(attrs: Record<string, unknown>): NormalizedCit
 
   return {
     doi,
-    url: `https://doi.org/${doi}`,
+    url: buildDoiUrl(doi),
     registry: "datacite",
     title: rawTitle,
     workType,

@@ -17,7 +17,15 @@ import {
   fetchGleifByLei,
   fetchGleifParent,
 } from "../providers/viesAndGleif";
-import { computeCompanyVerify } from "../services/companyVerify";
+import {
+  bicMatchesGleifEntity,
+  computeCompanyVerify,
+  corporateNamesAlign,
+  getGleifCountries,
+  inferWikidataCountry,
+  secProfileAlignsWithGleif,
+  shouldAcceptWikidataForGleif,
+} from "../services/companyVerify";
 import { parseCompanyVerifyInput } from "../validation";
 
 export interface CompanyVerifyDeps {
@@ -59,9 +67,19 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
     try {
       const hits: boolean[] = [];
       let partialEnrichment = false;
+      let identifierMismatch = false;
       let wikidataError: unknown = null;
 
-      // Stage 1: Primary GLEIF resolution + explicit CIK SEC lookup + Wikidata cross-link
+      const hasExactGleifId = Boolean(input.lei || input.bic || input.isin);
+      const userNameQuery =
+        input.query &&
+        input.query.toUpperCase() !== input.lei &&
+        input.query.toUpperCase() !== input.bic &&
+        input.query.toUpperCase() !== input.isin
+          ? input.query
+          : null;
+
+      // Stage 1: Primary GLEIF resolution + explicit CIK SEC lookup + optional name-only Wikidata lookup
       const gleifPrimaryPromise: Promise<{ entity: SlimGleifEntity | null; cacheHit: boolean }> =
         input.lei
           ? fetchGleifByLei(input.lei, cache, fetchImpl, waitUntil)
@@ -69,10 +87,10 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
             ? fetchGleifByFilter("bic", input.bic, input.country, cache, fetchImpl, waitUntil)
             : input.isin
               ? fetchGleifByFilter("isin", input.isin, input.country, cache, fetchImpl, waitUntil)
-              : input.query
+              : userNameQuery
                 ? fetchGleifByFilter(
                     "legalName",
-                    input.query,
+                    userNameQuery,
                     input.country,
                     cache,
                     fetchImpl,
@@ -80,12 +98,21 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
                   )
                 : Promise.resolve({ entity: null, cacheHit: true });
 
+      const gleifIsinCheckPromise: Promise<{
+        entity: SlimGleifEntity | null;
+        cacheHit: boolean;
+      } | null> =
+        (input.lei || input.bic) && input.isin
+          ? fetchGleifByFilter("isin", input.isin, input.country, cache, fetchImpl, waitUntil, 0)
+          : Promise.resolve(null);
+
       const secDirectPromise: Promise<{ data: SlimSecEdgarProfile | null; cacheHit: boolean } | null> =
         input.cik
           ? fetchSecEdgarSubmissions(input.cik, cache, fetchImpl, waitUntil)
           : Promise.resolve(null);
 
-      const wikidataSearchTerm = input.query;
+      // Do not run free-text Wikidata search on untrusted query text when an exact registry identifier was provided
+      const wikidataSearchTerm = hasExactGleifId ? null : userNameQuery;
       const wikidataPromise: Promise<{ data: WikidataCorporateMeta | null; cacheHit: boolean } | null> =
         wikidataSearchTerm
           ? fetchWikidataCorporateMeta(wikidataSearchTerm, cache, fetchImpl, waitUntil).catch(
@@ -97,13 +124,15 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
             )
           : Promise.resolve(null);
 
-      const [gleifRes, secDirectRes, wikidataInitialRes] = await Promise.all([
+      const [gleifRes, gleifIsinRes, secDirectRes, wikidataInitialRes] = await Promise.all([
         gleifPrimaryPromise,
+        gleifIsinCheckPromise,
         secDirectPromise,
         wikidataPromise,
       ]);
 
       hits.push(gleifRes.cacheHit);
+      if (gleifIsinRes) hits.push(gleifIsinRes.cacheHit);
       if (secDirectRes) hits.push(secDirectRes.cacheHit);
       if (wikidataInitialRes) hits.push(wikidataInitialRes.cacheHit);
 
@@ -111,12 +140,25 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
       let secProfile = secDirectRes?.data ?? null;
       let wikidataMeta = wikidataInitialRes?.data ?? null;
 
-      // Cross-link: if GLEIF missed on name/CIK, check Wikidata's P1278 LEI or SEC entity name
-      if (!gleifEntity && wikidataMeta?.lei) {
-        const byWdLei = await fetchGleifByLei(wikidataMeta.lei, cache, fetchImpl, waitUntil, 0);
-        hits.push(byWdLei.cacheHit);
-        gleifEntity = byWdLei.entity;
-      } else if (!gleifEntity && secProfile?.name) {
+      // Cross-link GLEIF only when no exact GLEIF identifier (LEI/BIC/ISIN) was supplied
+      if (!gleifEntity && !hasExactGleifId && wikidataMeta?.lei) {
+        const wdCountry = inferWikidataCountry(wikidataMeta);
+        if (!input.country || !wdCountry || wdCountry === input.country) {
+          const byWdLei = await fetchGleifByLei(wikidataMeta.lei, cache, fetchImpl, waitUntil, 0);
+          hits.push(byWdLei.cacheHit);
+          const candidate = byWdLei.entity;
+          if (candidate) {
+            const candidateCountries = getGleifCountries(candidate);
+            if (
+              !input.country ||
+              candidateCountries.size === 0 ||
+              candidateCountries.has(input.country)
+            ) {
+              gleifEntity = candidate;
+            }
+          }
+        }
+      } else if (!gleifEntity && !hasExactGleifId && secProfile?.name) {
         const bySecName = await fetchGleifByFilter(
           "legalName",
           secProfile.name,
@@ -127,10 +169,27 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
           0,
         );
         hits.push(bySecName.cacheHit);
-        gleifEntity = bySecName.entity;
+        if (
+          bySecName.entity &&
+          corporateNamesAlign(bySecName.entity.legalName, secProfile.name, "strict")
+        ) {
+          gleifEntity = bySecName.entity;
+        }
       }
 
-      // If caller passed LEI/BIC/ISIN/CIK without query, enrich domain/ticker from Wikidata using resolved legal name
+      // Reconcile Stage 1 Wikidata metadata against resolved GLEIF entity (or requested country filter)
+      if (gleifEntity && wikidataMeta) {
+        if (!shouldAcceptWikidataForGleif(gleifEntity, wikidataMeta, input.country)) {
+          wikidataMeta = null;
+        }
+      } else if (!gleifEntity && wikidataMeta && input.country) {
+        const wdCountry = inferWikidataCountry(wikidataMeta);
+        if (wdCountry !== input.country) {
+          wikidataMeta = null;
+        }
+      }
+
+      // If caller passed LEI/BIC/ISIN/CIK without Stage 1 Wikidata lookup, enrich using resolved legal name
       if (!wikidataMeta && !wikidataSearchTerm && (gleifEntity?.legalName || secProfile?.name)) {
         const fallbackName = gleifEntity?.legalName ?? secProfile?.name ?? "";
         const wdByName = await fetchWikidataCorporateMeta(
@@ -144,7 +203,55 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
         });
         if (wdByName) {
           hits.push(wdByName.cacheHit);
-          wikidataMeta = wdByName.data;
+          const candidateWd = wdByName.data;
+          if (candidateWd && gleifEntity) {
+            if (shouldAcceptWikidataForGleif(gleifEntity, candidateWd, input.country)) {
+              wikidataMeta = candidateWd;
+            }
+          } else if (candidateWd && secProfile) {
+            const cikMatches = !candidateWd.cik || candidateWd.cik === secProfile.cik;
+            if (cikMatches && corporateNamesAlign(secProfile.name, candidateWd.label, "strict")) {
+              wikidataMeta = candidateWd;
+            }
+          }
+        }
+      }
+
+      // Cross-check combined identifiers against the resolved primary entity
+      if (gleifEntity) {
+        if (input.lei && input.bic && !bicMatchesGleifEntity(input.bic, gleifEntity)) {
+          identifierMismatch = true;
+        }
+        if (gleifIsinRes && (!gleifIsinRes.entity || gleifIsinRes.entity.lei !== gleifEntity.lei)) {
+          identifierMismatch = true;
+        }
+        if (
+          hasExactGleifId &&
+          userNameQuery &&
+          !corporateNamesAlign(gleifEntity.legalName, userNameQuery, "query_hint")
+        ) {
+          identifierMismatch = true;
+        }
+        if (input.lei && input.country) {
+          const gleifCountries = getGleifCountries(gleifEntity);
+          if (gleifCountries.size > 0 && !gleifCountries.has(input.country)) {
+            identifierMismatch = true;
+          }
+        }
+        if (secProfile && !secProfileAlignsWithGleif(secProfile, gleifEntity, wikidataMeta)) {
+          identifierMismatch = true;
+          secProfile = null;
+        } else if (input.cik && !secProfile && wikidataMeta?.cik && wikidataMeta.cik !== input.cik) {
+          identifierMismatch = true;
+        }
+      } else if (secProfile) {
+        if (hasExactGleifId) {
+          identifierMismatch = true;
+        } else if (
+          userNameQuery &&
+          !corporateNamesAlign(secProfile.name, userNameQuery, "query_hint")
+        ) {
+          identifierMismatch = true;
         }
       }
 
@@ -164,9 +271,12 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
         );
       }
 
-      // Stage 2: Ownership parents (GLEIF), opportunistic SEC EDGAR (from Wikidata P5531 CIK), and USAspending awards
+      // Stage 2: Ownership parents (GLEIF), opportunistic SEC EDGAR (from reconciled Wikidata P5531 CIK), and USAspending awards
       const resolvedLei = gleifEntity?.lei ?? null;
-      const opportunisticCik = !secProfile && wikidataMeta?.cik ? wikidataMeta.cik : null;
+      const opportunisticCik =
+        !secProfile && !input.cik && !identifierMismatch && wikidataMeta?.cik
+          ? wikidataMeta.cik
+          : null;
       const canonicalName =
         gleifEntity?.legalName ?? secProfile?.name ?? wikidataMeta?.label ?? targetLabel;
 
@@ -200,7 +310,14 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
       if (ultimateParentRes) hits.push(ultimateParentRes.cacheHit);
       if (secExtraRes) {
         hits.push(secExtraRes.cacheHit);
-        secProfile = secExtraRes.data;
+        if (
+          secExtraRes.data &&
+          (!gleifEntity ||
+            wikidataMeta?.lei === gleifEntity.lei ||
+            corporateNamesAlign(gleifEntity.legalName, secExtraRes.data.name, "strict"))
+        ) {
+          secProfile = secExtraRes.data;
+        }
       }
       hits.push(usaSpendingRes.cacheHit);
 
@@ -220,6 +337,7 @@ export function createCompanyVerifyHandler(deps: CompanyVerifyDeps = {}) {
         usaSpending: usaSpendingRes.data,
         usaSpendingSucceeded,
         partialEnrichment,
+        identifierMismatch,
         nowMs: nowProvider(),
       });
 

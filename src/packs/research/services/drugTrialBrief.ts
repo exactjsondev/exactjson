@@ -142,7 +142,9 @@ export function computeDrugTrialBrief(params: {
       primary_outcome: study.primaryOutcome,
       has_results: study.hasResults,
       last_update_posted: study.lastUpdatePosted,
-      url: `https://clinicaltrials.gov/study/${study.nctId}`,
+      url: /^NCT\d{8}$/.test(study.nctId)
+        ? `https://clinicaltrials.gov/study/${encodeURIComponent(study.nctId)}`
+        : null,
     }));
 
   const flags: string[] = [];

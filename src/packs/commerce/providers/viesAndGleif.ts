@@ -1,5 +1,10 @@
 import { type BoundedTtlCache, TTL_MS, isolateCache, withTwoTierCache } from "../../../lib/cache";
 import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
+import { getNegativeCache, NEGATIVE_CACHE_TTL_MS } from "./negativeCache";
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
 // Definitive EU Commission VIES userError codes where the national tax node answered authoritatively.
 // Any other userError (MS_UNAVAILABLE, MS_MAX_CONCURRENT_REQ, GLOBAL_MAX_CONCURRENT_REQ, SERVICE_UNAVAILABLE,
@@ -217,14 +222,20 @@ export async function fetchGleifByLei(
   waitUntil?: (promise: Promise<unknown>) => void,
   retries: number = 1,
 ): Promise<{ entity: SlimGleifEntity | null; cacheHit: boolean }> {
+  const cacheKey = `commerce:gleif:lei:${lei}`;
+  const negativeCache = getNegativeCache(cache);
+  if (negativeCache.get<true>(cacheKey).hit) {
+    return { entity: null, cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<SlimGleifEntity | null>({
-    key: `commerce:gleif:lei:${lei}`,
+    key: cacheKey,
     ttlMs: TTL_MS.COMMERCE_GLEIF,
     cache,
     waitUntil,
     shouldCache: (v) => v !== null,
     fetcher: async () => {
-      const res = await fetchJsonWithTimeout<{ data?: unknown }>(
+      const res = await fetchJsonWithTimeout<{ data?: unknown; errors?: unknown }>(
         `https://api.gleif.org/api/v1/lei-records/${encodeURIComponent(lei)}`,
         {
           provider: "GLEIF",
@@ -236,13 +247,22 @@ export async function fetchGleifByLei(
         }
       );
       if (res.status === "not_found") return null;
-      const parsed = parseGleifNode(res.data?.data);
+      if (!isPlainObject(res.data) || "errors" in res.data) {
+        throw new UpstreamError("GLEIF", "GLEIF_BAD_SCHEMA", "Invalid GLEIF LEI record payload");
+      }
+      const parsed = parseGleifNode(res.data.data);
       if (!parsed) {
         throw new UpstreamError("GLEIF", "GLEIF_BAD_SCHEMA", "Invalid GLEIF LEI record payload");
       }
       return parsed;
     },
   });
+
+  if (value === null) {
+    negativeCache.set(cacheKey, true, NEGATIVE_CACHE_TTL_MS);
+  } else {
+    negativeCache.delete(cacheKey);
+  }
 
   return { entity: value, cacheHit };
 }
@@ -257,8 +277,14 @@ export async function fetchGleifByFilter(
   primaryRetries: number = 1,
 ): Promise<{ entity: SlimGleifEntity | null; cacheHit: boolean }> {
   const normKey = `${filterField}:${filterValue.toLowerCase()}:${countryFilter ?? "any"}`;
+  const cacheKey = `commerce:gleif:search:${normKey}`;
+  const negativeCache = getNegativeCache(cache);
+  if (negativeCache.get<true>(cacheKey).hit) {
+    return { entity: null, cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<SlimGleifEntity | null>({
-    key: `commerce:gleif:search:${normKey}`,
+    key: cacheKey,
     ttlMs: TTL_MS.COMMERCE_GLEIF,
     cache,
     waitUntil,
@@ -277,7 +303,7 @@ export async function fetchGleifByFilter(
         if (countryFilter) {
           params.set("filter[entity.legalAddress.country]", countryFilter);
         }
-        const res = await fetchJsonWithTimeout<{ data?: unknown[] }>(
+        const res = await fetchJsonWithTimeout<{ data?: unknown; errors?: unknown }>(
           `https://api.gleif.org/api/v1/lei-records?${params.toString()}`,
           {
             provider: "GLEIF",
@@ -288,12 +314,27 @@ export async function fetchGleifByFilter(
             fetchImpl,
           }
         );
-        if (res.status === "not_found" || !Array.isArray(res.data?.data)) {
+        if (res.status === "not_found") {
           return [];
         }
-        return res.data.data
+        if (!isPlainObject(res.data) || "errors" in res.data || !Array.isArray(res.data.data)) {
+          throw new UpstreamError(
+            "GLEIF",
+            "GLEIF_BAD_SCHEMA",
+            "Invalid GLEIF LEI search payload",
+          );
+        }
+        const parsedRows = res.data.data
           .map((item) => parseGleifNode(item))
           .filter((item): item is SlimGleifEntity => item !== null);
+        if (res.data.data.length > 0 && parsedRows.length === 0) {
+          throw new UpstreamError(
+            "GLEIF",
+            "GLEIF_BAD_SCHEMA",
+            "GLEIF search returned non-empty records with zero parseable entities",
+          );
+        }
+        return parsedRows;
       };
 
       const pickBest = (candidates: SlimGleifEntity[]): SlimGleifEntity | null => {
@@ -333,6 +374,12 @@ export async function fetchGleifByFilter(
     },
   });
 
+  if (value === null) {
+    negativeCache.set(cacheKey, true, NEGATIVE_CACHE_TTL_MS);
+  } else {
+    negativeCache.delete(cacheKey);
+  }
+
   return { entity: value, cacheHit };
 }
 
@@ -343,14 +390,20 @@ export async function fetchGleifParent(
   fetchImpl: typeof fetch = fetch,
   waitUntil?: (promise: Promise<unknown>) => void
 ): Promise<{ parent: SlimGleifEntity | null; cacheHit: boolean }> {
+  const cacheKey = `commerce:gleif:${relation}:${lei}`;
+  const negativeCache = getNegativeCache(cache);
+  if (negativeCache.get<true>(cacheKey).hit) {
+    return { parent: null, cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<SlimGleifEntity | null>({
-    key: `commerce:gleif:${relation}:${lei}`,
+    key: cacheKey,
     ttlMs: TTL_MS.COMMERCE_GLEIF,
     cache,
     waitUntil,
     shouldCache: (v) => v !== null,
     fetcher: async () => {
-      const res = await fetchJsonWithTimeout<{ data?: unknown }>(
+      const res = await fetchJsonWithTimeout<{ data?: unknown; errors?: unknown }>(
         `https://api.gleif.org/api/v1/lei-records/${encodeURIComponent(lei)}/${relation}`,
         {
           provider: "GLEIF",
@@ -361,10 +414,28 @@ export async function fetchGleifParent(
           fetchImpl,
         }
       );
-      if (res.status === "not_found" || !res.data?.data) return null;
-      return parseGleifNode(res.data.data);
+      if (res.status === "not_found") return null;
+      if (!isPlainObject(res.data) || "errors" in res.data || !("data" in res.data)) {
+        throw new UpstreamError("GLEIF", "GLEIF_BAD_SCHEMA", "Invalid GLEIF parent payload");
+      }
+      if (res.data.data === null) return null;
+      const parsed = parseGleifNode(res.data.data);
+      if (!parsed) {
+        throw new UpstreamError(
+          "GLEIF",
+          "GLEIF_BAD_SCHEMA",
+          "Unparseable GLEIF parent entity record",
+        );
+      }
+      return parsed;
     },
   });
+
+  if (value === null) {
+    negativeCache.set(cacheKey, true, NEGATIVE_CACHE_TTL_MS);
+  } else {
+    negativeCache.delete(cacheKey);
+  }
 
   return { parent: value, cacheHit };
 }

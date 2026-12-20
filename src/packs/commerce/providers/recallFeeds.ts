@@ -74,74 +74,95 @@ function classifyCpscSeverity(
   return "MODERATE";
 }
 
-function mapCpscRowsNewestFirst(
-  rawRows: unknown[],
-  brandLower: string | null,
-): NormalizedRecallItem[] {
-  // CPSC returns rows in ascending RecallID (oldest 1970s-2000s first).
-  // Sort newest-first by RecallDate DESC then RecallID DESC BEFORE slicing to 25 so active 2024-2026 recalls are never truncated!
-  const sortedRows = [...rawRows].sort((a, b) => {
-    const objA = a && typeof a === "object" ? (a as Record<string, unknown>) : {};
-    const objB = b && typeof b === "object" ? (b as Record<string, unknown>) : {};
-    const dateA = typeof objA.RecallDate === "string" ? objA.RecallDate.slice(0, 10) : "";
-    const dateB = typeof objB.RecallDate === "string" ? objB.RecallDate.slice(0, 10) : "";
-    if (dateA !== dateB) return dateB.localeCompare(dateA);
-    const idA = typeof objA.RecallID === "number" ? objA.RecallID : 0;
-    const idB = typeof objB.RecallID === "number" ? objB.RecallID : 0;
-    return idB - idA;
-  });
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+const MAX_CPSC_SCAN_ROWS = 2500;
+const MAX_CPSC_CACHED_ROWS = 400;
+const MAX_CPSC_RETURNED_ROWS = 25;
+const OPENFDA_404_MAX_BYTES = 16 * 1024;
 
-  const items: NormalizedRecallItem[] = [];
-  const seenNumbers = new Set<string>();
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
-  for (const raw of sortedRows) {
-    if (!raw || typeof raw !== "object") continue;
-    const row = raw as Record<string, unknown>;
+function sanitizeExternalHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512 || CONTROL_CHAR_RE.test(trimmed)) return null;
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+interface SlimCpscRecord {
+  recallNumber: string;
+  recallId: number;
+  sortDate: string;
+  recallDate: string | null;
+  severity: RecallSeverity;
+  firm: string | null;
+  title: string;
+  hazardOrReason: string | null;
+  remedy: string | null;
+  url: string | null;
+  brandHaystack: string;
+}
+
+function compareCpscRecordsNewestFirst(a: SlimCpscRecord, b: SlimCpscRecord): number {
+  if (a.sortDate !== b.sortDate) {
+    return a.sortDate > b.sortDate ? -1 : 1;
+  }
+  return b.recallId - a.recallId;
+}
+
+function slimCpscRows(rawRows: unknown[]): SlimCpscRecord[] {
+  // CPSC returns rows in ascending RecallID order (oldest first); bound scan to the newest tail window.
+  const boundedRows =
+    rawRows.length > MAX_CPSC_SCAN_ROWS ? rawRows.slice(-MAX_CPSC_SCAN_ROWS) : rawRows;
+  const byNumber = new Map<string, SlimCpscRecord>();
+
+  for (const raw of boundedRows) {
+    if (!isPlainObject(raw)) continue;
     const recallNumber =
-      typeof row.RecallNumber === "string" && row.RecallNumber.trim()
-        ? row.RecallNumber.trim()
-        : typeof row.RecallID === "number"
-          ? String(row.RecallID)
+      typeof raw.RecallNumber === "string" && raw.RecallNumber.trim()
+        ? raw.RecallNumber.trim()
+        : typeof raw.RecallID === "number"
+          ? String(raw.RecallID)
           : null;
-    if (!recallNumber || seenNumbers.has(recallNumber)) continue;
+    if (!recallNumber) continue;
 
     const title =
-      typeof row.Title === "string" && row.Title.trim()
-        ? row.Title.trim()
-        : typeof row.RecallTitle === "string" && row.RecallTitle.trim()
-          ? row.RecallTitle.trim()
+      typeof raw.Title === "string" && raw.Title.trim()
+        ? raw.Title.trim()
+        : typeof raw.RecallTitle === "string" && raw.RecallTitle.trim()
+          ? raw.RecallTitle.trim()
           : null;
     const description =
-      typeof row.Description === "string"
-        ? row.Description
-        : typeof row.RecallDescription === "string"
-          ? row.RecallDescription
+      typeof raw.Description === "string"
+        ? raw.Description
+        : typeof raw.RecallDescription === "string"
+          ? raw.RecallDescription
           : null;
     if (!title && !description) continue;
 
-    const manufacturers = extractCpscNamedList(row.Manufacturers);
-    const products = extractCpscNamedList(row.Products);
-    const hazards = extractCpscNamedList(row.Hazards);
-    const remedies = extractCpscNamedList(row.Remedies);
-    const injuries = extractCpscNamedList(row.Injuries);
+    const manufacturers = extractCpscNamedList(raw.Manufacturers);
+    const products = extractCpscNamedList(raw.Products);
+    const hazards = extractCpscNamedList(raw.Hazards);
+    const remedies = extractCpscNamedList(raw.Remedies);
+    const injuries = extractCpscNamedList(raw.Injuries);
 
-    if (brandLower) {
-      const haystack =
-        `${title ?? ""} ${description ?? ""} ${manufacturers.join(" ")} ${products.join(" ")}`.toLowerCase();
-      if (!haystack.includes(brandLower)) continue;
-    }
-
-    seenNumbers.add(recallNumber);
-    const rawDate = typeof row.RecallDate === "string" ? row.RecallDate.slice(0, 10) : null;
+    const rawDate = typeof raw.RecallDate === "string" ? raw.RecallDate.slice(0, 10) : null;
     const recallDate = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
+    const recallId =
+      typeof raw.RecallID === "number" && Number.isFinite(raw.RecallID) ? raw.RecallID : 0;
     const hazardStr = truncateClean(hazards.join("; ") || description, 200);
     const injuryStr = injuries.join("; ");
-    const url =
-      typeof row.URL === "string" && row.URL.startsWith("http")
-        ? row.URL
-        : typeof row.RecallURL === "string" && row.RecallURL.startsWith("http")
-          ? row.RecallURL
-          : null;
+    const url = sanitizeExternalHttpUrl(raw.URL) ?? sanitizeExternalHttpUrl(raw.RecallURL);
 
     let firm: string | null = manufacturers[0] ?? null;
     if (!firm && title) {
@@ -149,25 +170,64 @@ function mapCpscRowsNewestFirst(
       if (m?.[1] && m[1].length <= 80) firm = m[1].trim();
     }
 
-    items.push({
-      agency: "US_CPSC",
-      category: "consumer",
-      recall_number: recallNumber,
-      recall_date: recallDate,
-      status: "ACTIVE",
+    const brandHaystack = `${title ?? ""} ${(description ?? "").slice(0, 300)} ${manufacturers.join(" ")} ${products.join(" ")}`
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 600)
+      .toLowerCase();
+
+    const record: SlimCpscRecord = {
+      recallNumber,
+      recallId,
+      sortDate: recallDate ?? "",
+      recallDate,
       severity: classifyCpscSeverity(title ?? "", hazardStr, injuryStr),
-      classification: null,
       firm: truncateClean(firm, 100),
       title: truncateClean(title ?? products[0] ?? "CPSC Consumer Product Recall", 180)!,
-      hazard_or_reason: hazardStr,
+      hazardOrReason: hazardStr,
       remedy: truncateClean(remedies.join("; "), 140),
       url,
-    });
+      brandHaystack,
+    };
 
-    if (items.length >= 25) break;
+    const existing = byNumber.get(recallNumber);
+    if (!existing || compareCpscRecordsNewestFirst(record, existing) < 0) {
+      byNumber.set(recallNumber, record);
+    }
   }
 
-  return items;
+  const records = Array.from(byNumber.values());
+  if (records.length > MAX_CPSC_CACHED_ROWS) {
+    records.sort(compareCpscRecordsNewestFirst);
+    return records.slice(0, MAX_CPSC_CACHED_ROWS);
+  }
+  return records;
+}
+
+function selectCpscRecallsNewestFirst(
+  records: readonly SlimCpscRecord[],
+  brandLower: string | null,
+): NormalizedRecallItem[] {
+  // Filter by brand BEFORE sorting so non-matching rows are discarded immediately
+  const matching = brandLower
+    ? records.filter((rec) => rec.brandHaystack.includes(brandLower))
+    : [...records];
+  matching.sort(compareCpscRecordsNewestFirst);
+
+  return matching.slice(0, MAX_CPSC_RETURNED_ROWS).map((rec) => ({
+    agency: "US_CPSC",
+    category: "consumer",
+    recall_number: rec.recallNumber,
+    recall_date: rec.recallDate,
+    status: "ACTIVE",
+    severity: rec.severity,
+    classification: null,
+    firm: rec.firm,
+    title: rec.title,
+    hazard_or_reason: rec.hazardOrReason,
+    remedy: rec.remedy,
+    url: rec.url,
+  }));
 }
 
 export async function fetchCpscRecalls(
@@ -177,58 +237,59 @@ export async function fetchCpscRecalls(
   fetchImpl: typeof fetch = fetch,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<{ items: NormalizedRecallItem[]; cacheHit: boolean }> {
-  const normKey = JSON.stringify([
-    query.trim().replace(/\s+/g, " ").toLowerCase(),
-    (brand ?? "").trim().replace(/\s+/g, " ").toLowerCase(),
-  ]);
-  const { value, cacheHit } = await withTwoTierCache<NormalizedRecallItem[]>({
-    key: `commerce:cpsc:${normKey}`,
-    ttlMs: TTL_MS.COMMERCE_CPSC_RECALLS,
-    cache,
-    waitUntil,
-    fetcher: async () => {
-      const runCpscQuery = async (extraParams: Record<string, string>, retries: number = 1) => {
+  const normQuery = query.trim().replace(/\s+/g, " ").toLowerCase();
+  const brandLower = brand ? brand.trim().replace(/\s+/g, " ").toLowerCase() : null;
+
+  const fetchCachedCpscFeed = async (
+    field: "ProductName" | "RecallTitle",
+    retries: number,
+  ): Promise<{ records: SlimCpscRecord[]; cacheHit: boolean }> => {
+    const cacheKey = `commerce:cpsc:v2:${field === "ProductName" ? "product" : "title"}:${normQuery}`;
+    const { value, cacheHit } = await withTwoTierCache<SlimCpscRecord[]>({
+      key: cacheKey,
+      ttlMs: TTL_MS.COMMERCE_CPSC_RECALLS,
+      cache,
+      waitUntil,
+      fetcher: async () => {
         const params = new URLSearchParams({
           format: "json",
-          ...extraParams,
+          [field]: query,
         });
-        const res = await fetchJsonWithTimeout<unknown[]>(
+        const res = await fetchJsonWithTimeout<unknown>(
           `https://www.saferproducts.gov/RestWebServices/Recall?${params.toString()}`,
           {
             provider: "US_CPSC",
             timeoutMs: 4500,
             retries,
-            allow404: true,
             maxBytes: 6 * 1024 * 1024,
             fetchImpl,
           },
         );
-        if (res.status === "not_found" || res.data === null) return [];
-        if (!Array.isArray(res.data)) {
+        if (res.status !== "ok" || !Array.isArray(res.data)) {
           throw new UpstreamError(
             "US_CPSC",
             "CPSC_BAD_SCHEMA",
             "Invalid US CPSC Recall JSON array",
           );
         }
-        return res.data;
-      };
+        return slimCpscRows(res.data);
+      },
+    });
+    return { records: value, cacheHit };
+  };
 
-      const brandLower = brand ? brand.trim().toLowerCase() : null;
-      const productRows = await runCpscQuery({ ProductName: query });
-      let items = mapCpscRowsNewestFirst(productRows, brandLower);
+  const productFeed = await fetchCachedCpscFeed("ProductName", 1);
+  let items = selectCpscRecallsNewestFirst(productFeed.records, brandLower);
+  let allCacheHits = productFeed.cacheHit;
 
-      // Fallback to RecallTitle if ProductName yielded 0 matches (including when brand filter narrowed ProductName to 0)
-      if (items.length === 0) {
-        const titleRows = await runCpscQuery({ RecallTitle: query }, 0);
-        items = mapCpscRowsNewestFirst(titleRows, brandLower);
-      }
+  // Fallback to RecallTitle if ProductName yielded 0 matches (cached independently by query alone)
+  if (items.length === 0) {
+    const titleFeed = await fetchCachedCpscFeed("RecallTitle", 0);
+    items = selectCpscRecallsNewestFirst(titleFeed.records, brandLower);
+    allCacheHits = productFeed.cacheHit && titleFeed.cacheHit;
+  }
 
-      return items;
-    },
-  });
-
-  return { items: value, cacheHit };
+  return { items, cacheHit: allCacheHits };
 }
 
 function normalizeFdaDate(raw: unknown): string | null {
@@ -256,6 +317,54 @@ function mapFdaSeverity(classification: string | null): RecallSeverity {
     return "LOW";
   }
   return "MODERATE";
+}
+
+async function isAuthoritativeOpenFdaNotFound(response: Response): Promise<boolean> {
+  let rawText = "";
+  if (response.body) {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > OPENFDA_404_MAX_BYTES) {
+          await reader.cancel().catch(() => {});
+          return false;
+        }
+        chunks.push(value);
+      }
+    } catch {
+      await reader.cancel().catch(() => {});
+      return false;
+    }
+    const combined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    rawText = new TextDecoder().decode(combined);
+  } else {
+    rawText = await response.text().catch(() => "");
+    if (new TextEncoder().encode(rawText).byteLength > OPENFDA_404_MAX_BYTES) {
+      return false;
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    return (
+      isPlainObject(parsed) &&
+      isPlainObject(parsed.error) &&
+      parsed.error.code === "NOT_FOUND"
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function fetchOpenFdaRecalls(
@@ -295,18 +404,30 @@ export async function fetchOpenFdaRecalls(
       }
       const url = `https://api.fda.gov/${vertical}/enforcement.json?search=${encodeURIComponent(clauses[0]!)}${cleanBrand ? `+AND+${encodeURIComponent(clauses[1]!)}` : ""}&sort=recall_initiation_date:desc&limit=8`;
 
+      // Inspect HTTP 404 body to confirm openFDA's authoritative JSON error.code === "NOT_FOUND"
+      const openFdaFetch: typeof fetch = async (input, init) => {
+        const response = await fetchImpl(input, init);
+        if (response.status !== 404) {
+          return response;
+        }
+        const confirmedNotFound = await isAuthoritativeOpenFdaNotFound(response);
+        if (confirmedNotFound) {
+          return new Response(JSON.stringify({ results: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      };
+
       const res = await fetchJsonWithTimeout<{ results?: unknown }>(url, {
         provider: "OPENFDA",
         timeoutMs: 4500,
         redirectPolicy: "error",
-        allow404: true, // openFDA returns HTTP 404 NOT_FOUND when zero enforcement records match
-        fetchImpl,
+        fetchImpl: openFdaFetch,
       });
 
-      if (res.status === "not_found") {
-        return [];
-      }
-      if (!Array.isArray(res.data?.results)) {
+      if (res.status !== "ok" || !isPlainObject(res.data) || !Array.isArray(res.data.results)) {
         throw new UpstreamError(
           "OPENFDA",
           "OPENFDA_BAD_SCHEMA",

@@ -6,6 +6,8 @@ import {
   withTwoTierCache,
 } from "../../../lib/cache";
 import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
+import { extractRegistrableDomain } from "../validation";
+import { getNegativeCache, NEGATIVE_CACHE_TTL_MS } from "./negativeCache";
 
 const CF_DOH_URL = "https://cloudflare-dns.com/dns-query";
 const CF_SECURITY_DOH_URL = "https://security.cloudflare-dns.com/dns-query";
@@ -320,6 +322,7 @@ export function parseHttpsSvcbAnswers(answers: readonly DohAnswer[]): ParsedHttp
 
 const MAX_CAA_PARENT_CLIMB_HOPS = 8;
 
+// Climb parent labels strictly in RFC 8659 order without leapfrogging uninspected intermediate zones.
 function buildCaaParentCandidates(domain: string, registrableDomain: string): string[] {
   if (domain === registrableDomain) return [];
   if (!domain.endsWith(`.${registrableDomain}`)) {
@@ -546,10 +549,16 @@ export async function fetchDomainDnsBundle(
   fetchImpl: typeof fetch = fetch,
   waitUntil?: (promise: Promise<unknown>) => void
 ): Promise<{ status: "not_found"; cacheHit: boolean } | { status: "ok"; data: DomainDnsBundle; cacheHit: boolean }> {
+  const cacheKey = `doh:trust:v4:${domain}`;
+  const negativeCache = getNegativeCache(cache);
+  if (negativeCache.get<true>(cacheKey).hit) {
+    return { status: "not_found", cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<
     { status: "not_found" } | { status: "ok"; data: DomainDnsBundle }
   >({
-    key: `doh:trust:v4:${domain}`,
+    key: cacheKey,
     ttlMs: TTL_MS.NET_DOMAIN_DOH,
     cache,
     waitUntil,
@@ -738,8 +747,10 @@ export async function fetchDomainDnsBundle(
   });
 
   if (value.status === "not_found") {
+    negativeCache.set(cacheKey, true, NEGATIVE_CACHE_TTL_MS);
     return { status: "not_found", cacheHit };
   }
+  negativeCache.delete(cacheKey);
   return { status: "ok", data: value.data, cacheHit };
 }
 
@@ -755,7 +766,20 @@ const BLOCKED_RDAP_TLDS = [
   "invalid",
   "test",
   "example",
+  "alt",
+  "corp",
+  "home",
+  "lan",
+  "intranet",
+  "private",
 ] as const;
+const BLOCKED_RDAP_DOMAINS = ["exactjson.com", "workers.dev"] as const;
+const RDAP_DOMAIN_PATH_RE = /\/domain\/[^/]+(?:\/)?$/i;
+
+export interface RdapRedirectValidationOptions {
+  allowedHosts?: ReadonlySet<string>;
+  initialBaseUrl?: string;
+}
 
 function isAllowedRdapHostname(hostname: string): boolean {
   const lowerHost = hostname.toLowerCase();
@@ -767,35 +791,94 @@ function isAllowedRdapHostname(hostname: string): boolean {
       return false;
     }
   }
+  for (const blockedDomain of BLOCKED_RDAP_DOMAINS) {
+    if (lowerHost === blockedDomain || lowerHost.endsWith(`.${blockedDomain}`)) {
+      return false;
+    }
+  }
   return true;
 }
 
-export function sanitizeRdapUrl(rawUrl: unknown): string | null {
+function parseSafeRdapHttpsUrl(rawUrl: unknown): URL | null {
   if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes("?")) return null;
   try {
-    const parsed = new URL(rawUrl.trim());
+    const parsed = new URL(trimmed);
     if (
       parsed.protocol !== "https:" ||
       parsed.username ||
       parsed.password ||
       (parsed.port !== "" && parsed.port !== "443") ||
+      parsed.search !== "" ||
       parsed.hash ||
       !isAllowedRdapHostname(parsed.hostname)
     ) {
       return null;
     }
-    const lowerHost = parsed.hostname.toLowerCase();
-    return `https://${lowerHost}${parsed.pathname}${parsed.search}`;
+    return parsed;
   } catch {
     return null;
   }
 }
 
+export function extractIanaRdapHosts(ianaMap: ReadonlyMap<string, string>): ReadonlySet<string> {
+  const hosts = new Set<string>();
+  for (const baseUrl of ianaMap.values()) {
+    const parsed = parseSafeRdapHttpsUrl(baseUrl);
+    if (parsed) {
+      hosts.add(parsed.hostname.toLowerCase());
+    }
+  }
+  return hosts;
+}
+
+export function sanitizeRdapUrl(
+  rawUrl: unknown,
+  options?: RdapRedirectValidationOptions,
+): string | null {
+  const parsed = parseSafeRdapHttpsUrl(rawUrl);
+  if (!parsed) return null;
+  if (!RDAP_DOMAIN_PATH_RE.test(parsed.pathname)) {
+    return null;
+  }
+
+  const lowerHost = parsed.hostname.toLowerCase();
+  if (options && (options.allowedHosts !== undefined || options.initialBaseUrl !== undefined)) {
+    const allowedByBootstrap = options.allowedHosts?.has(lowerHost) ?? false;
+    let allowedByRegistrable = false;
+    if (!allowedByBootstrap && options.initialBaseUrl) {
+      const initialParsed = parseSafeRdapHttpsUrl(options.initialBaseUrl);
+      if (initialParsed) {
+        const initialHost = initialParsed.hostname.toLowerCase();
+        allowedByRegistrable =
+          lowerHost === initialHost ||
+          extractRegistrableDomain(lowerHost) === extractRegistrableDomain(initialHost);
+      }
+    }
+    if (!allowedByBootstrap && !allowedByRegistrable) {
+      return null;
+    }
+  }
+
+  return `https://${lowerHost}${parsed.pathname}`;
+}
+
+export function createRdapRedirectValidator(
+  rdapBase: string,
+  ianaMap: ReadonlyMap<string, string>,
+): (url: string) => string | null {
+  const allowedHosts = extractIanaRdapHosts(ianaMap);
+  return (nextUrl: string) =>
+    sanitizeRdapUrl(nextUrl, {
+      allowedHosts,
+      initialBaseUrl: rdapBase,
+    });
+}
+
 function sanitizeRdapBaseUrl(rawUrl: unknown): string | null {
-  const safe = sanitizeRdapUrl(rawUrl);
-  if (!safe) return null;
-  const parsed = new URL(safe);
-  if (parsed.search) return null;
+  const parsed = parseSafeRdapHttpsUrl(rawUrl);
+  if (!parsed) return null;
   const normalizedPath = parsed.pathname.endsWith("/")
     ? parsed.pathname
     : `${parsed.pathname}/`;
@@ -908,8 +991,26 @@ export async function fetchDomainRdapInfo(
     };
   }
 
+  const cacheKey = `rdap:domain:v2:${registrableDomain}`;
+  const negativeCache = getNegativeCache(cache);
+  if (negativeCache.get<true>(cacheKey).hit) {
+    return {
+      info: {
+        rdapSupported: true,
+        recordFound: false,
+        registeredAt: null,
+        expiresAt: null,
+        registrar: null,
+        transferLocked: null,
+        registryHold: null,
+      },
+      cacheHit: true,
+    };
+  }
+
+  const validateRedirectUrl = createRdapRedirectValidator(rdapBase, ianaMap);
   const { value, cacheHit } = await withTwoTierCache<DomainRdapInfo>({
-    key: `rdap:domain:v2:${registrableDomain}`,
+    key: cacheKey,
     ttlMs: TTL_MS.NET_RDAP_DOMAIN,
     cache,
     waitUntil,
@@ -924,7 +1025,7 @@ export async function fetchDomainRdapInfo(
           retries: 0,
           redirectPolicy: "validated",
           maxRedirects: 3,
-          validateRedirectUrl: sanitizeRdapUrl,
+          validateRedirectUrl,
           headers: { Accept: "application/rdap+json, application/json" },
           fetchImpl,
         }
@@ -992,6 +1093,12 @@ export async function fetchDomainRdapInfo(
       };
     },
   });
+
+  if (value.rdapSupported && !value.recordFound) {
+    negativeCache.set(cacheKey, true, NEGATIVE_CACHE_TTL_MS);
+  } else if (value.recordFound) {
+    negativeCache.delete(cacheKey);
+  }
 
   return { info: value, cacheHit };
 }

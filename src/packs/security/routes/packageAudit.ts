@@ -4,6 +4,7 @@ import { UpstreamError } from "../../../lib/http";
 import { createWaitUntil } from "../../../middleware/telemetry";
 import type { AppBindings } from "../../../types";
 import { fetchPackageAuditBundle, type PackageRawBundle } from "../providers/ossSupplyChain";
+import { getNegativeCache, NEGATIVE_CACHE_TTL_MS } from "../providers/negativeCache";
 import { computePackageAudit } from "../services/packageAudit";
 import { parsePackageInput } from "../validation";
 
@@ -35,6 +36,18 @@ export function createPackageAuditHandler(deps: PackageAuditDeps = {}) {
     c.set("query_target", targetLabel);
 
     const cacheKey = `oss:pkg:${input.ecosystem}:${input.packageName}:${input.version ?? "@default"}`;
+    const negativeCache = getNegativeCache(cache);
+    if (negativeCache.get<true>(cacheKey).hit) {
+      c.set("cache_status", "HIT");
+      c.set("upstream_error", "PACKAGE_NOT_FOUND");
+      return c.json(
+        {
+          error: "PACKAGE_NOT_FOUND",
+          message: `Package '${targetLabel}' was not found. Payment was not settled.`,
+        },
+        404
+      );
+    }
 
     try {
       const { value, cacheHit } = await withTwoTierCache<
@@ -51,6 +64,7 @@ export function createPackageAuditHandler(deps: PackageAuditDeps = {}) {
       c.set("cache_status", cacheHit ? "HIT" : "MISS");
 
       if (value.status === "not_found") {
+        negativeCache.set(cacheKey, true, NEGATIVE_CACHE_TTL_MS);
         c.set("upstream_error", "PACKAGE_NOT_FOUND");
         return c.json(
           {
@@ -60,6 +74,7 @@ export function createPackageAuditHandler(deps: PackageAuditDeps = {}) {
           404
         );
       }
+      negativeCache.delete(cacheKey);
 
       c.set("upstream_source", value.bundle.sources.join(","));
       return c.json(

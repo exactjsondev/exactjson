@@ -39,19 +39,25 @@ export function createVatVerifyHandler(deps: VatVerifyDeps = {}) {
     }
 
     const input = parsed.value;
+    const bicCheck = input.bicRaw ? validateBicCode(input.bicRaw) : null;
+    const ibanPrefixCandidate = input.ibanRaw
+      ? input.ibanRaw.replace(/[\s-]+/g, "").toUpperCase().slice(0, 2)
+      : "";
+    const safeIbanPrefix = /^[A-Z]{2}$/.test(ibanPrefixCandidate) ? ibanPrefixCandidate : "invalid";
     const targetLabel = input.vat
       ? `vat:${input.vat.isoCountry}`
       : input.ibanRaw
-        ? `iban:${input.ibanRaw.replace(/[\s-]+/g, "").slice(0, 2).toUpperCase() || "XX"}`
+        ? `iban:${safeIbanPrefix}`
         : input.bicRaw
-          ? input.bicRaw.trim().toUpperCase().slice(0, 11)
+          ? bicCheck?.valid
+            ? bicCheck.normalized11
+            : "bic:invalid"
           : input.leiRaw
             ? "lei:checked"
             : "check";
     c.set("query_target", targetLabel);
 
     const waitUntil = createWaitUntil(c);
-    const bicCheck = input.bicRaw ? validateBicCode(input.bicRaw) : null;
     const shouldQueryGleifBic = Boolean(bicCheck?.valid);
 
     try {

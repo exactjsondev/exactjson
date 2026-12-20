@@ -1,6 +1,10 @@
 import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
 import { toFiniteNumber } from "../../../lib/numbers";
-import type { ParsedPackageInput } from "../validation";
+import { type ParsedPackageInput, SAFE_VERSION_RE } from "../validation";
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
 interface RawDepsPackage {
   versions?: Array<{
@@ -191,6 +195,13 @@ export async function fetchPackageAuditBundle(
   if (!targetVersion) {
     return { status: "not_found" };
   }
+  if (!SAFE_VERSION_RE.test(targetVersion) || targetVersion.includes("..")) {
+    throw new UpstreamError(
+      "DEPS_DEV",
+      "DEPS_DEV_BAD_SCHEMA",
+      "Invalid package version returned by deps.dev",
+    );
+  }
 
   const verUrl = `https://api.deps.dev/v3/systems/${input.depsDevSystem}/packages/${encodedPkg}/versions/${encodeURIComponent(targetVersion)}`;
 
@@ -219,17 +230,38 @@ export async function fetchPackageAuditBundle(
           maxBytes: 6 * 1024 * 1024,
           fetchImpl,
         });
-        if (
-          npmPackRes.status === "ok" &&
-          npmPackRes.data?.versions &&
-          typeof npmPackRes.data.versions === "object" &&
-          Object.hasOwn(npmPackRes.data.versions, targetVersion)
-        ) {
-          versionDoc = npmPackRes.data.versions[targetVersion] ?? null;
+        if (npmPackRes.status === "ok") {
+          const packRaw = npmPackRes.data as unknown;
+          if (
+            !isPlainObject(packRaw) ||
+            "error" in packRaw ||
+            "errors" in packRaw ||
+            !isPlainObject(packRaw.versions)
+          ) {
+            throw new UpstreamError(
+              "NPM_REGISTRY",
+              "NPM_REGISTRY_BAD_SCHEMA",
+              "Invalid npm abbreviated packument payload",
+            );
+          }
+          if (Object.hasOwn(packRaw.versions, targetVersion)) {
+            const matched = packRaw.versions[targetVersion];
+            if (!isPlainObject(matched)) {
+              throw new UpstreamError(
+                "NPM_REGISTRY",
+                "NPM_REGISTRY_BAD_SCHEMA",
+                "Invalid npm version entry in packument",
+              );
+            }
+            versionDoc = matched as { deprecated?: unknown; scripts?: Record<string, unknown> };
+          }
         }
       } else {
         const npmUrl = `https://registry.npmjs.org/${encodeURIComponent(input.packageName)}/${encodeURIComponent(targetVersion)}`;
         const npmRes = await fetchJsonWithTimeout<{
+          name?: unknown;
+          version?: unknown;
+          versions?: unknown;
           deprecated?: unknown;
           scripts?: Record<string, unknown>;
         }>(npmUrl, {
@@ -239,8 +271,22 @@ export async function fetchPackageAuditBundle(
           allow404: true,
           fetchImpl,
         });
-        if (npmRes.status === "ok" && npmRes.data && typeof npmRes.data === "object") {
-          versionDoc = npmRes.data;
+        if (npmRes.status === "ok") {
+          const docRaw = npmRes.data as unknown;
+          const hasValidRoot =
+            isPlainObject(docRaw) &&
+            !("error" in docRaw) &&
+            !("errors" in docRaw) &&
+            ((typeof docRaw.name === "string" && typeof docRaw.version === "string") ||
+              isPlainObject(docRaw.versions));
+          if (!hasValidRoot) {
+            throw new UpstreamError(
+              "NPM_REGISTRY",
+              "NPM_REGISTRY_BAD_SCHEMA",
+              "Invalid npm version metadata payload",
+            );
+          }
+          versionDoc = docRaw as { deprecated?: unknown; scripts?: Record<string, unknown> };
         }
       }
 
@@ -291,14 +337,24 @@ export async function fetchPackageAuditBundle(
           sdistOnlyWarning: false,
         };
       }
-      const urls = Array.isArray(pypiRes.data.urls) ? pypiRes.data.urls : [];
+      const pypiRaw = pypiRes.data as unknown;
+      if (
+        !isPlainObject(pypiRaw) ||
+        "error" in pypiRaw ||
+        "errors" in pypiRaw ||
+        !isPlainObject(pypiRaw.info) ||
+        !Array.isArray(pypiRaw.urls)
+      ) {
+        throw new UpstreamError("PYPI", "PYPI_BAD_SCHEMA", "Invalid PyPI package metadata payload");
+      }
+      const urls = pypiRaw.urls as Array<{ packagetype?: unknown }>;
       const hasWheel = urls.some((u) => u?.packagetype === "bdist_wheel");
       const hasSdist = urls.some((u) => u?.packagetype === "sdist");
       return {
         source: "pypi_json",
         found: true,
         isDeprecated: false,
-        isYanked: pypiRes.data.info?.yanked === true,
+        isYanked: pypiRaw.info.yanked === true,
         installHooks: [],
         sdistOnlyWarning: hasSdist && !hasWheel,
       };
@@ -314,11 +370,34 @@ export async function fetchPackageAuditBundle(
       allow404: true,
       fetchImpl,
     });
+    if (cargoRes.status === "not_found") {
+      return {
+        source: "crates_io",
+        found: false,
+        isDeprecated: false,
+        isYanked: false,
+        installHooks: [],
+        sdistOnlyWarning: false,
+      };
+    }
+    const cargoRaw = cargoRes.data as unknown;
+    if (
+      !isPlainObject(cargoRaw) ||
+      "error" in cargoRaw ||
+      "errors" in cargoRaw ||
+      !isPlainObject(cargoRaw.version)
+    ) {
+      throw new UpstreamError(
+        "CRATES_IO",
+        "CRATES_IO_BAD_SCHEMA",
+        "Invalid crates.io version metadata payload",
+      );
+    }
     return {
       source: "crates_io",
-      found: cargoRes.status === "ok",
+      found: true,
       isDeprecated: false,
-      isYanked: cargoRes.status === "ok" && cargoRes.data.version?.yanked === true,
+      isYanked: cargoRaw.version.yanked === true,
       installHooks: [],
       sdistOnlyWarning: false,
     };
@@ -366,7 +445,11 @@ export async function fetchPackageAuditBundle(
     throw new UpstreamError("OSV", "OSV_BAD_SCHEMA", "Malformed OSV response payload");
   }
 
-  const verData = verRes.data;
+  if (!isPlainObject(verRes.data)) {
+    throw new UpstreamError("DEPS_DEV", "DEPS_DEV_BAD_SCHEMA", "Invalid deps.dev version payload");
+  }
+
+  const verData = verRes.data as RawDepsVersion;
   const sourceRepo = extractRepoProjectId(verData.links);
 
   let scorecard: PackageRawBundle["scorecard"] = null;

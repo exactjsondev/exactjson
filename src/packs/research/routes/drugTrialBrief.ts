@@ -115,7 +115,7 @@ export function createDrugTrialBriefHandler(deps: DrugTrialBriefDeps = {}) {
         upstreamDataTimestamp: ctgovDataTimestamp,
         nowMs: currentNowMs,
       });
-      if (rxRes?.data.rxcui && !input.nct) {
+      if (rxRes?.data.rxcui && /^\d{1,12}$/.test(rxRes.data.rxcui) && !input.nct) {
         c.set("query_target", `rxcui:${rxRes.data.rxcui}`);
       }
       c.set("upstream_source", sources.join(","));

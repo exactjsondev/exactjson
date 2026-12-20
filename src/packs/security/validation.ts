@@ -28,7 +28,7 @@ const ECOSYSTEM_ALIASES: Readonly<Record<string, PackageEcosystem>> = {
 const NPM_PKG_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 const PYPI_PKG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
 const CARGO_PKG_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
-const SAFE_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9.+_~-]{0,63}$/;
+export const SAFE_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9.+_~-]{0,63}$/;
 
 export function parsePackageInput(
   rawPkg: string | undefined,
@@ -96,7 +96,7 @@ export function parsePackageInput(
 
   const normalizedPackageName =
     ecosystem === "pypi"
-      ? pkgTrimmed.toLowerCase().replace(/[_.]+/g, "-")
+      ? pkgTrimmed.toLowerCase().replace(/[-_.]+/g, "-")
       : ecosystem === "cargo"
         ? pkgTrimmed.toLowerCase()
         : pkgTrimmed;
@@ -332,6 +332,18 @@ function isBareOriginUrl(parsedUrl: URL): boolean {
     !parsedUrl.search &&
     !parsedUrl.hash
   );
+}
+
+export function extractRegistrableDomain(hostname: string): string {
+  const labels = hostname.toLowerCase().split(".").filter(Boolean);
+  if (labels.length <= 2) {
+    return labels.join(".");
+  }
+  const lastTwo = labels.slice(-2).join(".");
+  if (TWO_LEVEL_SLDS.has(lastTwo)) {
+    return labels.slice(-3).join(".");
+  }
+  return lastTwo;
 }
 
 export interface ParsedDomain {

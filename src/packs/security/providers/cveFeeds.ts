@@ -7,6 +7,7 @@ import {
 } from "../../../lib/cache";
 import { UpstreamError, fetchJsonWithTimeout } from "../../../lib/http";
 import { toFiniteNumber } from "../../../lib/numbers";
+import { getNegativeCache, NEGATIVE_CACHE_TTL_MS } from "./negativeCache";
 
 const CISA_KEV_URL =
   "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
@@ -112,8 +113,16 @@ function parseMitreCveRecord(
   if (raw.dataType !== "CVE_RECORD" || !meta) {
     throw new UpstreamError("MITRE_CVE", "MITRE_CVE_BAD_SCHEMA", "Invalid MITRE CVE 5.1 record");
   }
-  if (typeof meta.state === "string" && meta.state.toUpperCase() === "REJECTED") {
+  const state = typeof meta.state === "string" ? meta.state.trim().toUpperCase() : "";
+  if (state === "REJECTED" || state === "RESERVED") {
     return { status: "not_found" };
+  }
+  if (state !== "PUBLISHED") {
+    throw new UpstreamError(
+      "MITRE_CVE",
+      "MITRE_CVE_BAD_SCHEMA",
+      `Unexpected MITRE CVE record state '${state || "MISSING"}'`,
+    );
   }
 
   const containers =
@@ -236,10 +245,16 @@ export async function fetchOsvCveDetail(
   fetchImpl: typeof fetch = fetch,
   waitUntil?: (promise: Promise<unknown>) => void
 ): Promise<{ status: "not_found"; cacheHit: boolean } | { status: "ok"; data: OsvVulnDetail; cacheHit: boolean }> {
+  const cacheKey = `cve:detail:${cveId}`;
+  const negativeCache = getNegativeCache(cache);
+  if (negativeCache.get<true>(cacheKey).hit) {
+    return { status: "not_found", cacheHit: true };
+  }
+
   const { value, cacheHit } = await withTwoTierCache<
     { status: "not_found" } | { status: "ok"; data: OsvVulnDetail }
   >({
-    key: `cve:detail:${cveId}`,
+    key: cacheKey,
     ttlMs: TTL_MS.SEC_CVE_DETAIL,
     cache,
     waitUntil,
@@ -359,8 +374,10 @@ export async function fetchOsvCveDetail(
   });
 
   if (value.status === "not_found") {
+    negativeCache.set(cacheKey, true, NEGATIVE_CACHE_TTL_MS);
     return { status: "not_found", cacheHit };
   }
+  negativeCache.delete(cacheKey);
   return { status: "ok", data: value.data, cacheHit };
 }
 

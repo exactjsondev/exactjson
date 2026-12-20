@@ -26,6 +26,7 @@ import {
   parsePackageInput,
   parseRuntimeInput,
 } from "../src/packs/security/validation";
+import { createRdapRedirectValidator } from "../src/packs/security/providers/dnsRdap";
 import {
   parseAirportInput,
   parseDestinationCountry,
@@ -326,6 +327,159 @@ describe("Input validators, Punycode/IDN, ISO checksums, streaming limits, and S
       }),
       { numRuns: 10 },
     );
+  });
+
+  it("enforces validated RDAP redirect allowlists against IPv4/IPv6 literals, self-origin, arbitrary hosts, special-use TLDs, and multi-hop chains", async () => {
+    const ianaMap = new Map<string, string>([
+      ["com", "https://rdap.verisign.com/com/v1/"],
+      ["org", "https://rdap.publicinterestregistry.org/rdap/"],
+      ["uk", "https://rdap.nominet.uk/uk/"],
+    ]);
+    const initialBase = "https://rdap.verisign.com/com/v1/";
+    const initialUrl = `${initialBase}domain/stripe.com`;
+    const validateRedirectUrl = createRdapRedirectValidator(initialBase, ianaMap);
+
+    const redirectStatusArb = fc.constantFrom(301, 302, 303, 307, 308);
+    const unsafeRdapLocationArb = fc.oneof(
+      fc.constantFrom(
+        // IPv4 and IPv6 literals (including link-local metadata and loopback)
+        "https://127.0.0.1/domain/stripe.com",
+        "https://169.254.169.254/domain/stripe.com",
+        "https://10.0.0.1/domain/stripe.com",
+        "https://2130706433/domain/stripe.com",
+        "https://[::1]/domain/stripe.com",
+        "https://[fe80::1]/domain/stripe.com",
+        "https://[::ffff:127.0.0.1]/domain/stripe.com",
+        // Self-origin and Worker platform hosts
+        "https://exactjson.com/domain/stripe.com",
+        "https://api.exactjson.com/domain/stripe.com",
+        "https://exactjson.workers.dev/domain/stripe.com",
+        "https://staging.my-worker.workers.dev/domain/stripe.com",
+        // Arbitrary external public hosts not in IANA bootstrap or initial registrable domain
+        "https://attacker.example.net/rdap/domain/stripe.com",
+        "https://rdap.evil-registrar.io/domain/stripe.com",
+        "https://evil.co.uk/domain/stripe.com",
+        // Special-use and private TLDs
+        "https://rdap.internal/domain/stripe.com",
+        "https://rdap.alt/domain/stripe.com",
+        "https://rdap.corp/domain/stripe.com",
+        "https://rdap.home/domain/stripe.com",
+        "https://rdap.lan/domain/stripe.com",
+        "https://rdap.intranet/domain/stripe.com",
+        "https://rdap.private/domain/stripe.com",
+        "https://rdap.local/domain/stripe.com",
+        "https://rdap.onion/domain/stripe.com",
+        // Non-/domain/ paths, query strings, non-443 ports, credentials, HTTP downgrade
+        "https://rdap.verisign.com/com/v1/entity/ADMIN",
+        "https://rdap.verisign.com/com/v1/domain/stripe.com?token=leak",
+        "https://rdap.verisign.com/com/v1/domain/stripe.com?",
+        "https://rdap.verisign.com:8443/com/v1/domain/stripe.com",
+        "https://user:pass@rdap.verisign.com/com/v1/domain/stripe.com",
+        "http://rdap.verisign.com/com/v1/domain/stripe.com",
+      ),
+      fc
+        .constantFrom("alt", "corp", "home", "lan", "intranet", "private", "local", "internal")
+        .map((tld) => `https://rdap.${tld}/domain/stripe.com`),
+    );
+
+    await fc.assert(
+      fc.asyncProperty(redirectStatusArb, unsafeRdapLocationArb, async (status, location) => {
+        const visitedUrls: string[] = [];
+        const mockFetch: typeof fetch = async (input) => {
+          visitedUrls.push(String(input));
+          return new Response(null, { status, headers: { Location: location } });
+        };
+
+        await expect(
+          fetchJsonWithTimeout(initialUrl, {
+            provider: "RDAP",
+            redirectPolicy: "validated",
+            maxRedirects: 3,
+            validateRedirectUrl,
+            retries: 0,
+            fetchImpl: mockFetch,
+          }),
+        ).rejects.toMatchObject({ code: "RDAP_REDIRECT_BLOCKED" });
+
+        // Must block before executing any hop to the untrusted redirect target
+        expect(visitedUrls).toEqual([initialUrl]);
+      }),
+      { numRuns: 80 },
+    );
+
+    // Multi-hop validated chain: legitimate IANA/same-registrable hops succeed up to maxRedirects,
+    // while a hostile 2nd hop or >maxRedirects chain fails closed before hitting the hostile target
+    const validHops = [
+      "https://rdap2.verisign.com/com/v1/domain/stripe.com",
+      "https://rdap.publicinterestregistry.org/rdap/domain/stripe.com",
+    ];
+    const visitedValid: string[] = [];
+    const okChainFetch: typeof fetch = async (input) => {
+      visitedValid.push(String(input));
+      const idx = visitedValid.length - 1;
+      if (idx < validHops.length) {
+        return new Response(null, { status: 302, headers: { Location: validHops[idx]! } });
+      }
+      return new Response(JSON.stringify({ ldhName: "STRIPE.COM" }), { status: 200 });
+    };
+    const okRes = await fetchJsonWithTimeout<{ ldhName?: string }>(initialUrl, {
+      provider: "RDAP",
+      redirectPolicy: "validated",
+      maxRedirects: 3,
+      validateRedirectUrl,
+      retries: 0,
+      fetchImpl: okChainFetch,
+    });
+    expect(okRes.status).toBe("ok");
+    expect(visitedValid).toEqual([initialUrl, ...validHops]);
+
+    const visitedPoisoned: string[] = [];
+    const poisonedHopFetch: typeof fetch = async (input) => {
+      visitedPoisoned.push(String(input));
+      if (visitedPoisoned.length === 1) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://rdap2.verisign.com/com/v1/domain/stripe.com" },
+        });
+      }
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "https://exactjson.com/domain/stripe.com" },
+      });
+    };
+    await expect(
+      fetchJsonWithTimeout(initialUrl, {
+        provider: "RDAP",
+        redirectPolicy: "validated",
+        maxRedirects: 3,
+        validateRedirectUrl,
+        retries: 0,
+        fetchImpl: poisonedHopFetch,
+      }),
+    ).rejects.toMatchObject({ code: "RDAP_REDIRECT_BLOCKED" });
+    expect(visitedPoisoned).toEqual([
+      initialUrl,
+      "https://rdap2.verisign.com/com/v1/domain/stripe.com",
+    ]);
+
+    let loopCount = 0;
+    await expect(
+      fetchJsonWithTimeout(initialUrl, {
+        provider: "RDAP",
+        redirectPolicy: "validated",
+        maxRedirects: 3,
+        validateRedirectUrl,
+        retries: 0,
+        fetchImpl: async () => {
+          loopCount += 1;
+          return new Response(null, {
+            status: 302,
+            headers: { Location: `https://rdap${loopCount}.verisign.com/com/v1/domain/stripe.com` },
+          });
+        },
+      }),
+    ).rejects.toMatchObject({ code: "RDAP_TOO_MANY_REDIRECTS" });
+    expect(loopCount).toBe(4);
   });
 
   it("enforces exact byte limits across arbitrary ReadableStream chunk boundaries in readJsonBodyWithLimit", async () => {
