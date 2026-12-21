@@ -1,9 +1,9 @@
 import type { Context } from "hono";
 import type { AppBindings } from "../types";
 
-// style-src retains 'unsafe-inline' for static inline <style> shell CSS and legacy clipboard styling in public/ui.js
+// Strict HTML CSP: static cached /portal.css (style-src 'self'), external /theme-init.js + /ui.js (script-src 'self'), and manual same-origin /health + unpaid 402 quote probes (connect-src 'self')
 export const HTML_CSP =
-  "default-src 'none'; script-src 'self'; font-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; font-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 export const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=()";
 export const HSTS_HEADER = "max-age=31536000; includeSubDomains";
 

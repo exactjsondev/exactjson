@@ -15,7 +15,7 @@ import { buildSitemapXml } from "../src/routes/discovery";
 import { renderNotFoundHtml, renderPaywallHtml } from "../src/routes/landingHtml";
 import type { Env } from "../src/types";
 import { highlightJson } from "../src/ui/escape";
-import { UI_JS_HASH } from "../src/ui/shell";
+import { PORTAL_CSS_HASH, THEME_INIT_JS_HASH, UI_JS_HASH } from "../src/ui/shell";
 
 function createMockDb(initialPaused = false) {
   let paused = initialPaused ? 1 : 0;
@@ -459,7 +459,18 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain("npx -y exactjson-mcp");
     expect(html).toContain("Local MCP · npx -y exactjson-mcp --pack all");
     expect(html).toContain('closedby="any"');
-    expect(html).toContain("overflow-wrap: anywhere;");
+    expect(html).toContain(`<link rel="stylesheet" href="/portal.css?v=${PORTAL_CSS_HASH}">`);
+    expect(html).toContain(`<script src="/theme-init.js?v=${THEME_INIT_JS_HASH}"></script>`);
+    expect(html).not.toContain("<style>");
+    expect(html).toContain('id="cmd-palette-dialog"');
+    expect(html).toContain("data-hero-playground");
+    expect(html).toContain("protocol-flow-card");
+    const portalCss = readFileSync(resolve(process.cwd(), "public/portal.css"), "utf8");
+    expect(portalCss).toContain("overflow-wrap: anywhere;");
+    expect(portalCss).toContain("scroll-padding-top:");
+    expect(portalCss).toContain("position: sticky;");
+    expect(portalCss).toContain("minmax(0,");
+    expect(portalCss).toContain("scrollbar-color:");
     const hexTypeSpan = ['as <span class="tok-str">`0x$', "{string}`</span>"].join("");
     expect(html).toContain(hexTypeSpan);
     expect(html).toContain("hello@exactjson.com");
@@ -493,8 +504,6 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain('aria-labelledby="footer-nav-trust"');
     expect(html).toContain("Live facts and exact math, distilled to ~2 KB.");
     expect(html).toContain("AgentCash");
-    expect(html).toContain("scroll-padding-top:");
-    expect(html).toContain("position: sticky;");
     expect(html).not.toContain('<span class="meta-tag">v1.');
     expect(html).not.toContain("https://www.base.org/");
     expect(html).toContain("og-image.jpg");
@@ -506,7 +515,6 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain('name="twitter:site" content="@exactjson"');
     expect(html).toContain("security@exactjson.com");
     expect(html).toContain('"@type":"Offer"');
-    expect(html).toContain("minmax(0,");
     expect(html).toContain("Base Sepolia (eip155:84532)");
 
     // Markdown negotiation on GET / -> text/markdown with Vary: Accept
@@ -591,8 +599,9 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
       if (pagePath === "/samples") {
         expect(body).toContain("Static sample outputs");
         expect(body).toContain("Illustrative samples · $0.00");
-        expect(body).toContain('class="swiss-section pack-filter-scope no-bottom-border"');
+        expect(body).toContain("pack-filter-scope");
         expect(body).toContain("/samples/oss_package_audit.json");
+        expect(body).toContain("sample-key-chip");
       }
       if (pagePath === "/samples/oss_package_audit") {
         expect(body).toContain("Illustrative sample ($0.00)");
@@ -826,11 +835,13 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     const csp = htmlRes.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("style-src 'self'");
+    expect(csp).toContain("connect-src 'self'");
     expect(csp).toContain("font-src 'self'");
     expect(csp).toContain("base-uri 'none'");
     expect(csp).toContain("form-action 'none'");
     expect(csp).toContain("frame-ancestors 'none'");
-    expect(csp).not.toContain("script-src 'self' 'unsafe-inline'");
+    expect(csp).not.toContain("'unsafe-inline'");
 
     const html = await htmlRes.text();
     expect(html).toContain('id="polarity-toggle"');
@@ -847,15 +858,23 @@ describe("discovery routes, HTML/JSON negotiation, CORS, telemetry, and service 
     expect(html).toContain('command="--copy"');
     expect(html).toContain("/fonts/inter-latin.woff2");
     expect(html).toContain("/fonts/jetbrains-mono-latin.woff2");
+    expect(PORTAL_CSS_HASH).toMatch(/^[0-9a-f]{8}$/);
+    expect(THEME_INIT_JS_HASH).toMatch(/^[0-9a-f]{8}$/);
     expect(UI_JS_HASH).toMatch(/^[0-9a-f]{8}$/);
     expect(html).toContain(`<script src="/ui.js?v=${UI_JS_HASH}" defer></script>`);
 
-    // Verify public/ui.js modal & pack generator hooks stay strictly XSS-safe (zero innerHTML)
+    // Verify public/ui.js portal hooks stay strictly XSS-safe (zero innerHTML, zero inline style writes)
     const uiJs = readFileSync(resolve(process.cwd(), "public/ui.js"), "utf8");
     expect(uiJs).toContain("initDialogs");
+    expect(uiJs).toContain("initCommandPalette");
+    expect(uiJs).toContain("initHeroPlayground");
     expect(uiJs).toContain("initToolPreviewDialog");
     expect(uiJs).toContain("initSetupGenerator");
-    expect(uiJs).not.toMatch(/\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML\b/);
+    expect(uiJs).toContain("initDocsConsole");
+    expect(uiJs).toContain("initWorkbench");
+    expect(uiJs).toContain("initLive402Probes");
+    expect(uiJs).toContain("initPricingCalculator");
+    expect(uiJs).not.toMatch(/\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML\b|\.style\.cssText\b/);
 
     // Verify wrangler.jsonc routes /setup through Worker before static assets
     const wranglerCfg = JSON.parse(

@@ -177,4 +177,90 @@ test.describe("Interactive public/ui.js client behaviors under strict CSP", () =
     await toolsLink.click();
     await expect(navMenu).toBeHidden();
   });
+
+  test("opens global Cmd+K command palette, filters endpoints, and switches multi-endpoint hero playground", async ({
+    page,
+  }) => {
+    await page.goto("/", { waitUntil: "networkidle" });
+
+    // Multi-endpoint hero switcher updates sample JSON and workbench link
+    const marketsHeroBtn = page.locator('[data-hero-ep="perps_snapshot"]');
+    await marketsHeroBtn.click();
+    await expect(marketsHeroBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("[data-hero-code-label]")).toContainText("/v1/perps/snapshot");
+    await expect(page.locator("#hero-payload-json")).toContainText("BTC");
+
+    // Global command palette opens via trigger button and filters across 24 tools
+    await page.locator(".cmd-trigger").click();
+    const cmdDialog = page.locator("#cmd-palette-dialog");
+    await expect(cmdDialog).toHaveAttribute("open", "");
+    const cmdInput = page.locator("#cmd-palette-input");
+    await cmdInput.fill("vat");
+    const firstMatch = cmdDialog.locator("[data-cmd-item]").first();
+    await expect(firstMatch).toContainText("/v1/commerce/vat-verify");
+    await firstMatch.click();
+    await page.waitForURL(/\/samples\/commerce_vat_verify$/);
+    await expect(page.locator("h1").first()).toContainText("/v1/commerce/vat-verify");
+  });
+
+  test("updates workbench query builder snippets and probes live HTTP 402 quote ($0.00) on /samples/<id> and /docs", async ({
+    page,
+  }) => {
+    await page.goto("/samples/oss_package_audit", { waitUntil: "networkidle" });
+
+    // Edit parameter builder inputs and verify live URL & language tabs update
+    const pkgInput = page.locator('#wb-param-package');
+    await pkgInput.fill("express");
+    await expect(page.locator("[data-wb-url-preview]")).toContainText("package=express");
+
+    await page.locator('[data-wb-lang="ts"]').click();
+    await expect(page.locator("#sample-zerokey-cmd")).toContainText("@x402/fetch");
+    await expect(page.locator("#sample-zerokey-cmd")).toContainText("package=express");
+
+    // Fire manual live HTTP 402 quote probe ($0.00) and verify decoded PAYMENT-REQUIRED payload
+    await page.locator("[data-probe-trigger]").click();
+    const probeOutput = page.locator("[data-probe-output]");
+    await expect(probeOutput).toBeVisible();
+    await expect(page.locator("[data-probe-meta]")).toContainText("HTTP 402");
+    await expect(page.locator("[data-probe-meta]")).toContainText("$0.00 charged");
+    await expect(page.locator("[data-probe-json]")).toContainText("payment_required_header");
+
+    // Verify /docs 3-column console switches endpoints and collapses mobile TOC cleanly
+    await page.goto("/docs", { waitUntil: "networkidle" });
+    await page.locator('[data-docs-select-ep="perps_snapshot"]').click();
+    await expect(page.locator("[data-console-path]")).toContainText("/v1/perps/snapshot");
+    await page.locator('[data-console-lang="py"]').click();
+    await expect(page.locator("#docs-console-code")).toContainText("x402HttpxClient");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator(".docs-mobile-toc")).toBeVisible();
+    const h1Box = await page.locator("h1").first().boundingBox();
+    expect(h1Box?.y ?? 999).toBeLessThan(260);
+  });
+
+  test("updates /pricing ROI calculator and /setup ?pack= preselection + live health check", async ({
+    page,
+  }) => {
+    await page.goto("/pricing", { waitUntil: "networkidle" });
+
+    await page.locator('[data-calc-preset="2500"]').click();
+    await expect(page.locator("#calc-calls-readout")).toContainText("2,500 / day");
+    await expect(page.locator("#calc-out-exact")).toContainText("$750.00");
+
+    await page.locator('[data-calc-price="0.005"]').click();
+    await expect(page.locator("#calc-out-exact")).toContainText("$375.00");
+
+    // /setup?pack=commerce preselects Commerce pack and live /health probe works
+    await page.goto("/setup?pack=commerce", { waitUntil: "networkidle" });
+    const generator = page.locator("[data-setup-generator]").first();
+    await expect(generator.locator('[data-gen-pack="commerce"]')).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await page.locator("[data-health-trigger]").click();
+    await expect(page.locator("[data-health-output]")).toBeVisible();
+    await expect(page.locator("[data-health-meta]")).toContainText("HTTP 200");
+    await expect(page.locator("[data-health-json]")).toContainText('"service": "ExactJSON"');
+  });
 });

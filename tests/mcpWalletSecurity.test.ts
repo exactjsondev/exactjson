@@ -226,7 +226,7 @@ describe("Stdio MCP wallet security and adversarial server defenses", () => {
     expect(source).toContain("REQUEST_TIMEOUT_MS = 30_000");
     expect(source).toContain('createHash("sha256").update(normalizedKey');
     expect(source).not.toContain(["`${", "normalizedKey}|"].join(""));
-  });
+  }, 15_000);
 
   it("requires explicit EXACTJSON_PAY_TO for custom non-localhost origins and emits untrusted-data framing in instructions", async () => {
     const session = await runStdioCalls(

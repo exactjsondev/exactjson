@@ -16,6 +16,7 @@ import {
 } from "./escape";
 import { HUMAN_ENDPOINT_ONE_LINER, HUMAN_PACK_META } from "./humanCopy";
 import type { OperatorImprint } from "./legalPages";
+import { extractTopResponseKeys, formatPayloadBytes } from "./portalComponents";
 import { renderParamRows } from "./protocolPages";
 import { renderBrandJsonLd, renderSwissShell } from "./shell";
 
@@ -41,12 +42,7 @@ export function renderParamChips(entry: EndpointCatalogEntry): string {
   const items = entries
     .map(([name, prop]) => {
       const isReq = requiredSet.has(name);
-      const hintParts: string[] = [];
-      if (isReq) {
-        hintParts.push("required");
-      } else {
-        hintParts.push("optional");
-      }
+      const hintParts: string[] = [isReq ? "required" : "optional"];
       if (prop.enum && prop.enum.length > 0 && prop.enum.length <= 4) {
         hintParts.push(prop.enum.join("|"));
       }
@@ -92,80 +88,88 @@ export function renderSamplesIndexHtml(
         .map((entry) => {
           const oneLiner = HUMAN_ENDPOINT_ONE_LINER[entry.id];
           const searchBlob = `${entry.path} ${entry.summary} ${oneLiner} ${entry.pack} ${meta.label} ${entry.tags.join(" ")}`;
-          return `<tr data-endpoint-row data-pack="${escapeHtml(entry.pack)}" data-search-text="${escapeHtml(searchBlob)}">
-            <th scope="row" class="ep-cell"><a href="${safeBase}/samples/${escapeHtml(entry.id)}"><code>GET ${escapeHtml(entry.path)}</code></a></th>
-            <td class="price">${escapeHtml(entry.priceFormatted)} USDC</td>
-            <td>${escapeHtml(oneLiner)}</td>
-            <td class="action-cell">
-              <div class="sample-row-actions">
-                <a class="preview-btn" href="${safeBase}/samples/${escapeHtml(entry.id)}">View sample →</a>
-                <a class="sample-json-link" href="${safeBase}/samples/${escapeHtml(entry.id)}.json">Raw JSON</a>
+          const keysHtml = extractTopResponseKeys(entry, 5)
+            .map((key) => `<code class="sample-key-chip">${escapeHtml(key)}</code>`)
+            .join("");
+
+          return `<div class="sample-explorer-row" data-endpoint-row data-pack="${escapeHtml(entry.pack)}" data-search-text="${escapeHtml(searchBlob)}">
+            <div class="sample-row-main">
+              <div class="sample-row-top">
+                <span class="method-pill">GET</span>
+                <a class="sample-row-path" href="${safeBase}/samples/${escapeHtml(entry.id)}">${escapeHtml(entry.path)}</a>
+                <span class="pack-chip flush" data-pack="${escapeHtml(entry.pack)}"><span class="pack-dot" aria-hidden="true"></span>${escapeHtml(meta.label)}</span>
+                <span class="sample-size-badge">${escapeHtml(formatPayloadBytes(entry))}</span>
               </div>
-            </td>
-          </tr>`;
+              <div class="sample-row-desc">${escapeHtml(oneLiner)}</div>
+              <div class="sample-keys-inline" aria-label="Top response fields">${keysHtml}</div>
+            </div>
+            <div class="sample-row-cta">
+              <span class="price">${escapeHtml(entry.priceFormatted)} USDC</span>
+              <a class="preview-btn" href="${safeBase}/samples/${escapeHtml(entry.id)}">Open workbench →</a>
+              <a class="sample-json-link" href="${safeBase}/samples/${escapeHtml(entry.id)}.json">Raw JSON</a>
+            </div>
+          </div>`;
         })
         .join("\n");
 
       return `<div class="pack-section-group" data-pack-section="${escapeHtml(pack.id)}">
-        <div class="subgroup-bar">
-          <h2 id="${escapeHtml(headingId)}">${escapeHtml(meta.plainTitle)} (${entries.length})</h2>
-          <p>MCP: <code>${escapeHtml(pack.mcpPath)}</code></p>
+        <div class="section-bar">
+          <h2 id="${escapeHtml(headingId)}" class="section-title">${escapeHtml(meta.plainTitle)} (${entries.length})</h2>
+          <span class="coord">MCP: <code>${escapeHtml(pack.mcpPath)}</code></span>
         </div>
-        <div tabindex="0" role="region" aria-labelledby="${escapeHtml(headingId)}" class="table-wrap">
-          <table>
-            <caption class="visually-hidden">${escapeHtml(meta.plainTitle)} static sample outputs</caption>
-            <thead>
-              <tr>
-                <th scope="col">Endpoint</th>
-                <th scope="col">Live price</th>
-                <th scope="col">What it checks</th>
-                <th scope="col" class="action-cell">Sample ($0.00)</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rowsHtml}
-            </tbody>
-          </table>
+        <div class="sample-card-list" role="region" aria-labelledby="${escapeHtml(headingId)}">
+          ${rowsHtml}
         </div>
       </div>`;
     })
     .join("\n");
 
   const mainHtml = `
-    <section class="spec-cell swiss-section page-hero">
-      <div class="eyebrow-row">
-        <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>Illustrative samples · $0.00</span>
-        <span class="sig-badge">${CATALOG.length} endpoints · Zero wallet needed</span>
-      </div>
-      <h1 class="page-title">Static sample outputs</h1>
-      <p class="lead">
-        Inspect real-shaped ~2 KB JSON payloads, query parameters, and upstream attributions across all ${CATALOG.length} endpoints before connecting a wallet. Live calls settle ${escapeHtml(humanNet)} USDC only on HTTP 200.
-      </p>
-      <div class="btn-row">
-        <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
-        <a class="swiss-btn" href="${safeBase}/docs">API Docs</a>
-        <a class="swiss-btn" href="${safeBase}/pricing">Pricing</a>
+    <section class="portal-band band-hero">
+      <div class="portal-container">
+        <div class="eyebrow-row">
+          <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>Illustrative samples · $0.00</span>
+          <span class="sig-badge">${CATALOG.length} interactive workbenches · Zero wallet needed</span>
+        </div>
+        <h1 class="page-title btn-row-xs">Static sample outputs</h1>
+        <p class="lead btn-row-xs">
+          Inspect real-shaped ~2 KB JSON payloads, response keys, interactive query builders, and live $0.00 HTTP 402 quote probes across all ${CATALOG.length} endpoints before connecting a wallet. Live calls settle ${escapeHtml(humanNet)} USDC only on HTTP 200.
+        </p>
+        <div class="hero-ctas btn-row-sm">
+          <a class="swiss-btn primary" href="${safeBase}/setup">Quickstart →</a>
+          <a class="swiss-btn" href="${safeBase}/docs">API Docs</a>
+          <span class="hero-inline-links">
+            <a href="${safeBase}/pricing">Pricing</a>
+          </span>
+        </div>
       </div>
     </section>
 
-    <section id="samples-explorer" class="swiss-section pack-filter-scope no-bottom-border" aria-labelledby="samples-explorer-heading">
-      <div class="section-bar">
-        <h2 id="samples-explorer-heading" class="section-title">Browse all ${CATALOG.length} samples</h2>
-        <span id="endpoint-count-live" class="coord ok" role="status" aria-live="polite">${CATALOG.length} live tools</span>
-      </div>
-
-      <div class="catalog-toolbar">
-        <div class="pack-tabs" role="radiogroup" aria-label="Filter samples by pack">
-          ${packTabRadios}
-          ${packTabLabels}
+    <section id="samples-explorer" class="portal-band swiss-section pack-filter-scope no-bottom-border" aria-labelledby="samples-explorer-heading">
+      <div class="portal-container">
+        <div class="section-head">
+          <div class="section-head-copy">
+            <span class="section-kicker">Schema &amp; Payload Explorer</span>
+            <h2 id="samples-explorer-heading" class="section-heading">Browse all ${CATALOG.length} samples</h2>
+          </div>
+          <span id="endpoint-count-live" class="coord ok" role="status" aria-live="polite">${CATALOG.length} live tools</span>
         </div>
-        <div class="search-cluster">
-          <label for="endpoint-search" class="visually-hidden">Search all ${CATALOG.length} sample outputs</label>
-          <input type="search" id="endpoint-search" class="search-input" placeholder="Search ${CATALOG.length} samples (vat, npm, airport...)" autocomplete="off">
+
+        <div class="catalog-card">
+          <div class="catalog-toolbar">
+            <div class="pack-tabs" role="radiogroup" aria-label="Filter samples by pack">
+              ${packTabRadios}
+              ${packTabLabels}
+            </div>
+            <div class="search-cluster">
+              <label for="endpoint-search" class="visually-hidden">Search all ${CATALOG.length} sample outputs</label>
+              <input type="search" id="endpoint-search" class="search-input" placeholder="Search ${CATALOG.length} samples (vat, npm, airport...)" autocomplete="off">
+            </div>
+          </div>
+
+          ${packSectionsHtml}
         </div>
       </div>
-
-      ${packSectionsHtml}
     </section>`;
 
   return renderSwissShell({
@@ -191,118 +195,202 @@ export function renderSampleDetailHtml(
   const packMeta = HUMAN_PACK_META[entry.pack];
   const packDisclaimer = PACKS[entry.pack].disclaimer;
   const liveExampleUrl = buildLiveExampleUrl(baseUrl, entry);
+  const defaultQuery = new URLSearchParams(entry.exampleQueryParams).toString();
   const sampleJson = JSON.stringify(entry.outputExample, null, 2);
+  const payloadSize = formatPayloadBytes(entry);
   const attributions = extractSampleAttributions(entry);
   const zeroKeyCmd = `npx agentcash@latest fetch "${liveExampleUrl}"`;
 
   const rawDesc = `Sample ($0.00) for ${entry.path} (${entry.priceFormatted} live): ${HUMAN_ENDPOINT_ONE_LINER[entry.id]}`;
   const description = rawDesc.length <= 155 ? rawDesc : `${rawDesc.slice(0, 152).trimEnd()}...`;
 
+  const requiredSet = new Set(entry.inputSchema.required ?? []);
+  const builderFieldsHtml = Object.entries(entry.inputSchema.properties)
+    .map(([name, prop]) => {
+      const isReq = requiredSet.has(name);
+      const defaultVal = entry.exampleQueryParams[name] ?? "";
+      const inputId = `wb-param-${name}`;
+      const controlHtml =
+        prop.enum && prop.enum.length > 0
+          ? `<select id="${escapeHtml(inputId)}" class="param-select" data-wb-param="${escapeHtml(name)}" data-wb-default="${escapeHtml(defaultVal)}">
+              ${!isReq ? `<option value=""${defaultVal === "" ? " selected" : ""}>(default / omitted)</option>` : ""}
+              ${prop.enum
+                .map(
+                  (opt) =>
+                    `<option value="${escapeHtml(opt)}"${opt === defaultVal ? " selected" : ""}>${escapeHtml(opt)}</option>`,
+                )
+                .join("")}
+            </select>`
+          : `<input type="text" id="${escapeHtml(inputId)}" class="param-input" data-wb-param="${escapeHtml(name)}" data-wb-default="${escapeHtml(defaultVal)}" value="${escapeHtml(defaultVal)}" placeholder="${escapeHtml(prop.example ?? "")}" autocomplete="off" spellcheck="false">`;
+
+      return `<div class="param-field">
+        <div class="param-field-head">
+          <label for="${escapeHtml(inputId)}" class="param-field-name">${escapeHtml(name)}</label>
+          <span class="${isReq ? "param-req-badge" : "param-opt-badge"}">${isReq ? "REQUIRED" : "OPTIONAL"}</span>
+        </div>
+        ${controlHtml}
+        <span class="param-help">${escapeHtml(prop.description)}</span>
+      </div>`;
+    })
+    .join("\n");
+
+  const workbenchSpecJson = JSON.stringify({
+    id: entry.id,
+    pack: entry.pack,
+    path: entry.path,
+    baseUrl,
+    network,
+    priceFormatted: entry.priceFormatted,
+    exampleQueryParams: entry.exampleQueryParams,
+  }).replace(/</g, "\\u003c");
+
   const attributionsSection =
     attributions.length > 0
-      ? `<section class="spec-cell no-bottom-border" aria-labelledby="sample-attributions-heading">
+      ? `<div class="surface-card" aria-labelledby="sample-attributions-heading">
           <div class="eyebrow-row">
             <span class="coord">metadata.attributions</span>
-            <a class="coord ok" href="${safeBase}/attributions">All Data Sources →</a>
+            <a class="inline-link" href="${safeBase}/attributions">All Data Sources →</a>
           </div>
           <h2 id="sample-attributions-heading">Primary source notices</h2>
           <ul class="clean-list">
             ${attributions.map((notice) => `<li>${escapeHtml(notice)}</li>`).join("\n            ")}
           </ul>
-        </section>`
+        </div>`
       : "";
 
   const mainHtml = `
-    <section class="spec-cell swiss-section page-hero">
-      <div class="eyebrow-row">
-        <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>Illustrative sample ($0.00)</span>
-        <span class="sig-badge">${escapeHtml(entry.priceFormatted)} USDC live · ${escapeHtml(networkLabel)}</span>
-        <span class="sig-badge">${escapeHtml(packMeta.label)} Pack</span>
-      </div>
-      <h1 class="page-title"><code>GET ${escapeHtml(entry.path)}</code></h1>
-      <p class="lead">${escapeHtml(HUMAN_ENDPOINT_ONE_LINER[entry.id])}</p>
-      <div class="callout-box ok">
-        <strong>Static illustrative response ($0.00).</strong> Schema and field structure match the live <code>GET ${escapeHtml(entry.path)}</code> route; values and timestamps below are static examples. Call the live x402 route for fresh primary-source data.
-      </div>
-      <div class="btn-row btn-row-xs">
-        <a class="swiss-btn primary" href="${safeBase}/setup">Connect ${escapeHtml(packMeta.label)} pack →</a>
-        <a class="swiss-btn" href="${safeBase}/samples">← All ${CATALOG.length} samples</a>
-        <a class="swiss-btn" href="${safeBase}/samples/${escapeHtml(entry.id)}.json">Raw JSON</a>
+    <script type="application/json" id="workbench-spec">${workbenchSpecJson}</script>
+    <section class="portal-band band-hero band-compact">
+      <div class="portal-container">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <a href="${safeBase}/samples">Samples</a>
+          <span aria-hidden="true">/</span>
+          <span>${escapeHtml(packMeta.label)} Pack</span>
+          <span aria-hidden="true">/</span>
+          <code>${escapeHtml(entry.path)}</code>
+        </nav>
+
+        <div class="eyebrow-row">
+          <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>Illustrative sample ($0.00)</span>
+          <span class="sig-badge">${escapeHtml(entry.priceFormatted)} USDC live · ${escapeHtml(networkLabel)}</span>
+          <span class="sig-badge">${escapeHtml(payloadSize)} JSON</span>
+        </div>
+
+        <h1 class="page-title btn-row-xs"><code>GET ${escapeHtml(entry.path)}</code></h1>
+        <p class="lead btn-row-xs">${escapeHtml(HUMAN_ENDPOINT_ONE_LINER[entry.id])}</p>
+
+        <div class="callout-box ok btn-row-sm">
+          <strong>Static illustrative response ($0.00).</strong> Schema and field structure match the live <code>GET ${escapeHtml(entry.path)}</code> route; edit parameters below or run a free live HTTP 402 quote probe to verify real edge pricing.
+        </div>
+
+        <div class="btn-row btn-row-sm">
+          <a class="swiss-btn primary" href="${safeBase}/setup?pack=${escapeHtml(entry.pack)}">Connect ${escapeHtml(packMeta.label)} pack →</a>
+          <a class="swiss-btn" href="${safeBase}/samples">← All ${CATALOG.length} samples</a>
+          <a class="swiss-btn" href="${safeBase}/samples/${escapeHtml(entry.id)}.json">Raw JSON</a>
+        </div>
       </div>
     </section>
 
-    <section class="swiss-section" aria-labelledby="sample-payload-heading">
-      <div class="section-bar">
-        <h2 id="sample-payload-heading" class="section-title">Illustrative JSON output</h2>
-        <span class="coord ok">Static schema preview · $0.00</span>
-      </div>
-      <div class="spec-cell surface">
-        ${renderCodeWell({
-          id: "sample-detail-json",
-          label: `Illustrative sample ($0.00) · GET ${entry.path}`,
-          copyLabel: `Copy illustrative JSON sample for ${entry.path}`,
-          codeHtml: highlightJson(sampleJson),
-          receiptLeft: "Static schema preview ($0.00)",
-          receiptRight: `${entry.priceFormatted} USDC on live HTTP 200`,
-        })}
-      </div>
-    </section>
+    <section class="portal-band" aria-label="Interactive endpoint workbench">
+      <div class="portal-container">
+        <div class="workbench-grid" data-workbench>
+          <div class="workbench-left">
+            <div class="param-builder-card" data-param-builder>
+              <div class="param-builder-head">
+                <h2>Query parameter builder</h2>
+                <button type="button" class="param-reset-btn" data-wb-reset>Reset defaults</button>
+              </div>
+              <div class="param-form-grid">
+                ${builderFieldsHtml}
+              </div>
+            </div>
 
-    <section class="swiss-section grid-2" aria-labelledby="sample-live-heading">
-      <div class="spec-cell surface">
-        <span class="coord">Live x402 endpoint</span>
-        <h2 id="sample-live-heading">Copy live request URL</h2>
-        <p>Unpaid probes return HTTP <code>402</code> with exact Base USDC terms ($0.00 charged). Signed HTTP <code>200</code> calls settle <strong>${escapeHtml(entry.priceFormatted)} USDC</strong>.</p>
-        ${renderCodeWell({
-          id: "sample-live-url",
-          label: `GET ${entry.path} · Live x402 URL`,
-          copyLabel: `Copy live x402 URL for ${entry.path}`,
-          codeHtml: escapeHtml(liveExampleUrl),
-          receiptLeft: "Pay only on HTTP 200",
-          receiptRight: "400 / 404 / 502 = $0.00",
-          wrap: true,
-        })}
-        ${renderParamChips(entry)}
-      </div>
-      <div class="spec-cell surface">
-        <span class="coord ok">Zero exported private keys</span>
-        <h2>Run with AgentCash or MCP</h2>
-        <p>Test the live route directly from your terminal with zero exported private keys, or wire <code>exactjson_${escapeHtml(entry.id)}</code> via <a href="${safeBase}/setup">Quickstart</a>.</p>
-        ${renderCodeWell({
-          id: "sample-zerokey-cmd",
-          label: "bash · zero-key live call",
-          copyLabel: `Copy AgentCash fetch command for ${entry.path}`,
-          codeHtml: highlightCode(zeroKeyCmd, "bash"),
-          receiptLeft: "$0 ETH gas · Client-side spend cap",
-          receiptRight: `MCP: ${packMeta.mcpRemotePath}`,
-          wrap: true,
-        })}
-      </div>
-    </section>
+            <div class="catalog-card" aria-labelledby="sample-params-heading">
+              <div class="section-bar">
+                <h2 id="sample-params-heading" class="section-title">Input schema (${Object.keys(entry.inputSchema.properties).length})</h2>
+                <span class="coord">${escapeHtml(entry.pack)} · MCP: exactjson_${escapeHtml(entry.id)}</span>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="sample-params-heading" class="table-wrap">
+                <table class="param-table">
+                  <caption class="visually-hidden">Query parameters for ${escapeHtml(entry.path)}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Parameter</th>
+                      <th scope="col">Requirement</th>
+                      <th scope="col">Constraints &amp; Description</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${renderParamRows(entry)}
+                  </tbody>
+                </table>
+              </div>
+            </div>
 
-    <section class="swiss-section" aria-labelledby="sample-params-heading">
-      <div class="section-bar">
-        <h2 id="sample-params-heading" class="section-title">Query parameters (${Object.keys(entry.inputSchema.properties).length})</h2>
-        <span class="coord">INPUT SCHEMA · ${escapeHtml(entry.pack)}</span>
-      </div>
-      <div tabindex="0" role="region" aria-labelledby="sample-params-heading" class="table-wrap">
-        <table class="param-table">
-          <caption class="visually-hidden">Query parameters for ${escapeHtml(entry.path)}</caption>
-          <thead>
-            <tr>
-              <th scope="col">Parameter</th>
-              <th scope="col">Requirement</th>
-              <th scope="col">Constraints &amp; Description</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${renderParamRows(entry)}
-          </tbody>
-        </table>
-      </div>
-    </section>
+            ${attributionsSection}
+          </div>
 
-    ${attributionsSection}`;
+          <div class="workbench-right">
+            <div class="workbench-sticky">
+              <div class="console-card" data-wb-console>
+                <div class="console-head">
+                  <div class="console-head-top">
+                    <span class="coord ok">Live Request Builder</span>
+                    <span class="price">${escapeHtml(entry.priceFormatted)} USDC on HTTP 200</span>
+                  </div>
+                  <code class="console-ep-label" data-wb-url-preview>${escapeHtml(liveExampleUrl)}</code>
+                </div>
+
+                <div class="lang-tabs" role="group" aria-label="Code language">
+                  <button type="button" class="lang-tab" data-wb-lang="agentcash" aria-pressed="true">AgentCash</button>
+                  <button type="button" class="lang-tab" data-wb-lang="curl" aria-pressed="false">curl</button>
+                  <button type="button" class="lang-tab" data-wb-lang="url" aria-pressed="false">Live URL</button>
+                  <button type="button" class="lang-tab" data-wb-lang="ts" aria-pressed="false">TypeScript</button>
+                  <button type="button" class="lang-tab" data-wb-lang="py" aria-pressed="false">Python</button>
+                </div>
+
+                ${renderCodeWell({
+                  id: "sample-zerokey-cmd",
+                  label: "bash · zero-key live call (AgentCash)",
+                  copyLabel: `Copy live request snippet for ${entry.path}`,
+                  codeHtml: highlightCode(zeroKeyCmd, "bash"),
+                  receiptLeft: "$0 ETH gas · Client-side spend cap",
+                  receiptRight: `MCP: ${packMeta.mcpRemotePath}`,
+                  labelDataAttr: "data-wb-code-label",
+                  wrap: true,
+                })}
+
+                <div class="probe-card in-console" data-probe-402 data-probe-path="${escapeHtml(entry.path)}${defaultQuery ? `?${escapeHtml(defaultQuery)}` : ""}">
+                  <div class="probe-head">
+                    <div class="probe-head-copy">
+                      <strong>Probe Live HTTP 402 Quote</strong>
+                      <span>Fetches real edge headers &amp; PAYMENT-REQUIRED · $0.00</span>
+                    </div>
+                    <button type="button" class="probe-btn" data-probe-trigger>Probe 402 ($0.00)</button>
+                  </div>
+                  <div class="probe-output" data-probe-output hidden>
+                    <div class="probe-meta-row" data-probe-meta></div>
+                    <pre class="probe-pre" tabindex="0"><code data-probe-json></code></pre>
+                  </div>
+                </div>
+              </div>
+
+              <div aria-labelledby="sample-payload-heading">
+                <h2 id="sample-payload-heading" class="visually-hidden">Illustrative JSON output</h2>
+                ${renderCodeWell({
+                  id: "sample-detail-json",
+                  label: `Illustrative sample ($0.00) · ${payloadSize} · GET ${entry.path}`,
+                  copyLabel: `Copy illustrative JSON sample for ${entry.path}`,
+                  codeHtml: highlightJson(sampleJson),
+                  receiptLeft: "Static schema preview ($0.00)",
+                  receiptRight: `${entry.priceFormatted} USDC on live HTTP 200`,
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>`;
 
   return renderSwissShell({
     baseUrl,

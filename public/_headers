@@ -19,6 +19,16 @@
   X-Content-Type-Options: nosniff
   Strict-Transport-Security: max-age=31536000; includeSubDomains
 
+/portal.css
+  Cache-Control: public, max-age=3600
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+/theme-init.js
+  Cache-Control: public, max-age=3600
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
 /ui.js
   Cache-Control: public, max-age=3600
   X-Content-Type-Options: nosniff

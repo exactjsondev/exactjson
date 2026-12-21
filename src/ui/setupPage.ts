@@ -133,119 +133,150 @@ export function renderSetupHtml(
   });
 
   const mainHtml = `
-    <section class="spec-cell swiss-section page-hero">
-      <div class="eyebrow-row">
-        <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>Quickstart · ${escapeHtml(humanNet)}</span>
-        <span class="sig-badge">HTTP 200 settlement · $0 ETH gas</span>
-      </div>
-      <h1 class="page-title">Connect your agent in minutes.</h1>
-      <p class="lead">
-        Plug ExactJSON into Claude, Cursor, or your own TypeScript or Python runtime via MCP, <code>@x402/fetch</code>, <code>x402[httpx,evm]</code>, Coinbase Wallet MCP, or AgentCash. No accounts, no API keys, and no subscriptions.
-      </p>
-    </section>
-
-    <section class="pipeline-strip" aria-label="3-Step Quickstart Pipeline">
-      <div class="pipeline-step">
-        <div class="pipeline-num">Step 01</div>
-        <strong>Connect your client</strong>
-        <span>Agent Prompt, MCP, SDK, or Zero-Key</span>
-      </div>
-      <div class="pipeline-step">
-        <div class="pipeline-num">Step 02</div>
-        <strong>Add a Base USDC key</strong>
-        <span>$0 ETH gas · $0.05 spend cap</span>
-      </div>
-      <div class="pipeline-step">
-        <div class="pipeline-num">Step 03</div>
-        <strong>Verify live</strong>
-        <span>Free health check · $0 on errors</span>
-      </div>
-    </section>
-
-    <section id="step-1" class="swiss-section" aria-labelledby="step-1-heading">
-      <div class="section-bar">
-        <h2 id="step-1-heading" class="section-title">Step 1 — Connect your client</h2>
-        <button type="button" class="swiss-btn" data-open-dialog="guide-mcp-paths-dialog">MCP config file paths</button>
-      </div>
-      ${renderPackSetupWidget({
-        baseUrl,
-        idPrefix: "setup-gen",
-        defaultPack: "security",
-        networkLabel,
-        network,
-      })}
-    </section>
-
-    <section id="step-2" class="swiss-section" aria-labelledby="step-2-heading">
-      <div class="section-bar">
-        <h2 id="step-2-heading" class="section-title">Step 2 — Add a Base USDC signing key</h2>
-        <span class="coord ok">Gasless EIP-3009 · $0 ETH needed</span>
-      </div>
-      <div class="spec-cell surface">
-        <p>
-          Fund a dedicated low-balance EVM address with <strong>$2–$5 of native ${escapeHtml(humanNet)} USDC</strong> (100–1,000 live calls) and keep <code>MAX_PAYMENT_USD="$0.05"</code> set. Because x402 settles gasless <code>EIP-3009</code> authorizations, <strong>$0 ETH is required for gas</strong>.
+    <section class="portal-band band-hero band-compact">
+      <div class="portal-container">
+        <div class="eyebrow-row">
+          <span class="sig-badge ok"><span class="sig-dot ok" aria-hidden="true"></span>Quickstart · ${escapeHtml(humanNet)}</span>
+          <span class="sig-badge">HTTP 200 settlement · $0 ETH gas</span>
+        </div>
+        <h1 class="page-title btn-row-xs">Connect your agent in minutes.</h1>
+        <p class="lead btn-row-xs">
+          Plug ExactJSON into Claude, Cursor, or your own TypeScript or Python runtime via MCP, <code>@x402/fetch</code>, <code>x402[httpx,evm]</code>, Coinbase Wallet MCP, or AgentCash. No accounts, no API keys, and no subscriptions.
         </p>
-        ${renderCodeWell({
-          id: "setup-inline-usdc-contract",
-          label: "Native Base Mainnet USDC Contract (not legacy bridged USDbC)",
-          copyLabel: "Copy native Base Mainnet USDC contract address",
-          codeHtml: escapeHtml(WALLET_LINKS.baseUsdcContract),
-          receiptLeft: "$0 ETH gas · Local EIP-3009 signing",
-          receiptRight: "Base Mainnet",
-        })}
-        <div class="callout-box warn">
-          <strong>Key format &amp; zero-key options:</strong> Local signing requires an exportable EOA private key (<code>0x...</code>). Passkey-only smart wallets do not export a raw private key — connect via <a href="${WALLET_LINKS.walletMcpDocs}" target="_blank" rel="noopener noreferrer">Coinbase Wallet MCP ↗</a> (<code>${WALLET_LINKS.walletMcpEndpoint}</code>) or <a href="${WALLET_LINKS.agentCash}" target="_blank" rel="noopener noreferrer">AgentCash ↗</a> (<code>npx agentcash@latest fetch</code>) instead for zero-exported-key Base USDC payments.
-        </div>
-        <div class="btn-row">
-          <button type="button" class="swiss-btn" data-open-dialog="guide-rabby-dialog">Rabby guide</button>
-          <button type="button" class="swiss-btn" data-open-dialog="guide-metamask-dialog">MetaMask guide</button>
-          <button type="button" class="swiss-btn" data-open-dialog="guide-usdc-dialog">Funding Base USDC</button>
+
+        <div class="pipeline-strip" aria-label="3-Step Quickstart Pipeline">
+          <div class="pipeline-step">
+            <div class="pipeline-num">Step 01</div>
+            <strong>Connect your client</strong>
+            <span>Agent Prompt, MCP, SDK, or Zero-Key</span>
+          </div>
+          <div class="pipeline-step">
+            <div class="pipeline-num">Step 02</div>
+            <strong>Add a Base USDC key</strong>
+            <span>$0 ETH gas · $0.05 spend cap</span>
+          </div>
+          <div class="pipeline-step">
+            <div class="pipeline-num">Step 03</div>
+            <strong>Verify live</strong>
+            <span>Free health check · $0 on errors</span>
+          </div>
         </div>
       </div>
     </section>
 
-    <section id="step-3" class="swiss-section no-bottom-border" aria-labelledby="step-3-heading">
-      <div class="section-bar">
-        <h2 id="step-3-heading" class="section-title">Step 3 — Verify live</h2>
-        <span class="coord ok">Pay only on HTTP 200</span>
+    <section id="step-1" class="portal-band band-surface" aria-labelledby="step-1-heading">
+      <div class="portal-container">
+        <div class="section-head">
+          <div class="section-head-copy">
+            <span class="section-kicker">Step 01 · Integration Studio</span>
+            <h2 id="step-1-heading" class="section-heading">Connect your client</h2>
+          </div>
+          <button type="button" class="swiss-btn" data-open-dialog="guide-mcp-paths-dialog">MCP config file paths</button>
+        </div>
+        ${renderPackSetupWidget({
+          baseUrl,
+          idPrefix: "setup-gen",
+          defaultPack: "security",
+          networkLabel,
+          network,
+        })}
       </div>
-      <div class="grid-2">
-        <div class="spec-cell surface">
-          <h3>Smoke-test before spending</h3>
-          <p>Browse <a href="${safeBase}/samples">static sample outputs ($0.00)</a>, run <code>exactjson_health</code> or <code>exactjson_catalog</code> ($0.00) in MCP, or run <code>curl -i</code> against any <code>/v1/*</code> route to inspect the live <code>PAYMENT-REQUIRED</code> quote before settling a paid call.</p>
-          <div class="callout-box ok">
-            <strong>Non-200 never settles:</strong> Invalid inputs (<code>400</code>), missing targets (<code>404</code>), fail-closed outages (<code>502</code>), and pauses (<code>503</code>) always charge <strong>$0.00</strong>.
+    </section>
+
+    <section id="step-2" class="portal-band" aria-labelledby="step-2-heading">
+      <div class="portal-container">
+        <div class="section-head">
+          <div class="section-head-copy">
+            <span class="section-kicker">Step 02 · Gasless EIP-3009 · $0 ETH Needed</span>
+            <h2 id="step-2-heading" class="section-heading">Add a Base USDC signing key</h2>
           </div>
         </div>
-        <div class="spec-cell surface">
-          <h3>Spend &amp; privacy posture</h3>
-          <ul class="clean-list">
-            <li>Keep <code>MAX_PAYMENT_USD="$0.05"</code> per call (and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per stdio session, or <code>maxAmountPerPayment: "$0.05"</code> / <code>max_amount_per_payment: "$0.05"</code> in the SDKs) enforced client-side.</li>
-            <li>Keep <code>BUYER_PRIVATE_KEY</code> in an ignored <code>.env</code> or local MCP config — ExactJSON never sees your key.</li>
-            <li>Fund the signing address with only the operational balance your workflow needs.</li>
-            <li>Stateless by design: ExactJSON never stores response payloads, prompts, or raw IPs, scrubs sensitive query targets (<code>vat:&lt;CC&gt;</code>, <code>iban:&lt;CC&gt;</code>, street addresses, exact coordinates), and retains only minimal statutory fiscal receipts on settled HTTP <code>200</code> calls (<a href="${safeBase}/privacy">Privacy</a>).</li>
-          </ul>
+        <div class="surface-card">
+          <p>
+            Fund a dedicated low-balance EVM address with <strong>$2–$5 of native ${escapeHtml(humanNet)} USDC</strong> (100–1,000 live calls) and keep <code>MAX_PAYMENT_USD="$0.05"</code> set. Because x402 settles gasless <code>EIP-3009</code> authorizations, <strong>$0 ETH is required for gas</strong>.
+          </p>
+          ${renderCodeWell({
+            id: "setup-inline-usdc-contract",
+            label: "Native Base Mainnet USDC Contract (not legacy bridged USDbC)",
+            copyLabel: "Copy native Base Mainnet USDC contract address",
+            codeHtml: escapeHtml(WALLET_LINKS.baseUsdcContract),
+            receiptLeft: "$0 ETH gas · Local EIP-3009 signing",
+            receiptRight: "Base Mainnet",
+          })}
+          <div class="callout-box warn">
+            <strong>Key format &amp; zero-key options:</strong> Local signing requires an exportable EOA private key (<code>0x...</code>). Passkey-only smart wallets do not export a raw private key — connect via <a href="${WALLET_LINKS.walletMcpDocs}" target="_blank" rel="noopener noreferrer">Coinbase Wallet MCP&nbsp;↗</a> (<code>${WALLET_LINKS.walletMcpEndpoint}</code>) or <a href="${WALLET_LINKS.agentCash}" target="_blank" rel="noopener noreferrer">AgentCash&nbsp;↗</a> (<code>npx agentcash@latest fetch</code>) instead for zero-exported-key Base USDC payments.
+          </div>
+          <div class="btn-row">
+            <button type="button" class="swiss-btn" data-open-dialog="guide-rabby-dialog">Rabby guide</button>
+            <button type="button" class="swiss-btn" data-open-dialog="guide-metamask-dialog">MetaMask guide</button>
+            <button type="button" class="swiss-btn" data-open-dialog="guide-usdc-dialog">Funding Base USDC</button>
+          </div>
         </div>
       </div>
-      <div class="faq-list" aria-label="Troubleshooting">
-        <details class="faq-item">
-          <summary>Payment rejected? Verify native Base USDC vs bridged USDbC</summary>
-          <div class="faq-answer">
-            Confirm the signing address holds <strong>native Base USDC</strong> (<code>${WALLET_LINKS.baseUsdcContract}</code>), not legacy bridged <code>USDbC</code>.
+    </section>
+
+    <section id="step-3" class="portal-band band-surface" aria-labelledby="step-3-heading">
+      <div class="portal-container">
+        <div class="section-head">
+          <div class="section-head-copy">
+            <span class="section-kicker">Step 03 · Pay Only on HTTP 200</span>
+            <h2 id="step-3-heading" class="section-heading">Verify live</h2>
           </div>
-        </details>
-        <details class="faq-item">
-          <summary>Key parse error? Check 0x prefix</summary>
-          <div class="faq-answer">
-            <code>BUYER_PRIVATE_KEY</code> must be a 64-character hex string prefixed with <code>0x</code> and no surrounding whitespace.
+        </div>
+
+        <div class="probe-card" data-health-probe>
+          <div class="probe-head">
+            <div class="probe-head-copy">
+              <strong>Live Edge Health Check (<code>GET /health</code>)</strong>
+              <span>Manual same-origin verification · $0.00 · Zero auto-polling</span>
+            </div>
+            <button type="button" class="probe-btn" data-health-trigger>Check live health ($0.00)</button>
           </div>
-        </details>
-        <details class="faq-item">
-          <summary>Spend cap exceeded? Check MAX_PAYMENT_USD &amp; MAX_SESSION_SPEND_USD</summary>
-          <div class="faq-answer">
-            Keep <code>MAX_PAYMENT_USD="$0.05"</code> per call and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per session in <code>exactjson-mcp</code> (raise <code>MAX_SESSION_SPEND_USD</code> for larger batch runs), or <code>maxAmountPerPayment: "$0.05"</code> / <code>max_amount_per_payment: "$0.05"</code> in the SDKs. All ${CATALOG.length} ExactJSON endpoints are $0.005–$0.015.
+          <div class="probe-output" data-health-output hidden>
+            <div class="probe-meta-row" data-health-meta></div>
+            <pre class="probe-pre" tabindex="0"><code data-health-json></code></pre>
           </div>
-        </details>
+        </div>
+
+        <div class="feature-grid-2 btn-row-sm">
+          <div class="surface-card">
+            <h3>Smoke-test before spending</h3>
+            <p>Browse <a href="${safeBase}/samples">interactive workbenches ($0.00)</a>, run <code>exactjson_health</code> or <code>exactjson_catalog</code> ($0.00) in MCP, or run <code>curl -i</code> against any <code>/v1/*</code> route to inspect the live <code>PAYMENT-REQUIRED</code> quote before settling a paid call.</p>
+            <div class="callout-box ok">
+              <strong>Non-200 never settles:</strong> Invalid inputs (<code>400</code>), missing targets (<code>404</code>), fail-closed outages (<code>502</code>), and pauses (<code>503</code>) always charge <strong>$0.00</strong>.
+            </div>
+          </div>
+          <div class="surface-card">
+            <h3>Spend &amp; privacy posture</h3>
+            <ul class="clean-list">
+              <li>Keep <code>MAX_PAYMENT_USD="$0.05"</code> per call (and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per stdio session, or <code>maxAmountPerPayment: "$0.05"</code> / <code>max_amount_per_payment: "$0.05"</code> in the SDKs) enforced client-side.</li>
+              <li>Keep <code>BUYER_PRIVATE_KEY</code> in an ignored <code>.env</code> or local MCP config — ExactJSON never sees your key.</li>
+              <li>Fund the signing address with only the operational balance your workflow needs.</li>
+              <li>Stateless by design: ExactJSON never stores response payloads, prompts, or raw IPs, scrubs sensitive query targets (<code>vat:&lt;CC&gt;</code>, <code>iban:&lt;CC&gt;</code>, street addresses, exact coordinates), and retains only minimal statutory fiscal receipts on settled HTTP <code>200</code> calls (<a href="${safeBase}/privacy">Privacy</a>).</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="faq-list btn-row-sm" aria-label="Troubleshooting">
+          <details class="faq-item">
+            <summary>Payment rejected? Verify native Base USDC vs bridged USDbC</summary>
+            <div class="faq-answer">
+              Confirm the signing address holds <strong>native Base USDC</strong> (<code>${WALLET_LINKS.baseUsdcContract}</code>), not legacy bridged <code>USDbC</code>.
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Key parse error? Check 0x prefix</summary>
+            <div class="faq-answer">
+              <code>BUYER_PRIVATE_KEY</code> must be a 64-character hex string prefixed with <code>0x</code> and no surrounding whitespace.
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Spend cap exceeded? Check MAX_PAYMENT_USD &amp; MAX_SESSION_SPEND_USD</summary>
+            <div class="faq-answer">
+              Keep <code>MAX_PAYMENT_USD="$0.05"</code> per call and <code>MAX_SESSION_SPEND_USD="$1.00"</code> per session in <code>exactjson-mcp</code> (raise <code>MAX_SESSION_SPEND_USD</code> for larger batch runs), or <code>maxAmountPerPayment: "$0.05"</code> / <code>max_amount_per_payment: "$0.05"</code> in the SDKs. All ${CATALOG.length} ExactJSON endpoints are $0.005–$0.015.
+            </div>
+          </details>
+        </div>
       </div>
     </section>
 

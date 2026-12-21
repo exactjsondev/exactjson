@@ -89,6 +89,9 @@ test.describe("Public SSR HTML routes, strict CSP, asset loading, and responsive
       expect(headers["permissions-policy"]).toContain("camera=()");
       expect(headers["content-security-policy"]).toContain("default-src 'none'");
       expect(headers["content-security-policy"]).toContain("script-src 'self'");
+      expect(headers["content-security-policy"]).toContain("style-src 'self'");
+      expect(headers["content-security-policy"]).toContain("connect-src 'self'");
+      expect(headers["content-security-policy"]).not.toContain("'unsafe-inline'");
 
       const title = await page.title();
       expect(title.length).toBeGreaterThan(5);
